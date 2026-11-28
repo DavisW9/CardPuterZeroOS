@@ -246,8 +246,11 @@ pub fn sealed_file(bytes: &[u8]) -> std::io::Result<OwnedFd> {
     };
     #[cfg(not(target_os = "linux"))]
     let file = {
+        // Threads may ask in the same tick of a coarse clock: count too.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "gh0st-keymap-{}-{}",
+            "gh0st-keymap-{}-{n}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

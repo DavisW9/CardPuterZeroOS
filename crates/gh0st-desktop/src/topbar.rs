@@ -67,6 +67,20 @@ pub struct TopBar {
     screen_h: i32,
 }
 
+fn open_bar(c: &mut Client) -> Option<SurfaceId> {
+    let spec = LayerSpec {
+        namespace: "gh0st-bar",
+        layer: Layer::Top,
+        anchor: anchor::TOP | anchor::LEFT | anchor::RIGHT,
+        width: 0,
+        height: TV.bar_h as u32,
+        exclusive: TV.bar_h,
+        margin: [0; 4],
+        keys: Keys::None,
+    };
+    c.open_layer(&spec).ok()
+}
+
 /// RGB565 to XRGB8888, pixel for pixel.
 fn widen(src: &[Color], dst: &mut [u32]) {
     for (d, &p) in dst.iter_mut().zip(src) {
@@ -84,17 +98,7 @@ impl TopBar {
         if !c.can_make_layers() {
             return None;
         }
-        let spec = LayerSpec {
-            namespace: "gh0st-bar",
-            layer: Layer::Top,
-            anchor: anchor::TOP | anchor::LEFT | anchor::RIGHT,
-            width: 0,
-            height: TV.bar_h as u32,
-            exclusive: TV.bar_h,
-            margin: [0; 4],
-            keys: Keys::None,
-        };
-        let id = c.open_layer(&spec).ok()?;
+        let id = open_bar(c)?;
         Some(TopBar {
             theme,
             bar: Surface::new(id),
@@ -166,7 +170,8 @@ impl TopBar {
             width: w as u32,
             height: h as u32,
             exclusive: 0,
-            margin: [TV.bar_h + TV.gap, 0, 0, TV.gap],
+            // Below the bar already: sway keeps its strip clear of it.
+            margin: [TV.gap, 0, 0, TV.gap],
             keys: Keys::Exclusive,
         };
         match c.open_layer(&spec) {
@@ -218,6 +223,13 @@ impl TopBar {
             }
             Change::WindowReady(id) | Change::WindowFree(id) if self.owns(id) => {}
             Change::WindowClosed(id) if self.menu_id() == Some(id) => self.close_menu(c),
+            // The output went, an HDMI replug: the bar comes back.
+            Change::WindowClosed(id) if id == self.bar.id => {
+                let _ = c.close_window(id);
+                if let Some(n) = open_bar(c) {
+                    self.bar = Surface::new(n);
+                }
+            }
             Change::Pointer(id, p) if id == self.bar.id => self.bar_pointer(p, &mut asks),
             Change::Pointer(id, p) if self.menu_id() == Some(id) => {
                 self.menu_pointer(c, p, &mut asks)

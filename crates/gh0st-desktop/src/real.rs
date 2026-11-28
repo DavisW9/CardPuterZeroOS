@@ -340,6 +340,8 @@ impl Real {
                 let groups = self.menu_groups();
                 if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
                     t.toggle_menu(c, groups);
+                    // Sends the requests: from an IPC key nothing else would.
+                    t.draw(c);
                 }
             }
             Ask::Focus(id) => self.with_client(|c| c.activate(id)),
@@ -457,6 +459,7 @@ impl Real {
                 {
                     self.links = gh0st_core::status::Watch::links().ok();
                 }
+                self.refresh_bar();
                 self.display = Some(name);
                 self.dir = None;
                 // Just started: in use until idle for the panel's dark time.
