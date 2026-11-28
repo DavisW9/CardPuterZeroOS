@@ -7,8 +7,9 @@ runs until the desktop opens, and closing it ends everything it started.
 ## What runs
 
 - **sway**, a tiling Wayland compositor, on DRM card0 (vc4, HDMI). The
-  panel is card1 and stays the device's. Windows tile; dialogs and device
-  apps float.
+  panel is card1 and stays the device's. Windows tile with 6 px gaps and
+  1 px borders, `accent` on the focused one; a lone window fills the TV.
+  Dialogs and device apps float.
 - **pixman**, sway's CPU renderer. GL in the compositor costs about 50 MB
   more and needs one 16 MB contiguous block of CMA for vc4's binner, which
   the 64 MB pool can't promise while page cache sits in it. Apps then get
@@ -102,10 +103,12 @@ and more: Super+F fills the
 TV, Super+Shift+Space floats or tiles, Super+W stacks windows as tabs,
 Super+E splits them again, Super+Q closes.
 
-With a mouse, a click focuses. On a title bar the middle button closes
-the window and the right one floats or tiles it. A floating window drags
-by its title and resizes by its edges; Super with the left or right
-button drags or resizes from anywhere in it.
+With a mouse, a click focuses. Windows have no title bars: the bar names
+every one. On a tab title, in a tabbed or stacked layout, the middle
+button closes the window and the right one floats or tiles it. Alt with
+the left or right button drags or resizes a window from anywhere in it,
+since the device has no Super key; a floating one also resizes by its
+edges.
 
 ## The bar
 

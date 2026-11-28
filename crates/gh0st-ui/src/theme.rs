@@ -1067,7 +1067,7 @@ pub const TV: TvMetrics = TvMetrics {
     bar_h: 32,
     pad: 8,
     gap: 4,
-    radius: 6,
+    radius: 3,
     task_w: 220,
     task_min: 96,
     mark_h: 2,

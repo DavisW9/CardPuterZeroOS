@@ -58,9 +58,12 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Mod4+Shift+Down", "move down"),
 ];
 
-/// The whole config. Windows tile; dialogs and device apps (a fixed size)
-/// float. On a title bar the middle button closes and the right one
-/// floats or tiles; a floating window drags by its title.
+/// The whole config. Windows tile with thin gaps, the wallpaper framing
+/// each like a card; a lone window fills the TV edge to edge. No title
+/// bars: the bar names every window. Tabbed and stacked layouts keep their
+/// tab titles, where the middle button closes and the right one floats or
+/// tiles. Dialogs and device apps (a fixed size) float, and drag with Alt
+/// held: the device has no Super key.
 pub fn config(p: &Palette, run: &Path, mode: Mode, backdrop: &Backdrop) -> String {
     let mut s = String::from("# Written by gh0st-desktop at each start.\n");
     s.push_str(&format!(
@@ -70,14 +73,16 @@ pub fn config(p: &Palette, run: &Path, mode: Mode, backdrop: &Backdrop) -> Strin
     ));
     s.push_str(
         "xwayland enable\n\
-         default_border normal 1\n\
-         default_floating_border normal 1\n\
+         default_border pixel 1\n\
+         default_floating_border pixel 1\n\
          titlebar_border_thickness 1\n\
          titlebar_padding 8 4\n\
          title_align left\n\
-         hide_edge_borders smart\n\
+         gaps inner 6\n\
+         smart_gaps on\n\
+         smart_borders on\n\
          focus_follows_mouse no\n\
-         floating_modifier Mod4 normal\n",
+         floating_modifier Mod1 normal\n",
     );
     s.push_str(&format!(
         "seat * xcursor_theme {} {}\n\
@@ -85,7 +90,9 @@ pub fn config(p: &Palette, run: &Path, mode: Mode, backdrop: &Backdrop) -> Strin
         look::CURSOR,
         look::CURSOR_SIZE
     ));
-    // border, background, text, indicator, child border.
+    // border, background, text, indicator, child border. One border
+    // role: `border`, `accent` on the focused window, `critical` when urgent.
+    // The background and text are the tab titles' in tabbed and stacked.
     let rows = [
         ("focused", p.accent, p.surface, p.fg, p.accent, p.accent),
         ("focused_inactive", p.border, p.bg, p.fg, p.border, p.border),
