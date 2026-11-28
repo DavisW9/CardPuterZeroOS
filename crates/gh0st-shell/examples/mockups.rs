@@ -37,6 +37,8 @@ fn entries(t: &Theme, stock: Option<&Path>) -> Vec<Entry> {
         icon,
         pinned,
         count: 0,
+        folder: String::new(),
+        is_folder: false,
     };
     vec![
         e(
@@ -156,6 +158,28 @@ fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -
             q.chars().for_each(|ch| h.type_char(ch));
         }
         None => h.select(1),
+    }
+    let apps = open_apps(t, stock, 2);
+    let d = dock(t, &apps);
+    let mut c = new_canvas(t);
+    h.draw(&mut c, t, &status(&d, Some(0), ""), 0);
+    c
+}
+
+/// Home with Camera, Music and Recorder in a Media folder: the folder's
+/// tile selected, or the folder open on Music.
+fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canvas {
+    let mut all = entries(t, stock);
+    for e in &mut all {
+        if ["Camera", "Music", "Recorder"].contains(&e.name.as_str()) {
+            e.folder = "Media".into();
+        }
+    }
+    let mut h = Home::new(all, layout, t);
+    h.select(3);
+    if open {
+        h.enter_folder();
+        h.select(1);
     }
     let apps = open_apps(t, stock, 2);
     let d = dock(t, &apps);
@@ -484,6 +508,9 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
             ("home-grid", home(&t, stock, Layout::Grid, None)),
             ("home-list", home(&t, stock, Layout::List, None)),
             ("home-row", home(&t, stock, Layout::Row, None)),
+            ("home-folders", folders(&t, stock, Layout::Grid, false)),
+            ("home-folders-list", folders(&t, stock, Layout::List, false)),
+            ("home-folder-open", folders(&t, stock, Layout::Grid, true)),
             ("switcher", switcher_scene(&t, stock, 2, 1)),
             ("lock", lock(&t, None, true, None)),
             ("lock-unlocking", unlocking(&t, stock)),

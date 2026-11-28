@@ -174,6 +174,8 @@ pub enum Command {
     DnsServers,
     /// Crop a picture in ~/Pictures, by file name, to the wallpaper.
     SetPicture(String),
+    /// Type the home folder app `.0` sits in.
+    AppFolder(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

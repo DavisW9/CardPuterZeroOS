@@ -1873,6 +1873,13 @@ impl Shell {
             icon,
             pinned: self.pins.contains(&a.file),
             count: self.count_for(a),
+            folder: self
+                .config
+                .get_str(&apps::app_key(&a.file, "folder"))
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            is_folder: false,
         }
     }
 
@@ -3493,7 +3500,7 @@ impl Shell {
     fn draw_menu(&mut self, sel: usize) {
         let t = self.t;
         let rows = self.menu_rows();
-        let has_app = self.home.selected().is_some();
+        let has_app = self.home.selected().is_some_and(|e| !e.is_folder);
         let rows: Vec<home::MenuRow> = rows
             .iter()
             .map(|(act, label, value, keys)| home::MenuRow {
@@ -3921,7 +3928,13 @@ impl Shell {
                     self.dirty = true;
                 }
                 State::Release if self.esc_hold.let_go(k.code) => {
-                    self.toast("Hold Esc for power");
+                    // A tap closes an open folder; held, it is still power.
+                    if self.home.leave_folder() {
+                        self.sound(Sound::Move);
+                        self.dirty = true;
+                    } else {
+                        self.toast("Hold Esc for power");
+                    }
                 }
                 _ => {}
             }
@@ -3978,6 +3991,7 @@ impl Shell {
         let name = self
             .home
             .selected()
+            .filter(|e| !e.is_folder)
             .map(|e| e.name.clone())
             .unwrap_or_default();
         let pinned = self
@@ -4114,7 +4128,13 @@ impl Shell {
     }
 
     fn toggle_pin(&mut self) {
-        let Some(id) = self.home.selected().map(|e| e.id.clone()) else {
+        // A folder goes where its first app is: pin that one.
+        let Some(id) = self
+            .home
+            .selected()
+            .filter(|e| !e.is_folder)
+            .map(|e| e.id.clone())
+        else {
             return;
         };
         self.toggle_pin_of(&id);
@@ -4138,6 +4158,11 @@ impl Shell {
     }
 
     fn open_selected(&mut self) {
+        if self.home.enter_folder() {
+            self.sound(Sound::Open);
+            self.dirty = true;
+            return;
+        }
         let Some(id) = self.home.selected().map(|e| e.id.clone()) else {
             return;
         };
