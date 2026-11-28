@@ -91,8 +91,9 @@ are in `docs/hardware-facts.md`.
   with the device's look: `src/sway.rs` writes sway's config from the
   palette and speaks its IPC, `src/look.rs` the GTK, editor and foot
   colours, `src/session.rs` runs sway, `src/app.rs` is the page (windows,
-  apps, keys and mouse on the TV), `src/bar.rs` the TV's top bar and app
-  menu and `src/topbar.rs` them live, `src/panel.rs` a device app on a
+  apps, keys and mouse on the TV), `src/bar.rs` the TV's top bar and its
+  menus and `src/topbar.rs` them live, `src/tree.rs` sway's tree through
+  `src/json.rs`, a small JSON reader, `src/panel.rs` a device app on a
   `gh0st-vfb` virtual panel, `src/real.rs` its TV and `src/fake.rs` a fake
   one. `examples/mockups.rs` renders its screens into `mockups/desktop`;
   `docs/desktop.md` is its guide.

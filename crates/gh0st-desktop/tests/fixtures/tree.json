@@ -323,7 +323,7 @@
               "id": 8,
               "type": "floating_con",
               "orientation": "none",
-              "percent": 0.99159791312788148,
+              "percent": 0.9915979131278815,
               "urgent": false,
               "marks": [],
               "focused": false,
@@ -777,80 +777,14 @@
       "floating": null,
       "scratchpad_state": null,
       "primary": false,
-      "make": "Invalid Vendor Codename - RTK",
-      "model": "HG560T34",
-      "serial": "0x10101010",
+      "make": "Unknown",
+      "model": "TV",
+      "serial": "Unknown",
       "modes": [
         {
-          "width": 1920,
-          "height": 1080,
-          "refresh": 60000,
-          "picture_aspect_ratio": "none"
-        },
-        {
-          "width": 1920,
-          "height": 1080,
-          "refresh": 60000,
-          "picture_aspect_ratio": "64:27"
-        },
-        {
-          "width": 1920,
-          "height": 1080,
-          "refresh": 59940,
-          "picture_aspect_ratio": "16:9"
-        },
-        {
-          "width": 1920,
-          "height": 1080,
-          "refresh": 59940,
-          "picture_aspect_ratio": "64:27"
-        },
-        {
-          "width": 1600,
-          "height": 900,
-          "refresh": 60000,
-          "picture_aspect_ratio": "none"
-        },
-        {
           "width": 1280,
           "height": 720,
           "refresh": 60000,
-          "picture_aspect_ratio": "none"
-        },
-        {
-          "width": 1280,
-          "height": 720,
-          "refresh": 60000,
-          "picture_aspect_ratio": "16:9"
-        },
-        {
-          "width": 1280,
-          "height": 720,
-          "refresh": 59940,
-          "picture_aspect_ratio": "16:9"
-        },
-        {
-          "width": 1024,
-          "height": 768,
-          "refresh": 60004,
-          "picture_aspect_ratio": "none"
-        },
-        {
-          "width": 800,
-          "height": 600,
-          "refresh": 60317,
-          "picture_aspect_ratio": "none"
-        },
-        {
-          "width": 640,
-          "height": 480,
-          "refresh": 60000,
-          "picture_aspect_ratio": "4:3"
-        },
-        {
-          "width": 640,
-          "height": 480,
-          "refresh": 59940,
           "picture_aspect_ratio": "none"
         }
       ],

@@ -16,7 +16,7 @@ pub const KEYBOARD_BY_PATH: &str = "/dev/input/by-path/platform-3f804000.i2c-eve
 pub const KEYBOARD_ALIAS: &str = "/dev/input/cardputer-zero-internal";
 
 /// The scale a panel app's window takes on a display of `w` by `h`: the
-/// largest whole number that leaves room for the title bar and a gap.
+/// largest whole number that leaves room for the bar and the gaps.
 pub fn scale_for(w: u32, h: u32) -> u32 {
     let by_w = w.saturating_sub(24) / W;
     let by_h = h.saturating_sub(64) / H;

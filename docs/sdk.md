@@ -837,7 +837,10 @@ again; Esc hides the card. Quicker work never shows it.
 
 `cx.after(ms)` fires `timer` once. `cx.every(ms)` fires it until
 `cx.cancel(timer)`. Each firing wakes the CPU, so keep timers for things on
-screen. Closing a page stops its timers and kills its jobs.
+screen. Closing a page stops its timers and kills its jobs. A page that
+shows the time arms `cx.after(cx.to_next_minute())`, and again from its
+timer: the wall clock's next minute on a device, the test driver's own
+minutes in tests.
 
 ### Your own fds and children
 
@@ -1040,6 +1043,10 @@ An app the user works at away from the panel, as the Desktop's TV is,
 calls `cx.in_use(true)` while that goes on: the device doesn't lock, though
 the panel may go dark. `cx.in_use(false)` when the use stops starts the
 Lock after count again. The shell honours it for our own apps only.
+
+`cx.lock_device()` locks the device, as a long Tab does; while the panel
+is dark it locks without lighting it. Our own apps only: the Desktop's
+Lock on the TV. `Driver::lock_asks()` counts the asks in a test.
 
 ### Sounds
 

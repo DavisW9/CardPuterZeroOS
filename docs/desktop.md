@@ -28,7 +28,7 @@ The desktop takes the device's palette (`gh0st.palette`) and wallpaper
 
 | What | Where | From |
 |---|---|---|
-| sway's config | `$XDG_RUNTIME_DIR/gh0st-desktop/sway/config` | the mode, the wallpaper, title bars on `surface` with the focused window ringed in `accent`, Inter for titles, the keys |
+| sway's config | `$XDG_RUNTIME_DIR/gh0st-desktop/sway/config` | the mode, the wallpaper, 1 px borders in `border` and `accent` on the focused window, 6 px gaps, tab titles on `surface` in Inter, the keys |
 | GTK 3 | `share/themes/Gh0st/gtk-3.0/gtk.css` | Adwaita, dark or light by `bg`, with the palette over grounds, text, selection, focus and "on" states |
 | Editors | `share/gtksourceview-4/styles/gh0st.xml` | the Text app's syntax colours |
 | foot | `etc/foot/foot.ini` | the palette's ANSI colours |

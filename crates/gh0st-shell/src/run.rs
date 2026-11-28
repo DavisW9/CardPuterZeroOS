@@ -2891,6 +2891,17 @@ impl Shell {
         self.sync_grab();
     }
 
+    /// Locked while the panel is dark, as from the Desktop's TV: the panel
+    /// stays dark, the wake asks the password, and apps and the keyring
+    /// lock now.
+    fn lock_in_dark(&mut self) {
+        self.lock_secure = true;
+        self.lock_apps(true);
+        self.services.tell(&ToDaemon::Lock);
+        self.keyring_open = false;
+        self.unlock_sent = false;
+    }
+
     /// Locked by hand, from home or the switcher: the password is asked.
     fn lock_now(&mut self, now: u64) {
         self.unlock_to = match self.screen {
@@ -3116,9 +3127,12 @@ impl Shell {
         if leave && self.pending.is_none() {
             self.pending = Some(Pending::Leave);
         }
-        match lock_asked(lock, self.lock_holds(), self.app_front()) {
+        let locked = self.lock_secure || self.screen == Screen::Locked;
+        let dark = self.screen == Screen::Off;
+        match lock_asked(lock, locked, dark, self.app_front()) {
             LockAsk::OverApp if self.pending.is_none() => self.pending = Some(Pending::Lock),
             LockAsk::Now => self.lock_now(rt::now_ms()),
+            LockAsk::InDark => self.lock_in_dark(),
             _ => {}
         }
         // What an app says stays private while the device is locked.
@@ -5291,13 +5305,20 @@ enum LockAsk {
     /// long Tab does.
     OverApp,
     Now,
+    /// The panel is dark, as while the TV is used from a mouse: locked
+    /// without lighting it.
+    InDark,
 }
 
-fn lock_asked(asked: bool, holds: bool, app_front: bool) -> LockAsk {
-    match (asked, holds, app_front) {
-        (false, _, _) | (true, true, _) => LockAsk::None,
-        (true, false, true) => LockAsk::OverApp,
-        (true, false, false) => LockAsk::Now,
+fn lock_asked(asked: bool, locked: bool, dark: bool, app_front: bool) -> LockAsk {
+    if !asked || locked {
+        LockAsk::None
+    } else if dark {
+        LockAsk::InDark
+    } else if app_front {
+        LockAsk::OverApp
+    } else {
+        LockAsk::Now
     }
 }
 
@@ -5423,14 +5444,17 @@ mod tests {
 
     #[test]
     fn an_apps_lock_locks_once_over_the_app_or_at_once() {
-        assert_eq!(lock_asked(false, false, true), LockAsk::None);
+        assert_eq!(lock_asked(false, false, false, true), LockAsk::None);
         assert_eq!(
-            lock_asked(true, true, true),
+            lock_asked(true, true, false, true),
             LockAsk::None,
             "already locked"
         );
-        assert_eq!(lock_asked(true, false, true), LockAsk::OverApp);
-        assert_eq!(lock_asked(true, false, false), LockAsk::Now);
+        assert_eq!(lock_asked(true, false, false, true), LockAsk::OverApp);
+        assert_eq!(lock_asked(true, false, false, false), LockAsk::Now);
+        // Dark, the TV used from a mouse: the commonest case.
+        assert_eq!(lock_asked(true, false, true, true), LockAsk::InDark);
+        assert_eq!(lock_asked(true, false, true, false), LockAsk::InDark);
     }
 
     #[test]
