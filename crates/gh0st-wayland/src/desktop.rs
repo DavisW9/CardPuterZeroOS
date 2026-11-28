@@ -88,6 +88,16 @@ pub enum Change {
     /// (true), or input came again (false). An app inhibiting idle, a
     /// playing video, holds it off.
     Idle(bool),
+    /// A window of ours may be drawn now.
+    WindowReady(SurfaceId),
+    /// Its close button, or the window menu's Close.
+    WindowClosed(SurfaceId),
+    /// The compositor gave a buffer back: a frame waiting may go.
+    WindowFree(SurfaceId),
+    /// A window of ours got the keyboard (true) or lost it.
+    WindowFocus(SurfaceId, bool),
+    /// A key into the window of ours that has focus, by Linux code.
+    WindowKey(u16, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +115,13 @@ enum Kind {
     Bound,
     Lock,
     Idle,
+    WmBase,
+    XdgSurface,
+    Toplevel,
+    Buffer,
+    SeatKeyboard,
+    /// Surfaces and pools: events we don't use.
+    Plain,
 }
 
 struct Global {
@@ -153,6 +170,9 @@ pub struct Client {
     lock: Option<Lock>,
     idle_notifier: Option<u32>,
     idle: Option<u32>,
+    shell: Option<window::Shell>,
+    windows_ours: Vec<window::Win>,
+    seat_keyboard: Option<u32>,
 }
 
 impl Client {
@@ -185,6 +205,9 @@ impl Client {
             lock: None,
             idle_notifier: None,
             idle: None,
+            shell: None,
+            windows_ours: Vec::new(),
+            seat_keyboard: None,
         };
         let registry = c.new_id(Kind::Registry);
         c.send(Writer::new(DISPLAY, 1).uint(registry))?;
@@ -221,6 +244,18 @@ impl Client {
         }
         if let (Some((name, _)), Some(_)) = (wanted(&c, IDLE), c.seat) {
             c.idle_notifier = Some(c.bind(registry, name, IDLE, 1, Kind::Bound)?);
+        }
+        if let (Some((comp, cv)), Some((shm, _)), Some((wm, _))) = (
+            wanted(&c, window::COMPOSITOR),
+            wanted(&c, window::SHM),
+            wanted(&c, window::WM_BASE),
+        ) && cv >= 4
+        {
+            c.shell = Some(window::Shell {
+                compositor: c.bind(registry, comp, window::COMPOSITOR, 4, Kind::Bound)?,
+                shm: c.bind(registry, shm, window::SHM, 1, Kind::Bound)?,
+                wm_base: c.bind(registry, wm, window::WM_BASE, 1, Kind::WmBase)?,
+            });
         }
         if let Some((name, _)) = wanted(&c, SESSION_LOCK) {
             c.lock_manager = Some(c.bind(registry, name, SESSION_LOCK, 1, Kind::Bound)?);
@@ -428,10 +463,11 @@ impl Client {
         self.conn.fill()?;
         let mut changes = Vec::new();
         while let Some(m) = self.conn.pop()? {
-            if let Some(c) = self.handle(m)?
-                && !changes.contains(&c)
-            {
-                changes.push(c);
+            if let Some(c) = self.handle(m)? {
+                // One note that the list changed is enough; every key counts.
+                if c != Change::Windows || !changes.contains(&c) {
+                    changes.push(c);
+                }
             }
         }
         self.conn.flush()?;
@@ -724,6 +760,14 @@ impl Client {
                 }
                 Ok(Some(Change::LockFailed))
             }
+            (
+                Kind::WmBase
+                | Kind::XdgSurface
+                | Kind::Toplevel
+                | Kind::Buffer
+                | Kind::SeatKeyboard,
+                _,
+            ) => self.window_event(kind, &m),
             (Kind::Idle, 0 | 1) if self.idle == Some(m.object) => {
                 Ok(Some(Change::Idle(m.opcode == 0)))
             }
@@ -762,6 +806,9 @@ fn cut(mut s: String) -> String {
     }
     s
 }
+
+mod window;
+pub use window::SurfaceId;
 
 #[cfg(test)]
 mod tests;

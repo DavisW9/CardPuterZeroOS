@@ -463,3 +463,115 @@ fn idle_and_back() {
     let m = f.read();
     assert_eq!((m.object, m.opcode), (id, 0), "the old one destroyed");
 }
+
+#[test]
+fn a_window_of_ours_draws_in_two_buffers_and_hears_its_keys() {
+    let mut globals = ALL.to_vec();
+    globals.push(("wl_compositor", 6));
+    globals.push(("wl_shm", 1));
+    globals.push(("xdg_wm_base", 5));
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    assert!(c.can_make_windows());
+    assert_eq!(b.by_iface[window::COMPOSITOR].1, 4);
+    let wm = b.by_iface[window::WM_BASE].0;
+
+    let id = c.open_window("Files", "gh0st-files", 8, 4).unwrap();
+    assert!(c.window_frame(id).is_none(), "not before its configure");
+    c.dispatch().unwrap();
+    let kb = Args::new(&f.read().body).uint().unwrap(); // seat.get_keyboard
+    let surface = Args::new(&f.read().body).uint().unwrap(); // create_surface
+    let m = f.read(); // get_xdg_surface(id, surface)
+    let mut a = Args::new(&m.body);
+    let xdg = a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), surface);
+    let m = f.read(); // get_toplevel
+    assert_eq!(Args::new(&m.body).uint().unwrap(), id);
+    assert_eq!(
+        Args::new(&f.read().body).string().unwrap().as_deref(),
+        Some("Files")
+    );
+    assert_eq!(
+        Args::new(&f.read().body).string().unwrap().as_deref(),
+        Some("gh0st-files")
+    );
+    for _ in 0..3 {
+        f.read(); // max, min, commit
+    }
+    let m = f.read(); // create_pool(id, fd, size): two frames of 8x4x4
+    let mut a = Args::new(&m.body);
+    a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), 8 * 4 * 4 * 2);
+    let mut bufs = Vec::new();
+    for i in 0..2 {
+        let m = f.read();
+        let mut a = Args::new(&m.body);
+        bufs.push(a.uint().unwrap());
+        assert_eq!(a.uint().unwrap(), i * 8 * 4 * 4, "offset");
+        assert_eq!(
+            (a.uint().unwrap(), a.uint().unwrap(), a.uint().unwrap()),
+            (8, 4, 32)
+        );
+    }
+
+    // Configure: acked, then drawable.
+    f.send(Writer::new(xdg, 0).uint(9));
+    assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (xdg, 4));
+    c.window_frame(id).unwrap().fill(0x00ff_0000);
+    c.present(id, 0..4).unwrap();
+    c.window_frame(id).unwrap().fill(0x0000_ff00);
+    c.present(id, 1..2).unwrap();
+    assert!(c.window_frame(id).is_none(), "both with the compositor");
+    c.dispatch().unwrap();
+    let attach = f.read();
+    assert_eq!((attach.object, attach.opcode), (surface, 1));
+    assert_eq!(Args::new(&attach.body).uint().unwrap(), bufs[0]);
+    let dmg = f.read();
+    let mut a = Args::new(&dmg.body);
+    assert_eq!(
+        (
+            a.uint().unwrap(),
+            a.uint().unwrap(),
+            a.uint().unwrap(),
+            a.uint().unwrap()
+        ),
+        (0, 0, 8, 4)
+    );
+    f.read(); // commit
+    assert_eq!(Args::new(&f.read().body).uint().unwrap(), bufs[1]);
+    f.read();
+    f.read();
+    f.send(Writer::new(bufs[0], 0));
+    assert_eq!(settle(&mut c), vec![Change::WindowFree(id)]);
+    assert!(c.window_frame(id).is_some());
+
+    // Ping, focus, keys, close.
+    f.send(Writer::new(wm, 0).uint(77));
+    f.send(Writer::new(kb, 1).uint(1).uint(surface).array(&[]));
+    f.send(Writer::new(kb, 3).uint(2).uint(0).uint(30).uint(1));
+    f.send(Writer::new(kb, 3).uint(3).uint(0).uint(30).uint(0));
+    f.send(Writer::new(kb, 3).uint(4).uint(0).uint(30).uint(1));
+    f.send(Writer::new(id, 1));
+    assert_eq!(
+        settle(&mut c),
+        vec![
+            Change::WindowFocus(id, true),
+            Change::WindowKey(30, true),
+            Change::WindowKey(30, false),
+            Change::WindowKey(30, true),
+            Change::WindowClosed(id),
+        ]
+    );
+    let pong = f.read();
+    assert_eq!((pong.object, pong.opcode), (wm, 3));
+    assert_eq!(Args::new(&pong.body).uint().unwrap(), 77);
+    c.close_window(id).unwrap();
+    assert!(c.window_frame(id).is_none());
+}

@@ -8,6 +8,7 @@
 //!   windows point DX DY     move the pointer
 //!   windows lock SECONDS    lock the session that long, then unlock
 //!   windows idle MS         watch for that long without input, and back
+//!   windows window          a 4x test pattern; prints its keys until closed
 
 use gh0st_wayland::{Change, Client, conn};
 use std::process::ExitCode;
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
         ["idle", ms] => c
             .watch_idle(ms.parse().unwrap_or(5000))
             .and_then(|_| watch(&mut c)),
+        ["window"] => test_window(&mut c),
         ["power", "on"] => c.set_power(true),
         ["power", "off"] => c.set_power(false),
         [verb, w] if id(w).is_some() => {
@@ -163,4 +165,52 @@ fn lock_for(c: &mut Client, secs: u64) -> gh0st_wayland::Result<()> {
     println!("locked: {}", c.is_locked());
     std::thread::sleep(std::time::Duration::from_secs(secs));
     c.unlock()
+}
+
+/// A panel-sized pattern at 4x, as a panel app will show: bars and a
+/// one-pixel grid, so the scaling shows plain.
+fn test_window(c: &mut Client) -> gh0st_wayland::Result<()> {
+    const W: u32 = 320;
+    const H: u32 = 170;
+    const S: u32 = 4;
+    let id = c.open_window("Test pattern", "gh0st-test", W * S, H * S)?;
+    let bars = [0x3ddc97, 0x88c0d0, 0xc3a6ff, 0xfe8019, 0xebbcba, 0x101418];
+    loop {
+        let mut pfd = libc::pollfd {
+            fd: c.fd(),
+            events: libc::POLLIN | if c.wants_write() { libc::POLLOUT } else { 0 },
+            revents: 0,
+        };
+        // SAFETY: one pollfd we own.
+        unsafe { libc::poll(&mut pfd, 1, -1) };
+        for ch in c.dispatch()? {
+            match ch {
+                Change::WindowReady(w) | Change::WindowFree(w) if w == id => {
+                    if let Some(px) = c.window_frame(id) {
+                        for y in 0..H * S {
+                            for x in 0..W * S {
+                                let (sx, sy) = (x / S, y / S);
+                                let grid = sx % 16 == 0 || sy % 16 == 0;
+                                px[(y * W * S + x) as usize] = if grid {
+                                    0xffffff
+                                } else {
+                                    bars[(sx * 6 / W) as usize]
+                                };
+                            }
+                        }
+                        c.present(id, 0..H * S)?;
+                    }
+                }
+                Change::WindowClosed(w) if w == id => {
+                    c.close_window(id)?;
+                    return c.roundtrip();
+                }
+                Change::WindowKey(code, down) => {
+                    println!("key {code} {}", if down { "down" } else { "up" })
+                }
+                Change::WindowFocus(_, on) => println!("focus {on}"),
+                _ => {}
+            }
+        }
+    }
 }

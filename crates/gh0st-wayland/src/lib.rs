@@ -15,7 +15,7 @@ pub mod desktop;
 pub mod wire;
 
 pub use conn::Conn;
-pub use desktop::{Change, Client, Window, WindowId};
+pub use desktop::{Change, Client, SurfaceId, Window, WindowId};
 
 use std::fmt;
 
