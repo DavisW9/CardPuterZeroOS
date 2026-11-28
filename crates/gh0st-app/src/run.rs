@@ -257,6 +257,7 @@ fn main_loop(
                             rt_.notice_action(tag, id, now);
                         }
                     }
+                    Some("lock") => rt_.locked(m.get(1).map(String::as_str) == Some("1"), now),
                     Some("lowmem") => {
                         if let Some(level) = m.get(1).and_then(|v| v.parse().ok()) {
                             rt_.low_memory(level, now);

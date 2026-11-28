@@ -74,6 +74,15 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
   a death signal from the app, and the app, a subreaper, ends labwc's apps
   when labwc goes.
 - USB and Bluetooth keyboards and mice reach labwc directly, on seat0.
+- When the device locks, the shell says so to every app on link version 3
+  (`lock`, `docs/apps.md`), the Desktop too while it runs behind. It locks
+  the session with `ext_session_lock_manager_v1`: the TV goes black and no
+  app gets input, a plugged-in keyboard's included. Unlocking the device
+  gives the session back as it was. The lock makes no lock surfaces: labwc
+  covers each output itself, and labwc 0.8.3 crashed on unlock with one of
+  ours (a single pixel scaled by a viewport) in place.
+- The panel going dark doesn't touch the TV: it may be in use from a
+  plugged-in keyboard, or showing a video.
 
 ## Keys and pointer
 
@@ -100,8 +109,11 @@ The Desktop app sees labwc's windows through `gh0st-wayland`, our own
 client, with no libwayland. It binds `zwlr_foreign_toplevel_manager_v1`
 (version 3) for each window's title, app id and state, and to focus,
 close, minimize and maximize it; `wl_seat` to focus; and
-`zwlr_output_power_manager_v1` to turn the display off and on. Nothing it
-binds sends file descriptors; any that come are closed.
+`zwlr_output_power_manager_v1` to turn the display off and on,
+`zwp_virtual_keyboard_manager_v1` and `zwlr_virtual_pointer_manager_v1` to
+type and point, and `ext_session_lock_manager_v1` to lock. The keyboard's
+XKB keymap goes to labwc in a memfd; nothing it binds sends file
+descriptors back, and any that come are closed.
 
 The connection stays open for the session. libwayland drops a client as
 soon as it hangs up, without reading what it sent, so a one-shot client
@@ -113,6 +125,10 @@ windows                       # list
 windows watch                 # print changes as they come
 windows focus|close|min|max|restore ID
 windows power off|on
+windows type WORDS
+windows point DX DY
+windows lock SECONDS
+windows globals
 ```
 
 ## The apps

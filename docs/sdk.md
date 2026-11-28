@@ -1028,6 +1028,14 @@ the user watches without typing, a player or a clock, calls
 `cx.keep_awake(false)` lets it go dark again. Ask only while it matters:
 the screen is the biggest drain after Wi-Fi.
 
+### The lock
+
+When the device locks, every page hears `Page::locked(true, cx)`, in front
+or behind, and `locked(false, cx)` when it unlocks. An app that shows
+something past the panel hides it there: the Desktop locks its TV. A
+background app keeps running while the device is locked, so this is where
+it stops showing or taking input. `Driver::locked(on)` sends it in a test.
+
 ### Sounds
 
 Keys sound on their own while the user has System sounds on: a tick when

@@ -376,3 +376,59 @@ fn fixed_is_24_8() {
     assert_eq!(fixed(1.0), 256);
     assert_eq!(fixed(-0.5), -128);
 }
+
+#[test]
+fn locks_and_unlocks_the_session() {
+    let mut globals = ALL.to_vec();
+    globals.push(("ext_session_lock_manager_v1", 1));
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    assert!(c.can_lock());
+    let manager = b.by_iface[SESSION_LOCK].0;
+
+    c.lock().unwrap();
+    c.lock().unwrap(); // already asked: nothing more
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (manager, 1));
+    let lock = Args::new(&m.body).uint().unwrap();
+    assert!(!c.is_locked());
+    f.send(Writer::new(lock, 0));
+    assert_eq!(settle(&mut c), vec![Change::Locked]);
+    assert!(c.is_locked());
+
+    c.unlock().unwrap();
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (lock, 2), "unlock_and_destroy");
+    assert!(!c.is_locked());
+}
+
+#[test]
+fn a_refused_lock_is_destroyed_not_unlocked() {
+    let mut globals = ALL.to_vec();
+    globals.push(("ext_session_lock_manager_v1", 1));
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, _) = server.join().unwrap();
+    c.lock().unwrap();
+    c.dispatch().unwrap();
+    let lock = Args::new(&f.read().body).uint().unwrap();
+    f.send(Writer::new(lock, 1));
+    assert_eq!(settle(&mut c), vec![Change::LockFailed]);
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (lock, 0), "destroy");
+    assert!(!c.is_locked());
+    // An unlock after it sends nothing.
+    c.unlock().unwrap();
+    assert!(!c.wants_write());
+}

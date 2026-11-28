@@ -379,6 +379,13 @@ impl Runtime {
         }
     }
 
+    /// The device locked or unlocked: every page hears it.
+    pub fn locked(&mut self, locked: bool, now: u64) {
+        for i in (0..self.stack.len()).rev() {
+            self.call_quiet(i, now, |p, cx| p.locked(locked, cx));
+        }
+    }
+
     /// Hands `files` to the page on top.
     pub fn opened(&mut self, files: Vec<PathBuf>, now: u64) {
         let top = self.stack.len().saturating_sub(1);

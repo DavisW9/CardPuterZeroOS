@@ -1162,6 +1162,16 @@ impl Shell {
         }
     }
 
+    /// The device locked or unlocked: every app on link version 3 hears it,
+    /// in front or behind. The Desktop locks its TV with it.
+    fn tell_lock(&self, locked: bool) {
+        for t in self.tasks.iter() {
+            if let Some(l) = t.link.as_ref().filter(|_| t.link_v >= 3) {
+                l.send(&["lock", if locked { "1" } else { "0" }]);
+            }
+        }
+    }
+
     fn drop_preview(&mut self, id: u64) {
         let had = self.preview.len();
         self.preview.retain(|(i, _)| *i != id);
@@ -2817,6 +2827,7 @@ impl Shell {
         // Nothing queued before the lock may run past it.
         self.pending = None;
         self.services.tell(&ToDaemon::Lock);
+        self.tell_lock(true);
         // What was copied may be a password: it goes with the lock, unless
         // Settings keeps it.
         if self.config.get_bool(config::key::CLIPBOARD_KEEP) != Some(true) {
@@ -2852,6 +2863,7 @@ impl Shell {
     }
 
     fn unlock(&mut self) {
+        self.tell_lock(false);
         self.lock.rest();
         self.lock_secure = false;
         self.dark_since = None;

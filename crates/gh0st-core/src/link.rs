@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 /// Where an app finds its end: the fd number, in its env.
 pub const ENV: &str = "GH0ST_SHELL_FD";
 /// The link's version, sent in `hello`. Version 1 peers read at most
-/// [`LEGACY_MAX`] bytes a message.
-pub const VERSION: u32 = 2;
+/// [`LEGACY_MAX`] bytes a message; version 3 hears `lock`.
+pub const VERSION: u32 = 3;
 /// The longest message a version 1 peer reads.
 pub const LEGACY_MAX: usize = 512;
 /// The longest message either side sends: a path and its verb fit. macOS

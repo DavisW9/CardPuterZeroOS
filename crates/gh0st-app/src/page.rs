@@ -141,6 +141,13 @@ pub trait Page {
         let _ = (level, cx);
     }
 
+    /// The device locked (true) or unlocked. Every page on the stack hears
+    /// it, in front or behind: an app that shows something past the panel,
+    /// as the Desktop's TV, hides it here. Needs a shell on link version 3.
+    fn locked(&mut self, locked: bool, cx: &mut Cx) {
+        let _ = (locked, cx);
+    }
+
     /// The answer to [`Cx::pick`]: the paths picked, or None when the user
     /// gave up or no chooser was there.
     fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {

@@ -28,6 +28,8 @@ pub struct Real {
     connected: bool,
     stopping: bool,
     error: Option<String>,
+    /// The device is locked: the session is, as soon as we reach it.
+    locked: bool,
 }
 
 /// Whether a display is on an HDMI connector of the HDMI card.
@@ -61,6 +63,7 @@ impl Real {
             uevents: gh0st_core::status::Watch::uevents().ok(),
             connected: hdmi_connected(Path::new(DRM)),
             stopping: false,
+            locked: false,
         }
     }
 
@@ -81,6 +84,9 @@ impl Real {
                 self.client = Some(c);
                 self.display = Some(name);
                 self.dir = None;
+                if self.locked {
+                    self.with_client(|c| c.lock());
+                }
             }
             Err(e) => self.error = Some(format!("Can't reach the desktop: {e}")),
         }
@@ -264,6 +270,15 @@ impl Tv for Real {
 
     fn set_power(&mut self, on: bool) {
         self.with_client(|c| c.set_power(on));
+    }
+
+    fn lock(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked {
+            self.with_client(|c| c.release_keys().and_then(|_| c.lock()));
+        } else {
+            self.with_client(|c| c.unlock());
+        }
     }
 
     fn fds(&self) -> Vec<RawFd> {

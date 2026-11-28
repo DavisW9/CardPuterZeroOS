@@ -247,6 +247,12 @@ impl Driver {
         self
     }
 
+    /// The shell's `lock 1` or `lock 0`.
+    pub fn locked(&mut self, locked: bool) -> &mut Driver {
+        self.rt.locked(locked, self.now);
+        self
+    }
+
     pub fn low_memory(&mut self, level: u8) -> &mut Driver {
         self.rt.low_memory(level, self.now);
         self

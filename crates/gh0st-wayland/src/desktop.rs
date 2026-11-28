@@ -24,6 +24,7 @@ const POWER_MANAGER: &str = "zwlr_output_power_manager_v1";
 const SEAT: &str = "wl_seat";
 const OUTPUT: &str = "wl_output";
 const VIRTUAL_KEYBOARD: &str = "zwp_virtual_keyboard_manager_v1";
+const SESSION_LOCK: &str = "ext_session_lock_manager_v1";
 const VIRTUAL_POINTER: &str = "zwlr_virtual_pointer_manager_v1";
 
 /// The keyboard the Desktop app types with: US on evdev codes. The
@@ -77,6 +78,11 @@ pub enum Change {
     Power { on: bool },
     /// The compositor refused a power change.
     PowerFailed,
+    /// The session is locked: the outputs show black, and no app gets
+    /// input.
+    Locked,
+    /// The compositor refused the lock, or ended it.
+    LockFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,6 +98,7 @@ enum Kind {
     Keyboard,
     Pointer,
     Bound,
+    Lock,
 }
 
 struct Global {
@@ -103,6 +110,11 @@ struct Global {
 struct Output {
     global: u32,
     power: Option<u32>,
+}
+
+struct Lock {
+    id: u32,
+    locked: bool,
 }
 
 struct Slot {
@@ -131,6 +143,8 @@ pub struct Client {
     held: Vec<u32>,
     mods: u32,
     epoch: Instant,
+    lock_manager: Option<u32>,
+    lock: Option<Lock>,
 }
 
 impl Client {
@@ -159,6 +173,8 @@ impl Client {
             held: Vec::new(),
             mods: 0,
             epoch: Instant::now(),
+            lock_manager: None,
+            lock: None,
         };
         let registry = c.new_id(Kind::Registry);
         c.send(Writer::new(DISPLAY, 1).uint(registry))?;
@@ -192,6 +208,9 @@ impl Client {
             .collect();
         for name in outputs {
             c.add_output(registry, name)?;
+        }
+        if let Some((name, _)) = wanted(&c, SESSION_LOCK) {
+            c.lock_manager = Some(c.bind(registry, name, SESSION_LOCK, 1, Kind::Bound)?);
         }
         if let Some(seat) = c.seat {
             if let Some((name, _)) = wanted(&c, VIRTUAL_KEYBOARD) {
@@ -324,6 +343,44 @@ impl Client {
                 .int(notches),
         )?;
         self.send(Writer::new(p, 4))
+    }
+
+    /// Whether the session can be locked.
+    pub fn can_lock(&self) -> bool {
+        self.lock_manager.is_some()
+    }
+
+    /// Whether our lock holds the session now.
+    pub fn is_locked(&self) -> bool {
+        self.lock.as_ref().is_some_and(|l| l.locked)
+    }
+
+    /// Locks the session: the outputs show black, and no app gets input,
+    /// a plugged-in keyboard's included. `Change::Locked` confirms it.
+    ///
+    /// It makes no lock surfaces: labwc covers each output itself, and
+    /// labwc 0.8.3 crashed on unlock with ours (a single pixel scaled by a
+    /// viewport) in place.
+    pub fn lock(&mut self) -> Result<()> {
+        let manager = self.lock_manager.ok_or(Error::Missing(SESSION_LOCK))?;
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        let id = self.new_id(Kind::Lock);
+        self.send(Writer::new(manager, 1).uint(id))?;
+        self.lock = Some(Lock { id, locked: false });
+        Ok(())
+    }
+
+    /// Gives the session back.
+    pub fn unlock(&mut self) -> Result<()> {
+        let Some(l) = self.lock.take() else {
+            return Ok(());
+        };
+        // After `locked` only unlock_and_destroy may end it; before, destroy.
+        self.send(Writer::new(l.id, if l.locked { 2 } else { 0 }))?;
+        self.objects.remove(&l.id);
+        Ok(())
     }
 
     /// Whether the display can be turned off and on.
@@ -617,6 +674,21 @@ impl Client {
                     .position(|s| s.shown.id == m.object)
                     .map(|i| self.slots.remove(i).ready);
                 Ok(was_shown.unwrap_or(false).then_some(Change::Windows))
+            }
+            (Kind::Lock, 0) => {
+                if let Some(l) = self.lock.as_mut().filter(|l| l.id == m.object) {
+                    l.locked = true;
+                }
+                Ok(Some(Change::Locked))
+            }
+            (Kind::Lock, 1) => {
+                // Refused, or ended by the compositor: destroy, never unlock.
+                if self.lock.as_ref().is_some_and(|l| l.id == m.object) {
+                    self.lock = None;
+                    self.send(Writer::new(m.object, 0))?;
+                    self.objects.remove(&m.object);
+                }
+                Ok(Some(Change::LockFailed))
             }
             (Kind::Power, 0) => {
                 let mode = a.uint()?;

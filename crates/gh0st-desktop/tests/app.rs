@@ -134,6 +134,18 @@ fn going_behind_lets_go_of_the_keys() {
 }
 
 #[test]
+fn the_device_lock_locks_the_tv_and_lets_go_of_keys() {
+    let (mut d, log) = running();
+    d.keys("7\ndown a");
+    take(&log);
+    d.locked(true);
+    assert_eq!(take(&log), ["release", "lock true"]);
+    assert_eq!(d.title(), "Desktop");
+    d.locked(false);
+    assert_eq!(take(&log), ["lock false"]);
+}
+
+#[test]
 fn an_idle_page_wakes_for_nothing_but_the_clock() {
     let (mut d, _) = running();
     d.wait(100);

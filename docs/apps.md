@@ -144,6 +144,7 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
 - **Version 2** messages may be 8 KB. A version 1 peer reads 512 bytes, so
   each side sends `open` and anything longer only once the other said
   `hello 2`. A message too long is never cut: it is not sent.
+- **Version 3** adds `lock`, sent only to an app that said `hello 3`.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -151,7 +152,7 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `2` | The app speaks the link, version 2. Without it the shell treats the app as stock |
+| `hello` `3` | The app speaks the link, at that version. Without it the shell treats the app as stock |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
 | `toast` text | A short message above the bottom bar for 1.5 s. Not shown while the device is locked |
 | `awake` `1` or `0` | Keep the screen on while the app is in front, for a player or a clock. `0` lets it go dark again |
@@ -165,10 +166,11 @@ Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `2` | The protocol version, sent first |
+| `hello` `3` | The protocol version, sent first |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |
+| `lock` `1` or `0` | The device locked or unlocked. Sent to every app on version 3, in front or behind: hide what shows past the panel |
 | `pause` | The app runs behind now. Stop drawing, close the keyboard, answer `paused` |
 | `resume` | The app is in front again. Open the keyboard and draw all of the screen |
 

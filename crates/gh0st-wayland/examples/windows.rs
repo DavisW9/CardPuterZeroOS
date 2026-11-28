@@ -6,6 +6,7 @@
 //!   windows power on|off
 //!   windows type WORDS      lowercase letters, digits, space; Enter after
 //!   windows point DX DY     move the pointer
+//!   windows lock SECONDS    lock the session that long, then unlock
 
 use gh0st_wayland::{Change, Client, conn};
 use std::process::ExitCode;
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
             (Ok(x), Ok(y)) => c.pointer_move(x, y),
             _ => Ok(()),
         },
+        ["lock", secs] => lock_for(&mut c, secs.parse().unwrap_or(3)),
         ["power", "on"] => c.set_power(true),
         ["power", "off"] => c.set_power(false),
         [verb, w] if id(w).is_some() => {
@@ -144,4 +146,17 @@ fn type_text(c: &mut Client, text: &str) -> gh0st_wayland::Result<()> {
         c.key(code, false)?;
     }
     Ok(())
+}
+
+/// Locks the session, holds it, unlocks.
+fn lock_for(c: &mut Client, secs: u64) -> gh0st_wayland::Result<()> {
+    c.lock()?;
+    c.roundtrip()?;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !c.is_locked() && std::time::Instant::now() < end {
+        c.roundtrip()?;
+    }
+    println!("locked: {}", c.is_locked());
+    std::thread::sleep(std::time::Duration::from_secs(secs));
+    c.unlock()
 }

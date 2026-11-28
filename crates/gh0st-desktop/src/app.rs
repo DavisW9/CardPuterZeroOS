@@ -480,6 +480,16 @@ impl Page for App {
         self.sync(cx);
     }
 
+    /// The device locked: so does the TV, until it unlocks.
+    fn locked(&mut self, locked: bool, cx: &mut Cx) {
+        if locked {
+            self.let_go();
+            self.view = View::Windows;
+        }
+        self.tv.lock(locked);
+        cx.redraw();
+    }
+
     fn covered(&mut self, _: &mut Cx) {
         self.let_go();
     }

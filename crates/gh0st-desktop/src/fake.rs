@@ -159,6 +159,10 @@ impl Tv for Fake {
         self.note(format!("power {on}"));
     }
 
+    fn lock(&mut self, locked: bool) {
+        self.note(format!("lock {locked}"));
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()
     }

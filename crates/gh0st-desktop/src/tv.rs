@@ -47,6 +47,9 @@ pub trait Tv {
     fn pointer_scroll(&mut self, notches: i32);
     /// Turns the display off or on.
     fn set_power(&mut self, on: bool);
+    /// Locks the session while the device is locked: black on the TV, and
+    /// no app gets input, a plugged-in keyboard's included.
+    fn lock(&mut self, locked: bool);
     /// The fds to watch now; the page follows this after every call.
     fn fds(&self) -> Vec<RawFd>;
     /// `fd` is readable. True if what the page shows may have changed.
