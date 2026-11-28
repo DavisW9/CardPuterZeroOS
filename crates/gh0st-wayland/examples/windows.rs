@@ -183,7 +183,7 @@ fn test_window(c: &mut Client) -> gh0st_wayland::Result<()> {
     const W: u32 = 320;
     const H: u32 = 170;
     const S: u32 = 4;
-    let id = c.open_window("Test pattern", "gh0st-test", W * S, H * S)?;
+    let id = c.open_window("Test pattern", "gh0st-test", (W * S, H * S), (W, H))?;
     let bars = [0x3ddc97, 0x88c0d0, 0xc3a6ff, 0xfe8019, 0xebbcba, 0x101418];
     loop {
         let mut pfd = libc::pollfd {

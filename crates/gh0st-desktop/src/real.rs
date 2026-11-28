@@ -112,9 +112,12 @@ pub fn command(
     let base_data = std::env::var("XDG_DATA_DIRS").ok();
     let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
     let env = session::env(paths, base_data.as_deref(), base_config.as_deref());
-    let inner: Vec<OsString> = std::iter::once(app.program)
-        .chain(app.args.iter().copied())
-        .map(OsString::from)
+    let inner: Vec<OsString> = std::iter::once(OsString::from(app.program))
+        .chain(
+            app.args
+                .iter()
+                .map(|a| crate::menu::expand_arg(a, &paths.home)),
+        )
         .collect();
     let argv = sandboxed(paths, &runtime, display, app, &inner)
         .ok_or_else(|| format!("Couldn't open {}: no sandbox", app.label))?;
@@ -367,10 +370,13 @@ impl Real {
             Group {
                 title: "Desktop",
                 items: desktop,
+                folded: false,
             },
             Group {
                 title: "Device",
                 items: device,
+                // The desktop's apps first; the device's one row away.
+                folded: true,
             },
         ]
     }
@@ -420,7 +426,13 @@ impl Real {
             }
             Ask::Open(Pick::Stop) => self.stop_asked = true,
             // The bar turns these into Focus, Float, Fullscreen and Close.
-            Ask::Open(Pick::Window(_) | Pick::Float | Pick::Fullscreen | Pick::CloseWindow) => {}
+            Ask::Open(
+                Pick::Window(_)
+                | Pick::Float
+                | Pick::Fullscreen
+                | Pick::CloseWindow
+                | Pick::Unfold(_),
+            ) => {}
         }
     }
 
@@ -436,10 +448,12 @@ impl Real {
         if !p.dirty {
             return;
         }
-        let s = self.scale;
+        let Some((dw, dh)) = c.surface_size(w) else {
+            return;
+        };
         if let Some(frame) = c.window_frame(w) {
-            panel::draw(p.pair.pixels(), frame, s);
-            if c.present(w, 0..panel::H * s).is_ok() {
+            panel::draw(p.pair.pixels(), frame, dw, dh);
+            if c.present(w, 0..dh).is_ok() {
                 p.dirty = false;
             }
             let _ = c.send_now();
@@ -596,7 +610,14 @@ impl Real {
                     self.active = !idle;
                     shown = true;
                 }
-                Change::WindowReady(w) | Change::WindowFree(w) => self.draw_panel(w),
+                // Ready again at a new size: the whole picture again.
+                Change::WindowReady(w) => {
+                    if let Some(p) = self.panels.iter_mut().find(|p| p.window == w) {
+                        p.dirty = true;
+                    }
+                    self.draw_panel(w);
+                }
+                Change::WindowFree(w) => self.draw_panel(w),
                 Change::WindowClosed(w) => {
                     self.end_panel(w);
                     shown = true;
@@ -908,8 +929,8 @@ impl Tv for Real {
             c.open_window(
                 &app.entry.name,
                 &format!("gh0st-panel-{stem}"),
-                panel::W * s,
-                panel::H * s,
+                (panel::W * s, panel::H * s),
+                (panel::W, panel::H),
             )
         });
         let window = match opened {

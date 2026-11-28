@@ -128,6 +128,8 @@ pub(super) struct Win {
     pub h: u32,
     /// Acked its first configure: it may be drawn.
     pub ready: bool,
+    /// A size the compositor gave a toplevel, until its configure ends.
+    pending: Option<(u32, u32)>,
 }
 
 /// Two frames in one shared file, made once the size is known.
@@ -220,9 +222,16 @@ impl Client {
         self.shell.as_ref().ok_or(Error::Missing(WM_BASE))
     }
 
-    /// Opens a window of `w` by `h` pixels. It may be drawn once
-    /// `Change::WindowReady` says so.
-    pub fn open_window(&mut self, title: &str, app_id: &str, w: u32, h: u32) -> Result<SurfaceId> {
+    /// Opens a window of `w` by `h` pixels, never smaller than `min`. It
+    /// may be drawn once `Change::WindowReady` says so, and says so again
+    /// at each new size the compositor gives: draw the whole frame then.
+    pub fn open_window(
+        &mut self,
+        title: &str,
+        app_id: &str,
+        (w, h): (u32, u32),
+        min: (u32, u32),
+    ) -> Result<SurfaceId> {
         let sh = self.shell()?;
         let (compositor, wm_base, deco) = (sh.compositor, sh.wm_base, sh.decoration);
         if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
@@ -247,9 +256,9 @@ impl Client {
         };
         self.send(Writer::new(toplevel, 2).string(title))?;
         self.send(Writer::new(toplevel, 3).string(app_id))?;
-        // A fixed size: the picture is an app's screen, scaled whole.
-        self.send(Writer::new(toplevel, 7).int(w as i32).int(h as i32))?;
-        self.send(Writer::new(toplevel, 8).int(w as i32).int(h as i32))?;
+        // No largest size; the smallest holds the picture once.
+        self.send(Writer::new(toplevel, 7).int(0).int(0))?;
+        self.send(Writer::new(toplevel, 8).int(min.0 as i32).int(min.1 as i32))?;
         self.send(Writer::new(surface, 6))?;
         let bufs = self.make_bufs(w, h)?;
         self.windows_ours.push(Win {
@@ -263,6 +272,7 @@ impl Client {
             w,
             h,
             ready: false,
+            pending: None,
         });
         Ok(toplevel)
     }
@@ -290,6 +300,7 @@ impl Client {
             w: spec.width,
             h: spec.height,
             ready: false,
+            pending: None,
         });
         Ok(layer)
     }
@@ -341,8 +352,27 @@ impl Client {
             w: spec.width,
             h: spec.height,
             ready: false,
+            pending: None,
         });
         Ok(layer)
+    }
+
+    /// Asks for a new size for a layer surface. Its configure brings the
+    /// new buffers, and `Change::WindowReady` says so.
+    pub fn resize_layer(&mut self, id: SurfaceId, w: u32, h: u32) -> Result<()> {
+        if w > MAX_SIDE || h > MAX_SIDE {
+            return Err(Error::Invalid("layer size"));
+        }
+        let Some(win) = self
+            .windows_ours
+            .iter_mut()
+            .find(|x| x.id == id && matches!(x.role, Role::Layer))
+        else {
+            return Ok(());
+        };
+        let surface = win.surface;
+        self.send(Writer::new(id, 0).uint(w).uint(h))?;
+        self.send(Writer::new(surface, 6))
     }
 
     /// Moves a layer surface to another layer: a bar over a window that
@@ -609,16 +639,41 @@ impl Client {
             (Kind::XdgSurface, 0) => {
                 let serial = a.uint()?;
                 self.send(Writer::new(m.object, 4).uint(serial))?;
-                let w = self.windows_ours.iter_mut().find(|w| {
+                let Some(i) = self.windows_ours.iter().position(|w| {
                     matches!(w.role, Role::Toplevel { xdg_surface, .. } if xdg_surface == m.object)
-                });
-                match w {
-                    Some(w) if !w.ready => {
-                        w.ready = true;
-                        Ok(Some(Change::WindowReady(w.id)))
+                }) else {
+                    return Ok(None);
+                };
+                let win = &mut self.windows_ours[i];
+                let first = !win.ready;
+                win.ready = true;
+                let id = win.id;
+                let resized = match win.pending.take() {
+                    Some((w, h)) if (w, h) != (win.w, win.h) => {
+                        let old = win.bufs.take();
+                        if let Some(b) = old {
+                            self.drop_bufs(b)?;
+                        }
+                        let bufs = self.make_bufs(w, h)?;
+                        let win = &mut self.windows_ours[i];
+                        (win.w, win.h, win.bufs) = (w, h, Some(bufs));
+                        true
                     }
-                    _ => Ok(None),
+                    _ => false,
+                };
+                Ok((first || resized).then_some(Change::WindowReady(id)))
+            }
+            (Kind::Toplevel, 0) => {
+                let w = a.int()?;
+                let h = a.int()?;
+                // Zero: ours to pick, and we keep what we have.
+                if w > 0 && h > 0 {
+                    let (w, h) = ((w as u32).min(MAX_SIDE), (h as u32).min(MAX_SIDE));
+                    if let Some(win) = self.windows_ours.iter_mut().find(|x| x.id == m.object) {
+                        win.pending = Some((w, h));
+                    }
                 }
+                Ok(None)
             }
             (Kind::Toplevel, 1) => Ok(Some(Change::WindowClosed(m.object))),
             (Kind::Layer, 0) => {

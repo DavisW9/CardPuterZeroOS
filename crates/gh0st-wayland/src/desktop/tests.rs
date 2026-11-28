@@ -481,7 +481,9 @@ fn a_window_of_ours_draws_in_two_buffers_and_hears_its_keys() {
     assert_eq!(b.by_iface[window::COMPOSITOR].1, 4);
     let wm = b.by_iface[window::WM_BASE].0;
 
-    let id = c.open_window("Files", "gh0st-files", 8, 4).unwrap();
+    let id = c
+        .open_window("Files", "gh0st-files", (8, 4), (8, 4))
+        .unwrap();
     assert!(c.window_frame(id).is_none(), "not before its configure");
     c.dispatch().unwrap();
     let kb = Args::new(&f.read().body).uint().unwrap(); // seat.get_keyboard
@@ -552,6 +554,18 @@ fn a_window_of_ours_draws_in_two_buffers_and_hears_its_keys() {
     assert_eq!(settle(&mut c), vec![Change::WindowFree(id)]);
     assert!(c.window_frame(id).is_some());
 
+    // A new size from the compositor: new buffers at its configure.
+    let tl = id;
+    f.send(Writer::new(tl, 0).int(16).int(6).array(&[]));
+    f.send(Writer::new(xdg, 0).uint(10));
+    assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
+    assert_eq!(c.surface_size(id), Some((16, 6)));
+    // Zero is ours to pick: nothing changes.
+    f.send(Writer::new(tl, 0).int(0).int(0).array(&[]));
+    f.send(Writer::new(xdg, 0).uint(11));
+    assert_eq!(settle(&mut c), vec![]);
+    assert_eq!(c.surface_size(id), Some((16, 6)));
+
     // Ping, focus, keys, close.
     f.send(Writer::new(wm, 0).uint(77));
     f.send(Writer::new(kb, 1).uint(1).uint(surface).array(&[]));
@@ -569,7 +583,13 @@ fn a_window_of_ours_draws_in_two_buffers_and_hears_its_keys() {
             Change::WindowClosed(id),
         ]
     );
-    let pong = f.read();
+    // Past the acks and the new buffers.
+    let pong = loop {
+        let m = f.read();
+        if m.object == wm {
+            break m;
+        }
+    };
     assert_eq!((pong.object, pong.opcode), (wm, 3));
     assert_eq!(Args::new(&pong.body).uint().unwrap(), 77);
     c.close_window(id).unwrap();
@@ -652,6 +672,19 @@ fn a_layer_surface_gets_buffers_at_the_size_it_is_given() {
     f.send(Writer::new(id, 0).uint(7).uint(1920).uint(32));
     assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
     assert_eq!(c.window_frame(id).unwrap().len(), 1920 * 32);
+
+    // A new size asked for: set_size and a commit.
+    c.resize_layer(id, 1920, 40).unwrap();
+    c.dispatch().unwrap();
+    let m = loop {
+        let m = f.read();
+        if (m.object, m.opcode) == (id, 0) {
+            break m;
+        }
+    };
+    let mut a = Args::new(&m.body);
+    assert_eq!((a.uint().unwrap(), a.uint().unwrap()), (1920, 40));
+    assert_eq!(f.read().opcode, 6);
 
     // Over a window that fills the screen, and back.
     c.set_layer(id, Layer::Overlay).unwrap();

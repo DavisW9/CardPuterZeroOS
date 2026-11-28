@@ -1061,6 +1061,8 @@ pub struct TvMetrics {
     pub menu_pad: i32,
     pub text: Font,
     pub text_bold: Font,
+    /// Between the bar's groups: Apps, workspaces, windows, status.
+    pub section: i32,
 }
 
 pub const TV: TvMetrics = TvMetrics {
@@ -1079,6 +1081,7 @@ pub const TV: TvMetrics = TvMetrics {
     menu_pad: 6,
     text: &font::SANS_15,
     text_bold: &font::SANS_15_BOLD,
+    section: 16,
 };
 
 /// 320x170: an 18 px bar on top, a 20 px action bar below, 132 px between:

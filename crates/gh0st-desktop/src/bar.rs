@@ -30,7 +30,9 @@ const TEXT: Font = TV.text;
 const TEXT_BOLD: Font = TV.text_bold;
 const ICON: IconSize = IconSize::Bar;
 /// Between status items.
-const STATUS_GAP: i32 = 14;
+const STATUS_GAP: i32 = 16;
+/// Between windows' buttons.
+const TASK_GAP: i32 = 6;
 const BATTERY_W: i32 = 22;
 const BATTERY_H: i32 = 11;
 /// The keys that open the menu, as the bar's hint names them.
@@ -88,10 +90,6 @@ pub enum Part {
     Task(Win),
     /// The close mark on a window's button.
     CloseTask(Win),
-    /// The focused window's controls.
-    Float,
-    Fullscreen,
-    Close,
     Clock,
     Power,
 }
@@ -250,14 +248,11 @@ impl Bar {
     /// Where windows' buttons go: after Apps, the workspaces and the
     /// layout; before the controls.
     fn task_area(&self) -> (i32, i32) {
-        let mut right = self.width - TV.gap - self.status_w() - 2 * STATUS_GAP;
-        if self.focused().is_some() {
-            right -= 3 * icon_w() + 3 * (TV.gap / 2) + TV.gap * 2;
-        }
-        let mut left = TV.gap + apps_w() + TV.gap * 2;
+        let right = self.width - TV.gap - self.status_w() - TV.section;
+        let mut left = TV.gap + apps_w() + TV.section;
         let n = self.ws_buttons().len() as i32;
         if n > 0 {
-            left += n * (ws_w() + TV.gap / 2) + TV.gap + icon_w() + TV.gap * 2;
+            left += n * (ws_w() + TV.gap) + TV.gap + icon_w() + TV.section;
         }
         (left, right)
     }
@@ -270,19 +265,19 @@ impl Bar {
         if n == 0 {
             return (0, 0);
         }
-        let w = (room / n - TV.gap).clamp(TV.task_min, TV.task_w);
-        (w, ((room + TV.gap) / (w + TV.gap)).max(0) as usize)
+        let w = (room / n - TASK_GAP).clamp(TV.task_min, TV.task_w);
+        (w, ((room + TASK_GAP) / (w + TASK_GAP)).max(0) as usize)
     }
 
     /// Every part's box, the close marks before the buttons they sit on.
     pub fn parts(&self) -> Vec<(Rect, Part)> {
         let mut out = vec![(button(TV.gap, apps_w()), Part::Apps)];
-        let mut x = TV.gap + apps_w() + TV.gap * 2;
+        let mut x = TV.gap + apps_w() + TV.section;
         let ws = self.ws_buttons();
         if !ws.is_empty() {
             for w in &ws {
                 out.push((button(x, ws_w()), Part::Ws(w.num)));
-                x += ws_w() + TV.gap / 2;
+                x += ws_w() + TV.gap;
             }
             x += TV.gap;
             out.push((button(x, icon_w()), Part::Layout));
@@ -291,14 +286,6 @@ impl Bar {
         out.push((button(right - icon_w(), icon_w()), Part::Power));
         let clock_x = right - icon_w() - TV.gap - self.clock_w();
         out.push((button(clock_x, self.clock_w()), Part::Clock));
-        if self.focused().is_some() {
-            let mut r = self.width - TV.gap - self.status_w() - 2 * STATUS_GAP;
-            for p in [Part::Close, Part::Fullscreen, Part::Float] {
-                r -= icon_w();
-                out.push((button(r, icon_w()), p));
-                r -= TV.gap / 2;
-            }
-        }
         let (w, fit) = self.task_slots();
         let mut x = self.task_area().0;
         for t in self.tasks.iter().take(fit) {
@@ -306,7 +293,7 @@ impl Bar {
             let c = r.h;
             out.push((Rect::new(r.right() - c, r.y, c, r.h), Part::CloseTask(t.id)));
             out.push((r, Part::Task(t.id)));
-            x += w + TV.gap;
+            x += w + TASK_GAP;
         }
         out
     }
@@ -371,16 +358,6 @@ impl Bar {
                     shown += 1;
                 }
                 Part::CloseTask(_) => {}
-                Part::Float => {
-                    let on = self.focused().is_some_and(|f| f.floating);
-                    icon_button(c, t, *r, "copy", hovered(*part), t.c.fg, on);
-                }
-                Part::Fullscreen => {
-                    let full = self.focused().is_some_and(|f| f.fullscreen);
-                    let name = if full { "minimize" } else { "maximize" };
-                    icon_button(c, t, *r, name, hovered(*part), t.c.fg, full);
-                }
-                Part::Close => icon_button(c, t, *r, "x", hovered(*part), t.c.critical, false),
                 Part::Clock => {
                     if hovered(*part) {
                         c.round_rect(*r, TV.radius, t.c.surface);
@@ -397,7 +374,7 @@ impl Bar {
             if slot >= fit {
                 break;
             }
-            let r = button(left + slot as i32 * (w + TV.gap), w);
+            let r = button(left + slot as i32 * (w + TASK_GAP), w);
             draw_opening(c, t, r, label);
         }
         if self.tasks.is_empty() && self.opening.is_empty() {
@@ -593,6 +570,8 @@ pub enum Pick {
     Device(String),
     /// Focus this window.
     Window(Win),
+    /// Open the folded group, by its place.
+    Unfold(usize),
     /// The focused window's float or tile, fullscreen, close.
     Float,
     Fullscreen,
@@ -645,6 +624,9 @@ pub struct Item {
 pub struct Group {
     pub title: &'static str,
     pub items: Vec<Item>,
+    /// Shown as one row that opens it, until opened; typing still finds
+    /// its rows. The device's own apps start so, under the desktop's.
+    pub folded: bool,
 }
 
 /// The app menu: a search field, the groups in columns, and Stop desktop
@@ -659,6 +641,8 @@ pub struct Menu {
     pub max_h: i32,
     /// What was typed: only rows whose label holds it show.
     pub query: String,
+    /// The row each folded group shows, by group.
+    folds: Vec<Item>,
 }
 
 /// Where each row of the menu sits.
@@ -677,7 +661,17 @@ const MAX_QUERY: usize = 32;
 
 impl Menu {
     pub fn new(groups: Vec<Group>, max_h: i32) -> Menu {
+        let folds = groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| Item {
+                label: format!("Show all {}", g.items.len()),
+                icon: "chevron-down".into(),
+                pick: Pick::Unfold(i),
+            })
+            .collect();
         Menu {
+            folds,
             groups,
             selected: 0,
             hover: None,
@@ -692,7 +686,11 @@ impl Menu {
         let q = self.query.to_lowercase();
         self.groups
             .iter()
-            .map(|g| {
+            .enumerate()
+            .map(|(gi, g)| {
+                if g.folded && q.is_empty() {
+                    return (g.title, vec![&self.folds[gi]]);
+                }
                 let items = g
                     .items
                     .iter()
@@ -761,14 +759,22 @@ impl Menu {
         }
     }
 
-    /// The rows as they show now, in a box the size of the whole menu:
-    /// typing narrows the rows, never the surface.
+    /// The rows as they show now, in a box the size of the menu with
+    /// nothing typed: typing narrows the rows, and grows the box only for
+    /// a folded group's rows it finds.
     fn layout(&self) -> Rows {
         let all: Vec<(&'static str, Vec<&Item>)> = self
             .groups
             .iter()
-            .filter(|g| !g.items.is_empty())
-            .map(|g| (g.title, g.items.iter().collect()))
+            .enumerate()
+            .filter(|(_, g)| !g.items.is_empty())
+            .map(|(gi, g)| {
+                if g.folded {
+                    (g.title, vec![&self.folds[gi]])
+                } else {
+                    (g.title, g.items.iter().collect())
+                }
+            })
             .collect();
         let full = self.layout_of(&all);
         if self.query.is_empty() {
@@ -779,8 +785,8 @@ impl Menu {
         if let (Some(stop), Some(last)) = (full.rows.last(), now.rows.last_mut()) {
             *last = *stop;
         }
-        now.w = full.w;
-        now.h = full.h;
+        now.w = now.w.max(full.w);
+        now.h = now.h.max(full.h);
         now.search = full.search;
         now
     }
@@ -1233,10 +1239,7 @@ mod tests {
             Some(Part::CloseTask(Win::Handle(0xff00_0001))),
             "the close mark wins over its button"
         );
-        assert!(parts.iter().any(|(_, p)| *p == Part::Float));
-        // Nothing focused: no window controls.
-        let none = bar(&[("foot", false)]);
-        assert!(!none.parts().iter().any(|(_, p)| *p == Part::Close));
+        assert_eq!(b.hit(TV.gap + 4, TV.bar_h / 2), Some(Part::Apps));
     }
 
     #[test]
@@ -1290,10 +1293,12 @@ mod tests {
                         item("Terminal", Pick::Desktop("foot")),
                         item("Text editor", Pick::Desktop("mousepad")),
                     ],
+                    folded: false,
                 },
                 Group {
                     title: "Device",
                     items: device,
+                    folded: false,
                 },
             ],
             688,
@@ -1421,8 +1426,14 @@ mod tests {
         let clock = b.rect_of(Part::Clock).unwrap();
         assert!(power.right() <= b.width && power.right() > b.width - 2 * TV.gap);
         assert!(clock.right() < power.x);
-        let close = b.rect_of(Part::Close).unwrap();
-        assert!(close.right() < clock.x, "controls before the status");
+        let last = b
+            .parts()
+            .into_iter()
+            .filter(|(_, p)| matches!(p, Part::Task(_)))
+            .map(|(r, _)| r.right())
+            .max()
+            .unwrap();
+        assert!(last + TV.section <= clock.x, "windows clear of the status");
     }
 
     #[test]
@@ -1489,5 +1500,26 @@ mod tests {
         );
         let (w, h) = power_menu().size();
         assert!(w > 0 && h == 2 * TV.menu_pad + 2 * TV.menu_row);
+    }
+
+    #[test]
+    fn a_folded_group_is_one_row_until_opened_and_typing_still_finds_it() {
+        let mut m = menu();
+        let open = m.size();
+        m.groups[1].folded = true;
+        let (w, h) = m.size();
+        assert!(w <= open.0 && h < open.1, "folded, the menu is smaller");
+        assert_eq!(m.pick(2), Some(Pick::Unfold(1)), "two apps, then the fold");
+        assert_eq!(m.pick(3), Some(Pick::Stop));
+        for ch in "app 2".chars() {
+            m.type_char(ch);
+        }
+        assert!(
+            matches!(m.pick(0), Some(Pick::Device(_))),
+            "found under the fold"
+        );
+        m.query.clear();
+        m.groups[1].folded = false;
+        assert_eq!(m.size(), open);
     }
 }

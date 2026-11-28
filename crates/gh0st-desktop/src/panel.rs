@@ -161,20 +161,33 @@ fn open(p: &Path, flags: i32) -> std::io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// RGB565 to XRGB8888, each source pixel `s` by `s`: the whole picture.
-pub fn draw(src: &[u16], dst: &mut [u32], s: u32) {
-    let s = s as usize;
+/// The scale the panel takes in a window of `w` by `h`: the largest whole
+/// number that fits, at least 1.
+pub fn fit(w: u32, h: u32) -> u32 {
+    (w / W).min(h / H).max(1)
+}
+
+/// The panel into a window of `dw` by `dh`, XRGB8888: at the largest whole
+/// scale that fits, centred, the rest black.
+pub fn draw(src: &[u16], dst: &mut [u32], dw: u32, dh: u32) {
     let (w, h) = (W as usize, H as usize);
-    let dw = w * s;
-    if src.len() < w * h || dst.len() < dw * h * s {
+    let (dw, dh) = (dw as usize, dh as usize);
+    if src.len() < w * h || dst.len() < dw * dh {
         return;
     }
+    let s = fit(dw as u32, dh as u32) as usize;
+    let (pw, ph) = ((w * s).min(dw), (h * s).min(dh));
+    let (x0, y0) = ((dw - pw) / 2, (dh - ph) / 2);
+    dst[..dw * dh].fill(0);
     for y in 0..h {
+        let top = (y0 + y * s) * dw + x0;
+        if y0 + y * s >= dh {
+            break;
+        }
         let row = &src[y * w..(y + 1) * w];
-        let top = y * s * dw;
         {
-            let out = &mut dst[top..top + dw];
-            for (x, &p) in row.iter().enumerate() {
+            let out = &mut dst[top..top + pw];
+            for (x, &p) in row.iter().enumerate().take(pw / s) {
                 let r = ((p >> 11) & 0x1f) as u32;
                 let g = ((p >> 5) & 0x3f) as u32;
                 let b = (p & 0x1f) as u32;
@@ -183,7 +196,10 @@ pub fn draw(src: &[u16], dst: &mut [u32], s: u32) {
             }
         }
         for k in 1..s {
-            dst.copy_within(top..top + dw, top + k * dw);
+            if y0 + y * s + k >= dh {
+                break;
+            }
+            dst.copy_within(top..top + pw, top + k * dw);
         }
     }
 }
@@ -254,15 +270,33 @@ mod tests {
         src[0] = 0xf800; // red
         src[1] = 0x07e0; // green
         src[(W * H - 1) as usize] = 0x001f; // blue
-        let s = 2;
-        let mut dst = vec![0u32; (W * H * s * s) as usize];
-        draw(&src, &mut dst, s);
-        let dw = (W * s) as usize;
+        let (dw, dh) = (W * 2, H * 2);
+        let mut dst = vec![0u32; (dw * dh) as usize];
+        draw(&src, &mut dst, dw, dh);
+        let dw = dw as usize;
         assert_eq!(dst[0], 0x00ff_0000);
         assert_eq!(dst[1], 0x00ff_0000);
         assert_eq!(dst[dw], 0x00ff_0000, "the row repeats");
         assert_eq!(dst[2], 0x0000_ff00);
         assert_eq!(*dst.last().unwrap(), 0x0000_00ff);
+    }
+
+    #[test]
+    fn a_bigger_window_centres_the_panel_on_black() {
+        let src = vec![0xffffu16; (W * H) as usize];
+        // Room for 2 across, 3 down: 2 it is, with black above and below.
+        let (dw, dh) = (W * 2 + 10, H * 3);
+        let mut dst = vec![7u32; (dw * dh) as usize];
+        draw(&src, &mut dst, dw, dh);
+        let at = |x: u32, y: u32| dst[(y * dw + x) as usize];
+        let y0 = (dh - H * 2) / 2;
+        assert_eq!(at(0, 0), 0, "black around");
+        assert_eq!(at(4, y0), 0, "left of the panel");
+        assert_eq!(at(5, y0), 0x00ff_ffff, "the panel starts centred");
+        assert_eq!(at(5 + W * 2 - 1, y0 + H * 2 - 1), 0x00ff_ffff);
+        assert_eq!(at(5 + W * 2, y0), 0, "and ends");
+        assert_eq!(at(dw / 2, dh - 1), 0);
+        assert_eq!(fit(W - 1, H), 1, "never under 1");
     }
 
     #[test]

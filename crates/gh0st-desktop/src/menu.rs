@@ -64,7 +64,26 @@ pub const APPS: &[Entry] = &[
             "--vo=wlshm",
         ],
     },
+    Entry {
+        label: "Pictures",
+        id: "imv",
+        program: "/usr/bin/imv-wayland",
+        // The Pictures folder and those in it; see `expand_arg`.
+        args: &["-r", "~/Pictures"],
+    },
 ];
+
+/// An argument as the app gets it: `~/X` is X in `home`, or `home` itself
+/// when X isn't there, so a viewer always has somewhere to open.
+pub fn expand_arg(arg: &str, home: &Path) -> std::ffi::OsString {
+    match arg.strip_prefix("~/") {
+        Some(rest) => {
+            let p = home.join(rest);
+            if p.is_dir() { p } else { home.to_path_buf() }.into_os_string()
+        }
+        None => arg.into(),
+    }
+}
 
 /// The entries whose program is there.
 pub fn installed(root: &Path) -> Vec<Entry> {
@@ -98,6 +117,20 @@ pub fn icon_for(app_id: &str, program: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_home_argument_falls_back_to_home() {
+        let home = std::env::temp_dir().join(format!("gh0st-desktop-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("mkdir");
+        assert_eq!(expand_arg("-r", &home), "-r");
+        assert_eq!(expand_arg("~/Pictures", &home), home.as_os_str());
+        std::fs::create_dir_all(home.join("Pictures")).expect("mkdir");
+        assert_eq!(
+            expand_arg("~/Pictures", &home),
+            home.join("Pictures").as_os_str()
+        );
+        std::fs::remove_dir_all(&home).expect("cleanup");
+    }
 
     #[test]
     fn lists_only_installed_programs() {

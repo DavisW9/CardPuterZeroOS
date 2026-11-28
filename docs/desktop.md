@@ -139,8 +139,6 @@ Left to right:
   another workspace, close. Alt+Shift+Space opens it for the focused
   window. An app asked to open shows as an outlined button with a timer
   until its window comes (20 s at most).
-- **The focused window's controls**: float or tile, fill the TV or give
-  it back, close. Float and full screen show when they hold.
 - **Status**: where the device's keys go (the keyboard in `accent` while
   they type on the TV), Bluetooth (dim when off), the network and the
   battery, as the device's own top bar shows them.
@@ -163,7 +161,8 @@ device's keyboard needs no pointer:
 | Backspace | take back a letter |
 | Esc | clear what was typed, then close |
 
-Its columns: the desktop's apps, the device's own (with their icons),
+Its columns: the desktop's apps, the device's own (with their icons,
+folded into one "Show all" row until opened, though typing finds them),
 and Windows: each open window, then float or tile, full screen and close
 for the focused one. Stop desktop is across the foot, beside the keys
 that work. The pointer over a row selects it, so mouse and keys always
@@ -231,7 +230,9 @@ windows globals
 ## The apps
 
 The package brings foot, PCManFM, NetSurf, Mousepad, AbiWord, Gnumeric,
-zathura, imv and mpv. The Apps view lists those installed. mpv plays H.264
+zathura, imv and mpv. The Apps view lists those installed. Pictures is
+imv on `~/Pictures` and the folders in it, or the home folder when there
+is none. mpv plays H.264
 on the VPU (`--hwdec=v4l2m2m-copy`) and draws through shared memory. Each
 runs in the app sandbox, in a cgroup of its own named for it
 (`app-foot`), with the Wayland socket and no device input or display.
@@ -254,8 +255,10 @@ keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
   `/dev/fb0`, `/dev/fb1`, the keyboard's by-path and `cardputer-zero-internal`
   names and `event3`: stock apps open those by name.
 - A window of ours shows the panel at a whole-number scale (3 at 720p, 5 at
-  1080p) and redraws only the rows that changed. sway floats it, as it
-  has a fixed size. Its keys go to the pair as the device's own codes.
+  1080p to start). sway floats it. Resized, by Alt and the right button
+  or tiled, it takes the largest whole scale that fits, centred on black;
+  it is never smaller than the panel. Its keys go to the pair as the
+  device's own codes.
 - Closing the window ends the app; the app ending closes the window.
   Ending the Desktop ends them all. Killed outright, it can't: each device
   app gets SIGTERM from the kernel when the Desktop dies

@@ -474,6 +474,7 @@ impl TopBar {
         Some(Group {
             title: "Windows",
             items,
+            folded: false,
         })
     }
 
@@ -538,6 +539,28 @@ impl TopBar {
                     let _ = c.close_window(k);
                 }
             }
+        }
+    }
+
+    /// Opens a folded group in place; the menu grows to hold it.
+    fn unfold(&mut self, c: &mut Client, g: usize) {
+        if let Some(m) = self.menu.as_mut()
+            && let Some(group) = m.menu.groups.get_mut(g)
+        {
+            group.folded = false;
+            m.surface.dirty = true;
+        }
+        self.fit_menu(c);
+    }
+
+    /// Asks for the menu's surface at the size its rows need now.
+    fn fit_menu(&mut self, c: &mut Client) {
+        let Some(m) = self.menu.as_ref() else {
+            return;
+        };
+        let (w, h) = m.menu.size();
+        if c.surface_size(m.surface.id) != Some((w as u32, h as u32)) {
+            let _ = c.resize_layer(m.surface.id, w as u32, h as u32);
         }
     }
 
@@ -650,9 +673,13 @@ impl TopBar {
             KEY_ENTER => {
                 let pick = m.menu.pick(m.menu.selected);
                 // Enter on nothing found keeps the menu, to type again.
-                if let Some(p) = pick {
-                    asks.extend(self.ask_for(p));
-                    self.close_menu(c);
+                match pick {
+                    Some(Pick::Unfold(g)) => self.unfold(c, g),
+                    Some(p) => {
+                        asks.extend(self.ask_for(p));
+                        self.close_menu(c);
+                    }
+                    None => {}
                 }
             }
             // Esc clears what was typed first, then closes.
@@ -666,6 +693,8 @@ impl TopBar {
                 None => return true,
             },
         }
+        // A search may find a folded group's rows, past the menu's size.
+        self.fit_menu(c);
         if let Some(m) = self.menu.as_mut() {
             m.surface.dirty = true;
         }
@@ -693,40 +722,34 @@ impl TopBar {
                     asks.extend(self.model.next_task(step).map(Ask::Focus));
                 }
             }
-            Pointer::Button { button, down: true } => {
-                let focused = self.model.tasks.iter().find(|t| t.focused).map(|t| t.id);
-                match (self.model.hover, button) {
-                    (Some(Part::Apps), BTN_LEFT) => asks.push(Ask::Menu),
-                    (Some(Part::Ws(n)), BTN_LEFT) => asks.push(Ask::Workspace(n)),
-                    (Some(Part::Layout), BTN_LEFT) => asks.push(Ask::LayoutNext),
-                    (Some(Part::Layout), BTN_RIGHT) => {
-                        if let Some(l) = self.model.layout {
-                            self.open_popup(c, Part::Layout, bar::layout_menu(l));
-                        }
+            Pointer::Button { button, down: true } => match (self.model.hover, button) {
+                (Some(Part::Apps), BTN_LEFT) => asks.push(Ask::Menu),
+                (Some(Part::Ws(n)), BTN_LEFT) => asks.push(Ask::Workspace(n)),
+                (Some(Part::Layout), BTN_LEFT) => asks.push(Ask::LayoutNext),
+                (Some(Part::Layout), BTN_RIGHT) => {
+                    if let Some(l) = self.model.layout {
+                        self.open_popup(c, Part::Layout, bar::layout_menu(l));
                     }
-                    (Some(Part::Task(id)), BTN_RIGHT) => {
-                        if let Some(t) = self.model.tasks.iter().find(|t| t.id == id).cloned() {
-                            let ws = self.model.layout.is_some();
-                            let list = bar::window_menu(&t, self.model.current, ws);
-                            self.open_popup(c, Part::Task(id), list);
-                        }
-                    }
-                    (Some(Part::Clock), BTN_LEFT) => {
-                        let list = bar::date_menu(&gh0st_core::rt::date_text());
-                        self.open_popup(c, Part::Clock, list);
-                    }
-                    (Some(Part::Power), BTN_LEFT) => {
-                        self.open_popup(c, Part::Power, bar::power_menu());
-                    }
-                    (Some(Part::Task(id)), BTN_LEFT) => asks.push(Ask::Focus(id)),
-                    (Some(Part::Task(id) | Part::CloseTask(id)), BTN_MIDDLE)
-                    | (Some(Part::CloseTask(id)), BTN_LEFT) => asks.push(Ask::Close(id)),
-                    (Some(Part::Float), BTN_LEFT) => asks.extend(focused.map(Ask::Float)),
-                    (Some(Part::Fullscreen), BTN_LEFT) => asks.extend(focused.map(Ask::Fullscreen)),
-                    (Some(Part::Close), BTN_LEFT) => asks.extend(focused.map(Ask::Close)),
-                    _ => {}
                 }
-            }
+                (Some(Part::Task(id)), BTN_RIGHT) => {
+                    if let Some(t) = self.model.tasks.iter().find(|t| t.id == id).cloned() {
+                        let ws = self.model.layout.is_some();
+                        let list = bar::window_menu(&t, self.model.current, ws);
+                        self.open_popup(c, Part::Task(id), list);
+                    }
+                }
+                (Some(Part::Clock), BTN_LEFT) => {
+                    let list = bar::date_menu(&gh0st_core::rt::date_text());
+                    self.open_popup(c, Part::Clock, list);
+                }
+                (Some(Part::Power), BTN_LEFT) => {
+                    self.open_popup(c, Part::Power, bar::power_menu());
+                }
+                (Some(Part::Task(id)), BTN_LEFT) => asks.push(Ask::Focus(id)),
+                (Some(Part::Task(id) | Part::CloseTask(id)), BTN_MIDDLE)
+                | (Some(Part::CloseTask(id)), BTN_LEFT) => asks.push(Ask::Close(id)),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -787,12 +810,14 @@ impl TopBar {
             Pointer::Button {
                 button: BTN_LEFT,
                 down: true,
-            } => {
-                if let Some(pick) = m.menu.hover.and_then(|i| m.menu.pick(i)) {
+            } => match m.menu.hover.and_then(|i| m.menu.pick(i)) {
+                Some(Pick::Unfold(g)) => self.unfold(c, g),
+                Some(pick) => {
                     asks.extend(self.ask_for(pick));
                     self.close_menu(c);
                 }
-            }
+                None => {}
+            },
             _ => {}
         }
     }

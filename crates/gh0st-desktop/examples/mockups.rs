@@ -264,14 +264,17 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
                 Group {
                     title: "Desktop",
                     items: desktop,
+                    folded: false,
                 },
                 Group {
                     title: "Device",
                     items: device,
+                    folded: scene != Tv::Search,
                 },
                 Group {
                     title: "Windows",
                     items: windows,
+                    folded: false,
                 },
             ],
             h - TV.bar_h - 2 * TV.gap,
