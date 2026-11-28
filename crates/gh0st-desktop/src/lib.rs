@@ -8,6 +8,7 @@ pub mod bar;
 pub mod fake;
 pub mod json;
 pub mod keys;
+pub mod lockscreen;
 pub mod look;
 pub mod menu;
 pub mod panel;

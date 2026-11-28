@@ -21,6 +21,8 @@ pub struct Fake {
     pub device: Vec<(String, String)>,
     /// A device app's window has the keyboard.
     pub panel: bool,
+    /// A password, as if typed on the TV's lock screen: set it from a test.
+    pub unlock_typed: Option<Vec<u8>>,
     /// Lock, as if picked on the TV: set it from a test.
     pub lock_asked: Rc<std::cell::Cell<bool>>,
     /// Where the page last said the keys go.
@@ -45,6 +47,7 @@ impl Fake {
             stop_asked: Rc::new(std::cell::Cell::new(false)),
             keys_tv: Rc::new(std::cell::Cell::new(None)),
             lock_asked: Rc::new(std::cell::Cell::new(false)),
+            unlock_typed: None,
             shift: false,
             pid: None,
         }
@@ -165,6 +168,14 @@ impl Tv for Fake {
 
     fn keys_on_tv(&mut self, on: bool) {
         self.keys_tv.set(Some(on));
+    }
+
+    fn take_unlock(&mut self) -> Option<Vec<u8>> {
+        self.unlock_typed.take()
+    }
+
+    fn unlock_refused(&mut self, wait_ms: u64) {
+        self.note(format!("refused {wait_ms}"));
     }
 
     fn take_lock(&mut self) -> bool {

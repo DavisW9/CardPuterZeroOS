@@ -148,6 +148,12 @@ pub trait Page {
         let _ = (locked, cx);
     }
 
+    /// The shell refused [`Cx::unlock_device`]: a wrong password, or too
+    /// many tries. `wait_ms` is how long before another try counts.
+    fn unlock_refused(&mut self, wait_ms: u64, cx: &mut Cx) {
+        let _ = (wait_ms, cx);
+    }
+
     /// The answer to [`Cx::pick`]: the paths picked, or None when the user
     /// gave up or no chooser was there.
     fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
@@ -321,6 +327,7 @@ pub(crate) enum Request {
     KeepAwake(bool),
     InUse(bool),
     LockDevice,
+    UnlockDevice(Vec<u8>),
     Open(String),
     /// Step back to the app that opened this one, running on behind.
     Leave,
@@ -875,6 +882,16 @@ impl Cx<'_> {
     /// for our own apps only, as the Desktop's power menu on the TV.
     pub fn lock_device(&mut self) {
         self.s.requests.push(Request::LockDevice);
+    }
+
+    /// Unlocks the device with `password`, typed somewhere past the panel
+    /// (the Desktop's lock screen on the TV). The shell checks it as its
+    /// own lock screen does, tries and waits included: right, every app
+    /// hears `locked(false)`; wrong, this one hears
+    /// [`Page::unlock_refused`]. Our own apps only. The password is wiped
+    /// once sent.
+    pub fn unlock_device(&mut self, password: Vec<u8>) {
+        self.s.requests.push(Request::UnlockDevice(password));
     }
 
     /// False while the shell has another app, or itself, in front.

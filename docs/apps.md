@@ -157,6 +157,7 @@ App to shell:
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
 | `inuse` `1` or `0` | The user is at the app away from the panel (the Desktop's TV): the device doesn't lock while it holds, though the panel may go dark. Our own apps only; `0` starts the Lock after count again |
 | `lock` | Lock the device, as a long Tab does; with an app in front it parks first. Our own apps only: the Desktop's Lock on the TV |
+| `unlock` HEX | A password typed past the panel, as on the Desktop's TV, hex-encoded: the shell checks it as its lock screen does, the try count and waits included, and wipes it. Our own apps only. A wrong one, or one too early, gets `unlock-refused` |
 | `toast` text | A short message above the bottom bar for 1.5 s. Not shown while the device is locked |
 | `awake` `1` or `0` | Keep the screen on while the app is in front, for a player or a clock. `0` lets it go dark again |
 | `open` name | Bring up app `name` (its desktop file stem, or the program its `Exec` runs). Only the app in front may ask. It pauses, and comes back when `name` closes |
@@ -174,6 +175,7 @@ Shell to app:
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |
 | `lock` `1` or `0` | The device locked or unlocked: at the lock screen, or once a dark outlasts Lock after. Sent to every app on version 3, in front or behind: hide what shows past the panel |
+| `unlock-refused` SECONDS | The app's `unlock` failed: wrong, or the next try counts after SECONDS |
 | `pause` | The app runs behind now. Stop drawing, close the keyboard, answer `paused` |
 | `resume` | The app is in front again. Open the keyboard and draw all of the screen |
 

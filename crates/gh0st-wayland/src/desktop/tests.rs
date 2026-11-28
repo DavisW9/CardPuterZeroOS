@@ -410,6 +410,57 @@ fn locks_and_unlocks_the_session() {
 }
 
 #[test]
+fn a_lock_screen_per_output_drawn_at_its_size_and_gone_at_the_unlock() {
+    let mut globals = ALL.to_vec();
+    globals.extend([
+        ("ext_session_lock_manager_v1", 1),
+        ("wl_compositor", 6),
+        ("wl_shm", 1),
+        ("xdg_wm_base", 5),
+    ]);
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    let output = b.by_iface["wl_output"].0;
+    assert!(c.lock_screens().unwrap().is_empty(), "no lock, no screens");
+    c.lock().unwrap();
+    let ids = c.lock_screens().unwrap();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0];
+    c.dispatch().unwrap();
+    let m = loop {
+        let m = f.read();
+        if m.opcode == 1 && Args::new(&m.body).uint().ok() == Some(id) {
+            break m;
+        }
+    };
+    let mut a = Args::new(&m.body);
+    a.uint().unwrap();
+    let surface = a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), output);
+    f.send(Writer::new(id, 0).uint(3).uint(64).uint(36));
+    assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
+    let ack = f.read();
+    assert_eq!((ack.object, ack.opcode), (id, 1));
+    assert_eq!(c.window_frame(id).unwrap().len(), 64 * 36);
+    c.unlock().unwrap();
+    assert!(c.lock_surfaces().is_empty());
+    c.dispatch().unwrap();
+    let gone = loop {
+        let m = f.read();
+        if m.object == id {
+            break m;
+        }
+    };
+    assert_eq!(gone.opcode, 0, "the lock screen goes first");
+    let _ = surface;
+}
+
+#[test]
 fn a_refused_lock_is_destroyed_not_unlocked() {
     let mut globals = ALL.to_vec();
     globals.push(("ext_session_lock_manager_v1", 1));

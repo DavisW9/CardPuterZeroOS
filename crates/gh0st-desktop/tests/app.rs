@@ -181,6 +181,18 @@ fn lock_on_the_tv_locks_the_device() {
 }
 
 #[test]
+fn a_password_typed_on_the_tv_goes_to_the_shell_and_a_refusal_comes_back() {
+    let mut fake = Fake::running(&[("foot", "foot")]);
+    fake.unlock_typed = Some(b"secret".to_vec());
+    let (mut d, log) = drive(fake);
+    // Taken at the first sync, the start's.
+    assert_eq!(d.unlock_asks(), 1);
+    take(&log);
+    d.unlock_refused(30_000);
+    assert_eq!(take(&log), ["refused 30000"]);
+}
+
+#[test]
 fn going_behind_lets_go_of_the_keys() {
     let (mut d, log) = running();
     d.keys("7\ndown a");

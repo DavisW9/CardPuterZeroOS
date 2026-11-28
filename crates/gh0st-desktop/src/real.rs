@@ -3,6 +3,7 @@
 //! polls: the page watches the fds `fds` names.
 
 use crate::bar::{Group, Icon, Item, Pick, Win};
+use crate::lockscreen::{Act as LockAct, LockScreen};
 use crate::menu::Entry;
 use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
@@ -69,6 +70,10 @@ pub struct Real {
     lock_asked: bool,
     /// The device's keys go to the TV, for the bar's marker.
     keys_tv: bool,
+    /// The TV's lock screen while the device is locked, and a password
+    /// typed on it for the page to send.
+    lockscreen: Option<LockScreen>,
+    unlock_typed: Option<Vec<u8>>,
     /// Device apps' own icons, read once, by desktop file.
     icons: Vec<(String, std::rc::Rc<gh0st_ui::image::Image>)>,
 }
@@ -298,6 +303,8 @@ impl Real {
             stop_asked: false,
             lock_asked: false,
             keys_tv: false,
+            lockscreen: None,
+            unlock_typed: None,
             icons: Vec::new(),
         }
     }
@@ -436,6 +443,57 @@ impl Real {
         }
     }
 
+    /// The lock screen on each output, once the session is locked: the
+    /// time, and a field a keyboard on the TV types the password into.
+    fn show_lock_screen(&mut self) {
+        let Some(c) = self.client.as_mut() else {
+            return;
+        };
+        if !c.lock_surfaces().is_empty() || c.lock_screens().is_err() {
+            return;
+        }
+        let password = self
+            .paths
+            .as_ref()
+            .is_none_or(|p| gh0st_core::config::Config::load(&p.config).lock_password());
+        self.lockscreen = Some(LockScreen::new(
+            password,
+            gh0st_core::rt::clock_text(self.h24).0,
+            gh0st_core::rt::date_text(),
+        ));
+        let _ = c.send_now();
+    }
+
+    /// The lock screen into each lock surface that can take a frame: black,
+    /// the card in the middle.
+    fn draw_lock_screens(&mut self) {
+        let (Some(c), Some(l)) = (self.client.as_mut(), self.lockscreen.as_ref()) else {
+            return;
+        };
+        let (cw, ch) = crate::lockscreen::CARD;
+        let mut card = gh0st_ui::canvas::Canvas::new(cw, ch);
+        l.draw(&mut card, &gh0st_ui::theme::Theme::new(self.palette));
+        for id in c.lock_surfaces() {
+            let Some((w, h)) = c.surface_size(id) else {
+                continue;
+            };
+            let Some(frame) = c.window_frame(id) else {
+                continue;
+            };
+            frame.fill(0);
+            let (w, h) = (w as i32, h as i32);
+            let (x0, y0) = ((w - cw).max(0) / 2, (h - ch).max(0) / 2);
+            for y in 0..ch.min(h) {
+                let row = &card.pixels()[(y * cw) as usize..((y + 1) * cw) as usize];
+                let at = ((y0 + y) * w + x0) as usize;
+                let n = cw.min(w) as usize;
+                crate::topbar::widen(&row[..n], &mut frame[at..at + n]);
+            }
+            let _ = c.present(id, 0..h as u32);
+        }
+        let _ = c.send_now();
+    }
+
     /// Draws a device app's panel into its window, if the window can take
     /// a frame now; else it waits for `WindowFree`.
     fn draw_panel(&mut self, w: SurfaceId) {
@@ -560,6 +618,7 @@ impl Real {
                 self.with_client(|c| c.watch_idle(ms));
                 if self.locked {
                     self.with_client(|c| c.lock());
+                    self.show_lock_screen();
                 }
             }
             Err(e) => self.error = Some(format!("Can't reach the desktop: {e}")),
@@ -610,6 +669,14 @@ impl Real {
                     self.active = !idle;
                     shown = true;
                 }
+                Change::WindowReady(w) | Change::WindowFree(w)
+                    if self
+                        .client
+                        .as_ref()
+                        .is_some_and(|c| c.lock_surfaces().contains(&w)) =>
+                {
+                    self.draw_lock_screens();
+                }
                 // Ready again at a new size: the whole picture again.
                 Change::WindowReady(w) => {
                     if let Some(p) = self.panels.iter_mut().find(|p| p.window == w) {
@@ -631,6 +698,22 @@ impl Real {
                 }
                 // Keys into the menu while it is open, or into a device
                 // app's window.
+                // Locked: keys on the TV type into its lock screen, and
+                // nothing else hears them.
+                Change::WindowKey(code, down) if self.lockscreen.is_some() => {
+                    let act = self.lockscreen.as_mut().map(|l| l.key(code, down));
+                    match act {
+                        Some(LockAct::Submit(pw)) => {
+                            if let Some(mut old) = self.unlock_typed.replace(pw) {
+                                old.fill(0);
+                            }
+                            self.draw_lock_screens();
+                            shown = true;
+                        }
+                        Some(LockAct::Redraw) => self.draw_lock_screens(),
+                        _ => {}
+                    }
+                }
                 Change::WindowKey(code, down) => {
                     if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut())
                         && t.key(c, code, down, &mut asks)
@@ -1019,14 +1102,35 @@ impl Tv for Real {
         self.locked = locked;
         if locked {
             self.with_client(|c| c.release_keys().and_then(|_| c.lock()));
+            self.show_lock_screen();
         } else {
+            self.lockscreen = None;
+            if let Some(mut pw) = self.unlock_typed.take() {
+                pw.fill(0);
+            }
             self.with_client(|c| c.unlock());
         }
+    }
+
+    fn take_unlock(&mut self) -> Option<Vec<u8>> {
+        self.unlock_typed.take()
+    }
+
+    fn unlock_refused(&mut self, wait_ms: u64) {
+        if let Some(l) = self.lockscreen.as_mut() {
+            l.refused(wait_ms);
+        }
+        self.draw_lock_screens();
     }
 
     fn tick(&mut self) {
         if let Some(t) = self.topbar.as_mut() {
             t.expire();
+        }
+        if let Some(l) = self.lockscreen.as_mut() {
+            l.clock = gh0st_core::rt::clock_text(self.h24).0;
+            l.date = gh0st_core::rt::date_text();
+            self.draw_lock_screens();
         }
         self.refresh_bar();
     }

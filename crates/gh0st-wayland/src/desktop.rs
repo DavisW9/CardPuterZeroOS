@@ -122,6 +122,7 @@ enum Kind {
     XdgSurface,
     Toplevel,
     Layer,
+    LockSurface,
     Buffer,
     SeatKeyboard,
     SeatPointer,
@@ -137,6 +138,8 @@ struct Global {
 
 struct Output {
     global: u32,
+    /// Our wl_output for it.
+    id: u32,
     power: Option<u32>,
 }
 
@@ -470,11 +473,14 @@ impl Client {
         Ok(())
     }
 
-    /// Gives the session back.
+    /// Gives the session back, and its lock screens go.
     pub fn unlock(&mut self) -> Result<()> {
         let Some(l) = self.lock.take() else {
             return Ok(());
         };
+        for id in self.lock_surfaces() {
+            self.close_window(id)?;
+        }
         // After `locked` only unlock_and_destroy may end it; before, destroy.
         self.send(Writer::new(l.id, if l.locked { 2 } else { 0 }))?;
         self.objects.remove(&l.id);
@@ -599,6 +605,7 @@ impl Client {
         };
         self.outputs.push(Output {
             global: name,
+            id,
             power,
         });
         Ok(())
@@ -799,6 +806,7 @@ impl Client {
                 | Kind::XdgSurface
                 | Kind::Toplevel
                 | Kind::Layer
+                | Kind::LockSurface
                 | Kind::Buffer
                 | Kind::SeatKeyboard
                 | Kind::SeatPointer

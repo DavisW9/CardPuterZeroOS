@@ -157,7 +157,7 @@ fn open_bar(c: &mut Client) -> Option<SurfaceId> {
 }
 
 /// RGB565 to XRGB8888, pixel for pixel.
-fn widen(src: &[Color], dst: &mut [u32]) {
+pub fn widen(src: &[Color], dst: &mut [u32]) {
     for (d, &p) in dst.iter_mut().zip(src) {
         let r = ((p >> 11) & 0x1f) as u32;
         let g = ((p >> 5) & 0x3f) as u32;

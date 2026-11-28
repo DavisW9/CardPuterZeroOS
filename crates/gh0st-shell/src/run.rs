@@ -337,6 +337,9 @@ struct Shell {
     /// left by Esc, is not this one's.
     check_input: Option<Vec<u8>>,
     check_pid: i32,
+    /// The check under way is an app's unlock, as the Desktop's on the TV:
+    /// its group, to hear a refusal.
+    remote_check: Option<i32>,
     /// This check already ran a second time.
     check_retried: bool,
     tries: Tries,
@@ -595,6 +598,7 @@ impl Shell {
             probe_retried: false,
             check_input: None,
             check_pid: 0,
+            remote_check: None,
             check_retried: false,
             tries: Tries::default(),
             tries_path: None,
@@ -823,7 +827,9 @@ impl Shell {
                     return;
                 }
                 // Dark or Esc meanwhile rested the field: the answer is stale.
-                let current = self.screen == Screen::Locked && self.lock.checking;
+                // An app's unlock stays current until its answer.
+                let current = (self.screen == Screen::Locked && self.lock.checking)
+                    || self.remote_check.is_some();
                 if result == password::Check::Broken && current && !self.check_retried {
                     if let Some(input) = self.check_input.take() {
                         self.check_retried = true;
@@ -860,11 +866,17 @@ impl Shell {
                 if current {
                     let ok = result != password::Check::Wrong;
                     self.sound(if ok { Sound::Unlock } else { Sound::Error });
-                    self.lock.checked(ok, rt::now_ms());
+                    let remote = self.remote_check.take();
+                    if remote.is_none() || self.lock.checking {
+                        self.lock.checked(ok, rt::now_ms());
+                    }
                     if ok {
                         // Broken twice lets the user in this once: a
                         // lockout means a reflash. The next lock asks again.
                         self.unlock();
+                    } else if let Some(pgid) = remote {
+                        let wait = self.tries.wait(password::boottime());
+                        self.tell_app(pgid, &["unlock-refused", &wait.to_string()]);
                     }
                 }
                 self.dirty = true;
@@ -2891,6 +2903,43 @@ impl Shell {
         self.sync_grab();
     }
 
+    /// An app of ours sent the password typed past the panel. It is checked
+    /// as the lock screen's: one try, the waits after wrong ones, the vault
+    /// opened by a right one. A refusal goes back to the app.
+    fn unlock_from(&mut self, pgid: i32, mut pw: Vec<u8>) {
+        let locked = self.lock_secure || matches!(self.screen, Screen::Locked);
+        if !locked || self.remote_check.is_some() || self.lock.checking {
+            password::wipe(&mut pw);
+            return;
+        }
+        if !self.lock_password {
+            password::wipe(&mut pw);
+            self.sound(Sound::Unlock);
+            self.unlock();
+            return;
+        }
+        let wait = self.tries.wait(password::boottime());
+        if wait > 0 {
+            password::wipe(&mut pw);
+            let secs = wait.to_string();
+            self.tell_app(pgid, &["unlock-refused", &secs]);
+            return;
+        }
+        self.remote_check = Some(pgid);
+        self.check_password(pw);
+    }
+
+    fn tell_app(&self, pgid: i32, fields: &[&str]) {
+        if let Some(l) = self
+            .tasks
+            .iter()
+            .find(|t| t.pgid == pgid)
+            .and_then(|t| t.link.as_ref())
+        {
+            l.send(fields);
+        }
+    }
+
     /// Locked while the panel is dark, as from the Desktop's TV: the panel
     /// stays dark, the wake asks the password, and apps and the keyring
     /// lock now.
@@ -3056,9 +3105,24 @@ impl Shell {
         let mut leave = false;
         let mut released = false;
         let mut lock = false;
+        let mut unlock: Option<Vec<u8>> = None;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
-            while let Some(m) = t.link.as_ref().and_then(|l| l.recv()) {
+            while let Some(mut m) = t.link.as_ref().and_then(|l| l.recv()) {
+                // Ours only: a password typed past the panel, as on the
+                // Desktop's TV. Its field is wiped here.
+                if t.ours && m.first().map(String::as_str) == Some("unlock") {
+                    if let Some(f) = m.get_mut(1) {
+                        let field = std::mem::take(f);
+                        if let Some(pw) = link::secret_of(&field) {
+                            if let Some(mut old) = unlock.replace(pw) {
+                                password::wipe(&mut old);
+                            }
+                        }
+                        field.into_bytes().fill(0);
+                    }
+                    continue;
+                }
                 match m.first().map(String::as_str) {
                     Some("hello") => {
                         t.linked = true;
@@ -3129,6 +3193,9 @@ impl Shell {
         }
         let locked = self.lock_secure || self.screen == Screen::Locked;
         let dark = self.screen == Screen::Off;
+        if let Some(pw) = unlock {
+            self.unlock_from(pgid, pw);
+        }
         match lock_asked(lock, locked, dark, self.app_front()) {
             LockAsk::OverApp if self.pending.is_none() => self.pending = Some(Pending::Lock),
             LockAsk::Now => self.lock_now(rt::now_ms()),

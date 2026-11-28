@@ -117,6 +117,8 @@ enum Role {
         viewport: u32,
         pixel: u32,
     },
+    /// What the screen shows while the session is locked.
+    Lock,
 }
 
 pub(super) struct Win {
@@ -375,6 +377,46 @@ impl Client {
         self.send(Writer::new(surface, 6))
     }
 
+    /// A lock screen on each output, while our lock holds: the only
+    /// surfaces shown, and the keyboard theirs. Each gets its buffers at
+    /// its configure, and `Change::WindowReady` says so.
+    pub fn lock_screens(&mut self) -> Result<Vec<SurfaceId>> {
+        let Some(lock) = self.lock.as_ref().map(|l| l.id) else {
+            return Ok(Vec::new());
+        };
+        let compositor = self.shell()?.compositor;
+        self.ensure_keyboard()?;
+        let outputs: Vec<u32> = self.outputs.iter().map(|o| o.id).collect();
+        let mut out = Vec::new();
+        for output in outputs {
+            let surface = self.new_id(Kind::Plain);
+            self.send(Writer::new(compositor, 0).uint(surface))?;
+            let id = self.new_id(Kind::LockSurface);
+            self.send(Writer::new(lock, 1).uint(id).uint(surface).uint(output))?;
+            self.windows_ours.push(Win {
+                id,
+                role: Role::Lock,
+                surface,
+                bufs: None,
+                w: 0,
+                h: 0,
+                ready: false,
+                pending: None,
+            });
+            out.push(id);
+        }
+        Ok(out)
+    }
+
+    /// The lock screens made since the lock.
+    pub fn lock_surfaces(&self) -> Vec<SurfaceId> {
+        self.windows_ours
+            .iter()
+            .filter(|w| matches!(w.role, Role::Lock))
+            .map(|w| w.id)
+            .collect()
+    }
+
     /// Moves a layer surface to another layer: a bar over a window that
     /// fills the screen, and back.
     pub fn set_layer(&mut self, id: SurfaceId, layer: Layer) -> Result<()> {
@@ -531,6 +573,10 @@ impl Client {
                 self.send(Writer::new(w.id, 7))?;
                 self.objects.remove(&w.id);
             }
+            Role::Lock => {
+                self.send(Writer::new(w.id, 0))?;
+                self.objects.remove(&w.id);
+            }
             Role::Catcher { viewport, pixel } => {
                 for obj in [viewport, pixel] {
                     self.send(Writer::new(obj, 0))?;
@@ -593,10 +639,16 @@ impl Client {
         w: u32,
         h: u32,
     ) -> Result<Option<Change>> {
-        self.send(Writer::new(layer, 6).uint(serial))?;
         let Some(i) = self.windows_ours.iter().position(|x| x.id == layer) else {
             return Ok(None);
         };
+        // A lock surface acks with its request 1, a layer surface its 6.
+        let ack = if matches!(self.windows_ours[i].role, Role::Lock) {
+            1
+        } else {
+            6
+        };
+        self.send(Writer::new(layer, ack).uint(serial))?;
         let win = &self.windows_ours[i];
         let w = if w == 0 { win.w } else { w };
         let h = if h == 0 { win.h } else { h };
@@ -683,6 +735,12 @@ impl Client {
                 self.configure_layer(m.object, serial, w, h)
             }
             (Kind::Layer, 1) => Ok(Some(Change::WindowClosed(m.object))),
+            (Kind::LockSurface, 0) => {
+                let serial = a.uint()?;
+                let w = a.uint()?;
+                let h = a.uint()?;
+                self.configure_layer(m.object, serial, w, h)
+            }
             (Kind::Buffer, 0) => {
                 for w in &mut self.windows_ours {
                     let Some(b) = w.bufs.as_mut() else {

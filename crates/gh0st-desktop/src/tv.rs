@@ -71,6 +71,11 @@ pub trait Tv {
     /// Where the device's keys go now: the TV (true) or the panel. The
     /// bar's marker shows it.
     fn keys_on_tv(&mut self, on: bool);
+    /// A password typed on the TV's lock screen, to unlock the device.
+    /// Taking it clears it; the page wipes it once sent.
+    fn take_unlock(&mut self) -> Option<Vec<u8>>;
+    /// The shell refused that password; `wait_ms` before the next try.
+    fn unlock_refused(&mut self, wait_ms: u64);
     /// Lock was picked on the TV: the device locks. Asking clears it.
     fn take_lock(&mut self) -> bool;
     /// The fds to watch now; the page follows this after every call.

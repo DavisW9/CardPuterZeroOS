@@ -79,8 +79,13 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
   (`lock`, `docs/apps.md`), the Desktop too while it runs behind. It locks
   the session with `ext_session_lock_manager_v1`: the TV goes black and no
   app gets input, a plugged-in keyboard's included. Unlocking the device
-  gives the session back as it was. The lock makes no lock surfaces: sway
-  covers each output in black itself.
+  gives the session back as it was. Each output shows a lock screen of
+  ours (`ext_session_lock_surface_v1`): the time, the date and a password
+  field, a card on black. A keyboard on the TV types there; Enter sends
+  the password to the shell (`cx.unlock_device`, link `unlock`), which
+  checks it as its own lock screen does, tries and waits included. A
+  wrong one shows on the card. The device's own keys stay with the
+  device's lock screen.
 - The panel going dark doesn't touch the TV: it may be in use from a
   plugged-in keyboard, or showing a video.
 

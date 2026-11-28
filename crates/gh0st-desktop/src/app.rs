@@ -118,6 +118,9 @@ impl App {
         if self.tv.take_lock() {
             cx.lock_device();
         }
+        if let Some(pw) = self.tv.take_unlock() {
+            cx.unlock_device(pw);
+        }
         let on_tv = matches!(self.view, View::Tv { .. });
         if self.keys_told != Some(on_tv) {
             self.keys_told = Some(on_tv);
@@ -573,6 +576,12 @@ impl Page for App {
             self.clock = Some(cx.after(cx.to_next_minute()));
             self.tv.tick();
         }
+        self.sync(cx);
+    }
+
+    /// The shell refused the password typed on the TV.
+    fn unlock_refused(&mut self, wait_ms: u64, cx: &mut Cx) {
+        self.tv.unlock_refused(wait_ms);
         self.sync(cx);
     }
 

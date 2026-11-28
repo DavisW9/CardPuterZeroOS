@@ -258,6 +258,10 @@ fn main_loop(
                         }
                     }
                     Some("lock") => rt_.locked(m.get(1).map(String::as_str) == Some("1"), now),
+                    Some("unlock-refused") => {
+                        let secs = m.get(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                        rt_.unlock_refused(secs * 1000, now);
+                    }
                     Some("lowmem") => {
                         if let Some(level) = m.get(1).and_then(|v| v.parse().ok()) {
                             rt_.low_memory(level, now);

@@ -314,6 +314,17 @@ impl Driver {
         self.rt.lock_asks
     }
 
+    /// How many times the page asked the device to unlock.
+    pub fn unlock_asks(&self) -> u32 {
+        self.rt.unlock_asks
+    }
+
+    /// The shell refusing an unlock, `wait_ms` before the next try counts.
+    pub fn unlock_refused(&mut self, wait_ms: u64) -> &mut Driver {
+        self.rt.unlock_refused(wait_ms, self.now);
+        self
+    }
+
     pub fn in_use(&self) -> bool {
         self.rt.in_use
     }
