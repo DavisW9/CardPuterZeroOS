@@ -63,7 +63,10 @@ struct Panel {
 /// itself and those that run as root.
 fn device_apps() -> Vec<apps::App> {
     let c = config::Config::load(&config::default_path());
-    apps::scan(&apps::Dirs::from_env(), &c, &apps::load_pins())
+    // A stock Exec may be relative to the app folder, whatever our cwd.
+    let executable =
+        |p: &Path| gh0st_core::desktop::is_executable(&Path::new(child::APP_CWD).join(p));
+    apps::scan_with(&apps::Dirs::from_env(), &c, &apps::load_pins(), executable)
         .into_iter()
         .filter(|a| a.file != "desktop.desktop" && !apps::runs_as_root(&a.entry.exec))
         .collect()
@@ -500,9 +503,12 @@ impl Tv for Real {
             // The app left its window: the window goes too.
             self.panels[i].pid = 0;
             self.end_panel(w);
+            self.sweep_cgroups();
             return false;
         }
         if self.running.as_ref().is_none_or(|r| r.pid != pid) {
+            // A device app that stop ended: its cgroup may be empty now.
+            self.sweep_cgroups();
             return false;
         }
         for p in self.panels.drain(..) {
