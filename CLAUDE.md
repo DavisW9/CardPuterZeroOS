@@ -87,13 +87,14 @@ are in `docs/hardware-facts.md`.
   `src/link/fake.rs` stands in for both links. `examples/mockups.rs` renders
   its screens into `mockups/keyboard`; `docs/keyboard.md` is its guide.
 - `crates/gh0st-desktop`: the HDMI desktop, its own package outside the
-  image, and Desktop, the SDK app on the panel that runs it. labwc on card0
-  with the device's look: `src/look.rs` turns the palette into labwc's
-  theme, GTK, editor and foot colours, `src/session.rs` runs labwc,
-  `src/app.rs` is the page (windows, apps, keys and mouse on the TV),
-  `src/real.rs` its TV and `src/fake.rs` a fake one. `examples/mockups.rs`
-  renders its screens into `mockups/desktop`; `docs/desktop.md` is its
-  guide.
+  image, and Desktop, the SDK app on the panel that runs it. sway on card0
+  with the device's look: `src/sway.rs` writes sway's config from the
+  palette and speaks its IPC, `src/look.rs` the GTK, editor and foot
+  colours, `src/session.rs` runs sway, `src/app.rs` is the page (windows,
+  apps, keys and mouse on the TV), `src/panel.rs` a device app on a
+  `gh0st-vfb` virtual panel, `src/real.rs` its TV and `src/fake.rs` a fake
+  one. `examples/mockups.rs` renders its screens into `mockups/desktop`;
+  `docs/desktop.md` is its guide.
 - `crates/gh0st-wayland`: our Wayland client, as `gh0st-dbus` is for D-Bus.
   The wire format with every length checked, one poll loop, and the wlroots
   protocols the desktop uses: windows (list, focus, close, minimize,
@@ -149,6 +150,8 @@ are in `docs/hardware-facts.md`.
   our `.desktop` entries. The `gh0st` package installs from here too.
 - `os/`: the image build. `os/build.sh` runs it in a container, `os/lock.json`
   pins every input, `os/packages/` holds our debs. How: `docs/image-build.md`.
+  `os/kernel/` holds our modules: the panel driver, `gh0st-power`, and
+  `gh0st-vfb`, the Desktop's virtual panels.
 - `scripts/deploy.sh`, `scripts/measure.sh`: install on a device, measure it.
   `scripts/flash.sh`: write an image to an SD card.
 
@@ -191,7 +194,7 @@ are in `docs/hardware-facts.md`.
   preview), libwebpdemux (animated WebP) and libass (subtitles); all but
   libwebpdemux, and libavfilter, load only when a file needs them. Its
   picture, player and link code is the camera helper's, in `native/av`.
-  The desktop package, outside the image, brings labwc, swaybg, wlr-randr
+  The desktop package, outside the image, brings sway, swaybg
   and Xwayland, and light apps that share GTK 3: no daemons behind them.
 
 ## Build and test

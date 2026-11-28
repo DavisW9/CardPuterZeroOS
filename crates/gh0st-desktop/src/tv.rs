@@ -1,5 +1,5 @@
 //! What the Desktop app's page asks of the TV side: the session, its
-//! windows, and the keys and pointer it types with. `Real` runs labwc;
+//! windows, and the keys and pointer it types with. `Real` runs sway;
 //! `fake::Fake` stands in for tests and mockups.
 
 use crate::menu::Entry;
@@ -13,10 +13,10 @@ pub enum Phase {
     Unplugged,
     /// A display, no session.
     Off,
-    /// labwc is starting; the app connects once it says where.
+    /// sway is starting; the app connects once it says where.
     Starting,
     On,
-    /// Asked to end; waiting for labwc and its apps to go.
+    /// Asked to end; waiting for sway and its apps to go.
     Stopping,
 }
 
@@ -27,11 +27,11 @@ pub trait Tv {
     /// Why the last start or the session failed, for the page to say.
     fn error(&self) -> Option<String>;
     fn start(&mut self, mode: Mode);
-    /// Asks labwc and its apps to end. `exited` and `kill_rest` finish it.
+    /// Asks sway and its apps to end. `exited` and `kill_rest` finish it.
     fn stop(&mut self);
-    /// Pids to adopt: labwc once started, and device apps.
+    /// Pids to adopt: sway once started, and device apps.
     fn take_pids(&mut self) -> Vec<i32>;
-    /// A child exited. True if it was labwc: the session is over.
+    /// A child exited. True if it was sway: the session is over.
     fn exited(&mut self, pid: i32) -> bool;
     /// The grace after `stop` ran out: kill what is left.
     fn kill_rest(&mut self);
@@ -45,6 +45,10 @@ pub trait Tv {
     fn panel_key(&mut self, code: u16, down: bool);
     fn focus(&mut self, id: WindowId);
     fn close(&mut self, id: WindowId);
+    /// Floats a tiled window, or tiles a floating one.
+    fn float(&mut self, id: WindowId);
+    /// Fills the TV with the window, or gives it back its place.
+    fn fullscreen(&mut self, id: WindowId);
     fn key(&mut self, code: u16, down: bool);
     fn release_keys(&mut self);
     /// Whether Shift is down on the TV now.

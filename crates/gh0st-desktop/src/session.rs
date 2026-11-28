@@ -1,13 +1,13 @@
-//! One desktop session: write the look into a runtime folder, start labwc
+//! One desktop session: write the look into a runtime folder, start sway
 //! on the HDMI card, and end it with everything it started.
 //!
-//! labwc draws with pixman, on the CPU. GL in the compositor costs about
+//! sway draws with pixman, on the CPU. GL in the compositor costs about
 //! 50 MB and needs a 16 MB contiguous block of CMA for vc4's binner, which
 //! the 64 MB pool can't promise while page cache sits in it
 //! (`docs/desktop.md`). It runs on seat0 through libseat's noop backend:
 //! the device user is in `video`, `render` and `input`, so no seat daemon
 //! runs. The built-in keyboard and the panel are on their own seat, so
-//! labwc never takes them.
+//! sway never takes them.
 
 use crate::look;
 use gh0st_core::config::{self, Config};
@@ -47,7 +47,7 @@ impl Mode {
     }
 
     /// The size to draw the wallpaper at. A display's own mode is unknown
-    /// before labwc starts; swaybg scales 1080p to anything.
+    /// before sway starts; swaybg scales 1080p to anything.
     fn picture_size(self) -> (u32, u32) {
         match self {
             Mode::Fixed(w, h) => (w, h),
@@ -97,40 +97,25 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// The file autostart writes the display's socket name into, for the
-/// Desktop app to connect to.
+/// The file autostart writes into: the display's socket name, then sway's
+/// IPC socket, one a line, for the Desktop app to connect to.
 pub const DISPLAY_FILE: &str = "display";
+/// The script sway runs once it is up.
+pub const AUTOSTART: &str = "autostart";
 
-/// labwc's autostart: where to connect, the mode, then the backdrop.
-pub fn autostart(run: &Path, mode: Mode, backdrop: &Backdrop) -> String {
-    let mut s = String::from("# Written by gh0st-desktop at each start.\n");
+/// Says where to connect. The file appears whole, by rename.
+pub fn autostart(run: &Path) -> String {
     let file = run.join(DISPLAY_FILE);
     let tmp = run.join(format!("{DISPLAY_FILE}.new"));
-    s.push_str(&format!(
-        "printf '%s' \"$WAYLAND_DISPLAY\" > {tmp} && mv {tmp} {file}\n",
+    format!(
+        "# Written by gh0st-desktop at each start.\n\
+         printf '%s\\n%s\\n' \"$WAYLAND_DISPLAY\" \"$SWAYSOCK\" > {tmp} && mv {tmp} {file}\n",
         tmp = quote(&tmp.to_string_lossy()),
         file = quote(&file.to_string_lossy()),
-    ));
-    if let Mode::Fixed(w, h) = mode {
-        s.push_str(&format!(
-            "out=$(wlr-randr 2>/dev/null | awk '/^[^ ]/ {{print $1; exit}}')\n\
-             [ -n \"$out\" ] && wlr-randr --output \"$out\" --mode {w}x{h}\n"
-        ));
-    }
-    match backdrop {
-        Backdrop::Picture(p) => s.push_str(&format!(
-            "swaybg -m fill -i {} >/dev/null 2>&1 &\n",
-            quote(&p.to_string_lossy())
-        )),
-        Backdrop::Colour(c) => s.push_str(&format!(
-            "swaybg -c {} >/dev/null 2>&1 &\n",
-            quote(&look::hex(*c))
-        )),
-    }
-    s
+    )
 }
 
-/// The environment labwc runs in, and so every app it starts.
+/// The environment sway runs in, and so every app it starts.
 pub fn env(
     paths: &Paths,
     base_data: Option<&str>,
@@ -146,7 +131,7 @@ pub fn env(
         ("WLR_DRM_DEVICES", CARD.into()),
         ("WLR_RENDERER", "pixman".into()),
         ("WLR_LIBINPUT_NO_DEVICES", "1".into()),
-        // Our theme folder first, for labwc and GTK; foot and GTK's
+        // Our theme folder first, for GTK; foot and GTK's
         // settings.ini through the config dirs. A user's own files in
         // ~/.config still win.
         ("XDG_DATA_DIRS", format!("{run}/share:{data}")),
@@ -160,7 +145,7 @@ pub fn env(
         ("GTK_A11Y", "none".into()),
         ("GIO_USE_VFS", "local".into()),
         ("XDG_SESSION_TYPE", "wayland".into()),
-        ("XDG_CURRENT_DESKTOP", "labwc:wlroots".into()),
+        ("XDG_CURRENT_DESKTOP", "sway:wlroots".into()),
         ("GDK_BACKEND", "wayland".into()),
         ("QT_QPA_PLATFORM", "wayland".into()),
         ("SDL_VIDEODRIVER", "wayland".into()),
@@ -223,7 +208,7 @@ fn backdrop(paths: &Paths, s: &Settings) -> Backdrop {
     }
 }
 
-/// Writes the look, the menu, autostart and GTK's GSettings keys.
+/// Writes the look, sway's config, autostart and GTK's GSettings keys.
 pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
     if paths.run.exists() {
         std::fs::remove_dir_all(&paths.run)?;
@@ -235,8 +220,7 @@ pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
             .mode(0o700)
             .create(&paths.run)?;
     }
-    let menu = crate::menu::installed(Path::new("/"));
-    for f in look::files(&s.palette, &menu) {
+    for f in look::files(&s.palette) {
         let p = paths.run.join(&f.path);
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
@@ -244,10 +228,15 @@ pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
         std::fs::write(p, f.body)?;
     }
     let bd = backdrop(paths, s);
+    let config = paths.run.join(crate::sway::CONFIG);
+    if let Some(dir) = config.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     std::fs::write(
-        paths.run.join("labwc/autostart"),
-        autostart(&paths.run, s.mode, &bd),
+        &config,
+        crate::sway::config(&s.palette, &paths.run, s.mode, &bd),
     )?;
+    std::fs::write(paths.run.join(AUTOSTART), autostart(&paths.run))?;
     let keyfile = paths.home.join(".config/glib-2.0/settings/keyfile");
     let old = std::fs::read_to_string(&keyfile).unwrap_or_default();
     let new = look::merge_keyfile(
@@ -271,26 +260,26 @@ pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
     Ok(())
 }
 
-/// A running labwc and the lock that keeps a second one from starting.
+/// A running sway and the lock that keeps a second one from starting.
 pub struct Running {
     pub child: std::process::Child,
     pub pid: libc::pid_t,
     _lock: std::fs::File,
 }
 
-/// Takes the session lock, writes the look and starts labwc in its own
+/// Takes the session lock, writes the look and starts sway in its own
 /// group. Fails if a session already runs.
 pub fn start(paths: &Paths, s: &Settings) -> io::Result<Running> {
     let lock = lock(paths)?;
     prepare(paths, s)?;
-    // Orphans of the session (swaybg, apps labwc started) come back to us,
+    // Orphans of the session (swaybg, what sway started) come back to us,
     // so none outlives the session.
     gh0st_core::child::become_subreaper();
     let base_data = std::env::var("XDG_DATA_DIRS").ok();
     let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
-    let mut cmd = Command::new("labwc");
-    cmd.arg("-C")
-        .arg(paths.run.join("labwc"))
+    let mut cmd = Command::new("sway");
+    cmd.arg("-c")
+        .arg(paths.run.join(crate::sway::CONFIG))
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .envs(env(paths, base_data.as_deref(), base_config.as_deref()))
@@ -299,7 +288,7 @@ pub fn start(paths: &Paths, s: &Settings) -> io::Result<Running> {
     if std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "C.UTF-8");
     }
-    // SAFETY: prctl is async-signal-safe; labwc ends if we die.
+    // SAFETY: prctl is async-signal-safe; sway ends if we die.
     #[cfg(target_os = "linux")]
     unsafe {
         cmd.pre_exec(|| {
@@ -337,25 +326,25 @@ fn lock(paths: &Paths) -> io::Result<std::fs::File> {
     Ok(f)
 }
 
-/// Runs a session until labwc exits or a signal asks it to end, then ends
-/// everything it started. Returns labwc's exit code.
+/// Runs a session until sway exits or a signal asks it to end, then ends
+/// everything it started. Returns sway's exit code.
 pub fn run(paths: &Paths) -> io::Result<i32> {
     let s = Settings::read(&paths.config);
     let signals = Signals::install(&[libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGCHLD])?;
     let running = start(paths, &s)?;
     let mut child = running.child;
-    let labwc = running.pid;
+    let sway = running.pid;
     let now = gh0st_core::rt::now_ms;
     let mut code = None;
     let mut deadline: Option<u64> = None;
     let mut killed = false;
     loop {
-        reap(labwc);
+        reap(sway);
         if code.is_none()
             && let Some(st) = child.try_wait()?
         {
             code = Some(st.code().unwrap_or(1));
-            // labwc is gone and its apps lost the display. labwc starts
+            // sway is gone and its apps lost the display. sway starts
             // each in a session of its own, so they are ours now, not in
             // its group: ask each to go.
             signal_all(libc::SIGTERM);
@@ -373,7 +362,7 @@ pub fn run(paths: &Paths) -> io::Result<i32> {
                 break;
             }
             if code.is_none() {
-                signal_group(labwc, libc::SIGKILL);
+                signal_group(sway, libc::SIGKILL);
             } else {
                 signal_all(libc::SIGKILL);
             }
@@ -390,12 +379,12 @@ pub fn run(paths: &Paths) -> io::Result<i32> {
         unsafe { libc::poll(&mut pfd, 1, timeout) };
         for sig in signals.drain() {
             if sig != libc::SIGCHLD && code.is_none() && deadline.is_none() {
-                signal_group(labwc, libc::SIGTERM);
+                signal_group(sway, libc::SIGTERM);
                 deadline = Some(now() + GRACE_MS);
             }
         }
     }
-    reap(labwc);
+    reap(sway);
     Ok(code.unwrap_or(1))
 }
 
@@ -404,7 +393,7 @@ pub fn signal_group(pgid: libc::pid_t, sig: libc::c_int) {
     unsafe { libc::kill(-pgid, sig) };
 }
 
-/// Our direct children: labwc, and once orphaned, what it started.
+/// Our direct children: sway, and once orphaned, what it started.
 pub fn children() -> Vec<libc::pid_t> {
     let me = std::process::id();
     std::fs::read_to_string(format!("/proc/{me}/task/{me}/children"))
@@ -424,10 +413,10 @@ pub fn signal_all(sig: libc::c_int) {
     }
 }
 
-/// Collects every exited child except labwc, whose status `try_wait` reads.
-fn reap(labwc: libc::pid_t) {
+/// Collects every exited child except sway, whose status `try_wait` reads.
+fn reap(sway: libc::pid_t) {
     for pid in children() {
-        if pid == labwc {
+        if pid == sway {
             continue;
         }
         let mut st = 0;
@@ -459,19 +448,10 @@ mod tests {
     }
 
     #[test]
-    fn autostart_sets_the_mode_and_quotes_the_picture() {
-        let run = Path::new("/run/user/1000/gh0st-desktop");
-        let a = autostart(
-            run,
-            Mode::Fixed(1280, 720),
-            &Backdrop::Picture("/h/it's.png".into()),
-        );
+    fn autostart_writes_both_sockets_whole() {
+        let a = autostart(Path::new("/run/user/1000/gh0st-desktop"));
+        assert!(a.contains("\"$WAYLAND_DISPLAY\" \"$SWAYSOCK\""));
         assert!(a.contains("> '/run/user/1000/gh0st-desktop/display.new' && mv"));
-        assert!(a.contains("--mode 1280x720"));
-        assert!(a.contains("swaybg -m fill -i '/h/it'\\''s.png'"));
-        let b = autostart(run, Mode::Auto, &Backdrop::Colour(0));
-        assert!(!b.contains("wlr-randr"));
-        assert!(b.contains("swaybg -c '#000000'"));
     }
 
     #[test]

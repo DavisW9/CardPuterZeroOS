@@ -123,6 +123,17 @@ fn chips_open_apps_and_close_a_window() {
 }
 
 #[test]
+fn the_selected_window_floats_and_fills_the_tv() {
+    let (mut d, log) = running();
+    d.keys("t\nf");
+    assert_eq!(take(&log), ["float ff000000", "fullscreen ff000000"]);
+    // Through the menu too.
+    d.keys("8");
+    d.keys("t");
+    assert_eq!(take(&log), ["float ff000000"]);
+}
+
+#[test]
 fn going_behind_lets_go_of_the_keys() {
     let (mut d, log) = running();
     d.keys("7\ndown a");

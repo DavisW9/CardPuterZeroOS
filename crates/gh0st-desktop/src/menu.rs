@@ -74,46 +74,6 @@ pub fn installed(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
-/// Text for an XML attribute.
-pub fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-/// The program labwc runs for an app: `gh0st-desktop launch ID`.
-pub const SELF: &str = "/usr/bin/gh0st-desktop";
-
-pub fn launch_command(id: &str) -> String {
-    format!("{SELF} launch {id}")
-}
-
-/// labwc's menu.xml. Closing the desktop is the last item.
-pub fn xml(apps: &[Entry]) -> String {
-    let mut items = String::new();
-    for e in apps {
-        // Through us, so the app gets its sandbox and its cgroup.
-        let cmd = launch_command(e.id);
-        items.push_str(&format!(
-            "    <item label=\"{}\"><action name=\"Execute\" command=\"{}\" /></item>\n",
-            escape(e.label),
-            escape(&cmd)
-        ));
-    }
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!-- Written by gh0st-desktop at each start. -->
-<openbox_menu>
-  <menu id="root-menu" label="Apps">
-{items}    <separator />
-    <item label="Close desktop"><action name="Exit" /></item>
-  </menu>
-</openbox_menu>
-"#
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,20 +87,5 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].label, "Terminal");
         std::fs::remove_dir_all(&root).expect("cleanup");
-    }
-
-    #[test]
-    fn xml_escapes_and_ends_with_close() {
-        let e = Entry {
-            label: "A & B",
-            id: "ab",
-            program: "/usr/bin/x",
-            args: &[],
-        };
-        let x = xml(&[e]);
-        assert!(x.contains("label=\"A &amp; B\""));
-        assert!(x.contains("command=\"/usr/bin/gh0st-desktop launch ab\""));
-        let close = x.find("Close desktop").expect("close item");
-        assert!(x.find("A &amp; B").expect("item") < close);
     }
 }

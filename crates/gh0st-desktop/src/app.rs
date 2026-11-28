@@ -25,6 +25,8 @@ const MOUSE: u32 = 4;
 const MODE: u32 = 5;
 const QUIT: u32 = 6;
 const START: u32 = 7;
+const FLOAT: u32 = 8;
+const FULLSCREEN: u32 = 9;
 
 /// The modes `gh0st.desktop.mode` takes, as the menu names them.
 const MODES: &[(&str, &str)] = &[
@@ -101,7 +103,7 @@ impl App {
         self
     }
 
-    /// Watches what the TV side needs watched now, and adopts labwc.
+    /// Watches what the TV side needs watched now, and adopts sway.
     fn sync(&mut self, cx: &mut Cx) {
         let want = self.tv.fds();
         self.watches.retain(|&(fd, w)| {
@@ -210,7 +212,7 @@ impl App {
                     }
                 }
             }
-            // Apps repeat held keys themselves, at labwc's rate.
+            // Apps repeat held keys themselves, at sway's rate.
             KeyState::Repeat => {}
         }
     }
@@ -336,11 +338,22 @@ impl Page for App {
                     .chip(5, "layout-grid", "Apps")
                     .opens(),
             );
+            let any = !self.tv.windows().is_empty();
             c.add(
                 Command::action(CLOSE_WINDOW, "Close window")
                     .keys("Del")
                     .chip(6, "x", "Close")
-                    .enabled(!self.tv.windows().is_empty()),
+                    .enabled(any),
+            );
+            c.add(
+                Command::action(FLOAT, "Float or tile")
+                    .keys("t")
+                    .enabled(any),
+            );
+            c.add(
+                Command::action(FULLSCREEN, "Full screen")
+                    .keys("f")
+                    .enabled(any),
             );
         }
         c.group("Settings");
@@ -381,6 +394,16 @@ impl Page for App {
             CLOSE_WINDOW => {
                 if let Some(w) = self.selected_window() {
                     self.tv.close(w.id);
+                }
+            }
+            FLOAT => {
+                if let Some(w) = self.selected_window() {
+                    self.tv.float(w.id);
+                }
+            }
+            FULLSCREEN => {
+                if let Some(w) = self.selected_window() {
+                    self.tv.fullscreen(w.id);
                 }
             }
             MODE => {

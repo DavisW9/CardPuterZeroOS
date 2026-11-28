@@ -1,5 +1,5 @@
-//! The desktop's look, made from the device's palette: labwc's theme and
-//! title bar buttons, a GTK layer over Adwaita, foot's colours, and the
+//! The desktop's look, made from the device's palette: a GTK layer over
+//! Adwaita, foot's colours, the text editor's scheme, and the
 //! GSettings GTK apps read. Pure: it returns files, and the session writes
 //! them into its runtime folder at each start, so a new palette shows the
 //! next time the desktop opens.
@@ -7,7 +7,7 @@
 use gh0st_ui::color::{Color, luminance, mix, to_rgb8};
 use gh0st_ui::theme::{Palette, Syntax};
 
-/// The theme's name, for labwc and GTK alike.
+/// The theme's name, for GTK.
 pub const THEME: &str = "Gh0st";
 pub const UI_FONT: &str = "Inter";
 pub const MONO_FONT: &str = "JetBrains Mono";
@@ -37,9 +37,12 @@ pub fn hex(c: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// `#rrggbbaa`.
-fn hexa(c: Color, a: u8) -> String {
-    format!("{}{a:02x}", hex(c))
+/// Text for an XML attribute.
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// `rrggbb`, as foot wants it.
@@ -52,12 +55,9 @@ pub fn is_dark(p: &Palette) -> bool {
     luminance(p.bg) < 0.2
 }
 
-/// Every file of the look. `menu` is the root menu's apps.
-pub fn files(p: &Palette, menu: &[crate::menu::Entry]) -> Vec<File> {
-    let mut out = vec![
-        file("labwc/rc.xml", rc_xml()),
-        file("labwc/menu.xml", crate::menu::xml(menu)),
-        file(format!("share/themes/{THEME}/labwc/themerc"), themerc(p)),
+/// Every file of the look. sway's colours are in its config (`sway.rs`).
+pub fn files(p: &Palette) -> Vec<File> {
+    vec![
         file(format!("share/themes/{THEME}/gtk-3.0/gtk.css"), gtk_css(p)),
         file("etc/gtk-3.0/settings.ini", settings_ini(p)),
         file("etc/foot/foot.ini", foot_ini(p)),
@@ -65,228 +65,7 @@ pub fn files(p: &Palette, menu: &[crate::menu::Entry]) -> Vec<File> {
             "share/gtksourceview-4/styles/gh0st.xml",
             sourceview_scheme(p),
         ),
-    ];
-    out.extend(buttons(p));
-    out
-}
-
-/// labwc's settings: no shadows, a gap around snapped windows, and keys a
-/// keyboard without a Super key can reach. Alt does what Super would.
-pub fn rc_xml() -> String {
-    let font = |place: &str| {
-        format!(
-            "    <font place=\"{place}\"><name>{UI_FONT}</name><size>{FONT_SIZE}</size>\
-             <slant>normal</slant><weight>normal</weight></font>\n"
-        )
-    };
-    let mut fonts = String::new();
-    for place in [
-        "ActiveWindow",
-        "InactiveWindow",
-        "MenuHeader",
-        "MenuItem",
-        "OnScreenDisplay",
-    ] {
-        fonts.push_str(&font(place));
-    }
-    let keys = KEYS
-        .iter()
-        .map(|(key, action)| format!("    <keybind key=\"{key}\">{action}</keybind>\n"))
-        .collect::<String>();
-    format!(
-        r#"<?xml version="1.0"?>
-<!-- Written by gh0st-desktop at each start. -->
-<labwc_config>
-  <core>
-    <decoration>server</decoration>
-    <gap>8</gap>
-    <xwaylandPersistence>no</xwaylandPersistence>
-  </core>
-  <placement>
-    <policy>automatic</policy>
-  </placement>
-  <theme>
-    <name>{THEME}</name>
-    <titlebar>
-      <layout>:iconify,max,close</layout>
-      <showTitle>yes</showTitle>
-    </titlebar>
-    <cornerRadius>8</cornerRadius>
-    <keepBorder>yes</keepBorder>
-    <dropShadows>no</dropShadows>
-{fonts}  </theme>
-  <windowSwitcher show="yes" preview="no" outlines="no">
-    <fields>
-      <field content="desktop_entry_name" width="30%" />
-      <field content="title" width="70%" />
-    </fields>
-  </windowSwitcher>
-  <focus>
-    <followMouse>no</followMouse>
-    <raiseOnFocus>no</raiseOnFocus>
-  </focus>
-  <snapping>
-    <range>8</range>
-    <topMaximize>yes</topMaximize>
-  </snapping>
-  <keyboard>
-    <repeatRate>25</repeatRate>
-    <repeatDelay>500</repeatDelay>
-{keys}  </keyboard>
-  <mouse>
-    <default />
-  </mouse>
-</labwc_config>
-"#
-    )
-}
-
-/// The desktop's keys: Alt for the device keyboard, Super for one plugged in.
-pub const KEYS: &[(&str, &str)] = &[
-    ("A-Tab", "<action name=\"NextWindow\" />"),
-    ("A-S-Tab", "<action name=\"PreviousWindow\" />"),
-    ("A-F4", "<action name=\"Close\" />"),
-    (
-        "A-space",
-        "<action name=\"ShowMenu\" menu=\"root-menu\" atCursor=\"no\" />",
-    ),
-    (
-        "A-Return",
-        "<action name=\"Execute\" command=\"/usr/bin/gh0st-desktop launch foot\" />",
-    ),
-    ("A-Up", "<action name=\"ToggleMaximize\" />"),
-    ("A-Down", "<action name=\"Iconify\" />"),
-    (
-        "A-Left",
-        "<action name=\"SnapToEdge\" direction=\"left\" />",
-    ),
-    (
-        "A-Right",
-        "<action name=\"SnapToEdge\" direction=\"right\" />",
-    ),
-    ("W-Up", "<action name=\"ToggleMaximize\" />"),
-    ("W-Down", "<action name=\"Iconify\" />"),
-    (
-        "W-Left",
-        "<action name=\"SnapToEdge\" direction=\"left\" />",
-    ),
-    (
-        "W-Right",
-        "<action name=\"SnapToEdge\" direction=\"right\" />",
-    ),
-    (
-        "W-Return",
-        "<action name=\"Execute\" command=\"/usr/bin/gh0st-desktop launch foot\" />",
-    ),
-];
-
-/// Title bars on `surface`, the focused window ringed in the accent, menus
-/// and the window switcher as the device draws its own rows.
-pub fn themerc(p: &Palette) -> String {
-    let rows = [
-        ("border.width", "1".to_string()),
-        ("window.titlebar.padding.width", "6".into()),
-        ("window.titlebar.padding.height", "2".into()),
-        ("window.active.border.color", hex(p.accent)),
-        ("window.inactive.border.color", hex(p.border)),
-        (
-            "window.active.indicator.toggled-keybind.color",
-            hex(p.warning),
-        ),
-        ("window.active.title.bg.color", hex(p.surface)),
-        ("window.inactive.title.bg.color", hex(p.bg)),
-        ("window.active.label.text.color", hex(p.fg)),
-        ("window.inactive.label.text.color", hex(p.muted)),
-        ("window.label.text.justify", "left".into()),
-        ("window.button.width", "28".into()),
-        ("window.button.height", "24".into()),
-        ("window.button.spacing", "2".into()),
-        ("window.button.hover.bg.corner-radius", "6".into()),
-        ("window.active.button.unpressed.image.color", hex(p.soft())),
-        ("window.inactive.button.unpressed.image.color", hex(p.muted)),
-        ("window.active.shadow.size", "0".into()),
-        ("window.inactive.shadow.size", "0".into()),
-        ("menu.width.min", "180".into()),
-        ("menu.width.max", "320".into()),
-        ("menu.border.width", "1".into()),
-        ("menu.border.color", hex(p.border)),
-        ("menu.items.bg.color", hex(p.surface)),
-        ("menu.items.text.color", hex(p.fg)),
-        ("menu.items.active.bg.color", hex(p.accent)),
-        ("menu.items.active.text.color", hex(p.accent_fg)),
-        ("menu.items.padding.x", "12".into()),
-        ("menu.items.padding.y", "6".into()),
-        ("menu.separator.width", "1".into()),
-        ("menu.separator.padding.width", "8".into()),
-        ("menu.separator.padding.height", "4".into()),
-        ("menu.separator.color", hex(p.border)),
-        ("menu.title.bg.color", hex(p.bg)),
-        ("menu.title.text.color", hex(p.muted)),
-        ("menu.title.text.justify", "left".into()),
-        ("osd.bg.color", hex(p.surface)),
-        ("osd.border.color", hex(p.border)),
-        ("osd.border.width", "1".into()),
-        ("osd.label.text.color", hex(p.fg)),
-        ("osd.window-switcher.width", "520".into()),
-        ("osd.window-switcher.padding", "6".into()),
-        ("osd.window-switcher.item.padding.x", "10".into()),
-        ("osd.window-switcher.item.padding.y", "6".into()),
-        ("osd.window-switcher.item.active.border.width", "2".into()),
-        ("snapping.overlay.region.bg.color", hexa(p.accent, 0x40)),
-        ("snapping.overlay.edge.bg.color", hexa(p.accent, 0x40)),
-        ("snapping.overlay.region.border.width", "0".into()),
-        ("snapping.overlay.edge.border.width", "0".into()),
-    ];
-    let mut s = format!(
-        "# {THEME}, from the palette {}. Written by gh0st-desktop.\n",
-        p.name
-    );
-    for (k, v) in rows {
-        s.push_str(&format!("{k}: {v}\n"));
-    }
-    s
-}
-
-/// labwc's title bar buttons, drawn with the device's own icons: each in
-/// four states, the close button red under the pointer.
-pub fn buttons(p: &Palette) -> Vec<File> {
-    let icons = [
-        ("close", ICON_CLOSE, p.critical),
-        ("max", ICON_MAX, p.fg),
-        ("max_toggled", ICON_RESTORE, p.fg),
-        ("iconify", ICON_ICONIFY, p.fg),
-    ];
-    let mut out = Vec::new();
-    for (name, svg, hover) in icons {
-        for (state, colour) in [
-            ("active", p.soft()),
-            ("inactive", p.muted),
-            ("hover-active", hover),
-            ("hover-inactive", hover),
-        ] {
-            let file_name = match state.strip_prefix("hover-") {
-                Some(rest) => format!("{name}_hover-{rest}.svg"),
-                None => format!("{name}-{state}.svg"),
-            };
-            out.push(file(
-                format!("share/themes/{THEME}/labwc/{file_name}"),
-                button_svg(svg, colour),
-            ));
-        }
-    }
-    out
-}
-
-const ICON_CLOSE: &str = include_str!("../../../assets/icons/x.svg");
-const ICON_MAX: &str = include_str!("../../../assets/icons/maximize.svg");
-const ICON_RESTORE: &str = include_str!("../../../assets/icons/minimize.svg");
-const ICON_ICONIFY: &str = include_str!("../../../assets/icons/minus.svg");
-
-/// A Lucide icon in one colour, with room around it: labwc draws a button
-/// icon across the whole button.
-fn button_svg(svg: &str, c: Color) -> String {
-    svg.replace("currentColor", &hex(c))
-        .replace("viewBox=\"0 0 24 24\"", "viewBox=\"-7 -7 38 38\"")
+    ]
 }
 
 /// GTK apps on Adwaita, with the palette over the parts that carry the
@@ -605,7 +384,7 @@ pub fn sourceview_scheme(p: &Palette) -> String {
          <!-- Written by gh0st-desktop at each start. -->\n\
          <style-scheme id=\"gh0st\" name=\"{THEME}\" version=\"1.0\">\n\
          \x20 <description>From the palette {}.</description>\n",
-        crate::menu::escape(p.name)
+        escape(p.name)
     );
     for (name, attrs) in rows {
         out.push_str(&format!("  <style name=\"{name}\" {attrs}/>\n"));
@@ -654,15 +433,9 @@ mod tests {
 
     #[test]
     fn colours_come_from_the_palette() {
-        let t = themerc(&MINT);
-        assert!(t.contains(&format!("window.active.border.color: {}", hex(MINT.accent))));
-        assert!(t.contains(&format!("menu.items.active.bg.color: {}", hex(MINT.accent))));
-        assert!(t.contains(&format!(
-            "window.active.title.bg.color: {}",
-            hex(MINT.surface)
-        )));
         assert!(foot_ini(&MINT).contains(&format!("background={}", bare(MINT.bg))));
         assert!(foot_ini(&MINT).contains("bright7="));
+        assert_eq!(files(&MINT).len(), 4);
     }
 
     #[test]
@@ -672,32 +445,6 @@ mod tests {
         assert!(gtk_css(&MINT).contains("gtk-contained-dark.css"));
         assert!(gtk_css(&PAPER).contains("gtk-contained.css\""));
         assert!(settings_ini(&PAPER).contains("prefer-dark-theme=false"));
-    }
-
-    #[test]
-    fn every_button_has_four_states_in_one_colour() {
-        let b = buttons(&MINT);
-        assert_eq!(b.len(), 16);
-        let close = b
-            .iter()
-            .find(|f| f.path.ends_with("/close_hover-active.svg"))
-            .expect("close hover");
-        assert!(close.body.contains(&hex(MINT.critical)));
-        assert!(!close.body.contains("currentColor"));
-        assert!(
-            b.iter()
-                .any(|f| f.path.ends_with("/max_toggled-inactive.svg"))
-        );
-    }
-
-    #[test]
-    fn rc_xml_names_the_theme_and_binds_alt() {
-        let rc = rc_xml();
-        assert!(rc.contains("<name>Gh0st</name>"));
-        assert!(rc.contains("<keybind key=\"A-Tab\">"));
-        assert!(rc.contains("<layout>:iconify,max,close</layout>"));
-        assert_eq!(rc.matches("<keybind ").count(), KEYS.len());
-        assert_eq!(rc.matches("<font ").count(), 5);
     }
 
     #[test]
@@ -736,7 +483,7 @@ mod tests {
         assert!(x.contains(&kw));
         assert!(x.contains(&format!("background=\"{}\"", hex(MINT.bg))));
         assert!(
-            files(&MINT, &[])
+            files(&MINT)
                 .iter()
                 .any(|f| f.path == "share/gtksourceview-4/styles/gh0st.xml")
         );

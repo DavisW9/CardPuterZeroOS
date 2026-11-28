@@ -150,6 +150,19 @@ impl Tv for Fake {
         self.windows.retain(|w| w.id != id);
     }
 
+    fn float(&mut self, id: WindowId) {
+        self.note(format!("float {id:x}"));
+    }
+
+    fn fullscreen(&mut self, id: WindowId) {
+        self.note(format!("fullscreen {id:x}"));
+        for w in &mut self.windows {
+            if w.id == id {
+                w.fullscreen = !w.fullscreen;
+            }
+        }
+    }
+
     fn key(&mut self, code: u16, down: bool) {
         if matches!(code, 42 | 54) {
             self.shift = down;

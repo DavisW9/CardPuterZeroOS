@@ -6,18 +6,19 @@ runs until the desktop opens, and closing it ends everything it started.
 
 ## What runs
 
-- **labwc**, a stacking Wayland compositor, on DRM card0 (vc4, HDMI). The
-  panel is card1 and stays the device's.
-- **pixman**, labwc's CPU renderer. GL in the compositor costs about 50 MB
+- **sway**, a tiling Wayland compositor, on DRM card0 (vc4, HDMI). The
+  panel is card1 and stays the device's. Windows tile; dialogs and device
+  apps float.
+- **pixman**, sway's CPU renderer. GL in the compositor costs about 50 MB
   more and needs one 16 MB contiguous block of CMA for vc4's binner, which
   the 64 MB pool can't promise while page cache sits in it. Apps then get
   only software GL.
 - **libseat's noop backend**, so no seat daemon runs. The device user is in
   `video`, `render` and `input`. `99-cardputer-zero-keyboard.rules` puts the
-  built-in keyboard and the panel on `seat-cardputer-zero`, so labwc never
+  built-in keyboard and the panel on `seat-cardputer-zero`, so sway never
   takes either.
-- **swaybg** for the wallpaper, **wlr-randr** for the mode, and Xwayland
-  only while an X11 app is open.
+- **swaybg** for the wallpaper, which sway starts, and Xwayland only while
+  an X11 app is open.
 
 ## The look
 
@@ -26,8 +27,7 @@ The desktop takes the device's palette (`gh0st.palette`) and wallpaper
 
 | What | Where | From |
 |---|---|---|
-| labwc's theme | `$XDG_RUNTIME_DIR/gh0st-desktop/share/themes/Gh0st/labwc/` | title bars on `surface`, the focused window ringed in `accent`, menus and the window switcher as the device's rows |
-| Title bar buttons | the same folder | the device's Lucide icons; close turns `critical` under the pointer |
+| sway's config | `$XDG_RUNTIME_DIR/gh0st-desktop/sway/config` | the mode, the wallpaper, title bars on `surface` with the focused window ringed in `accent`, Inter for titles, the keys |
 | GTK 3 | `share/themes/Gh0st/gtk-3.0/gtk.css` | Adwaita, dark or light by `bg`, with the palette over grounds, text, selection, focus and "on" states |
 | Editors | `share/gtksourceview-4/styles/gh0st.xml` | the Text app's syntax colours |
 | foot | `etc/foot/foot.ini` | the palette's ANSI colours |
@@ -50,37 +50,36 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
 
 | View | Shows | Keys |
 |---|---|---|
-| Windows | the open windows, the focused one marked | Enter focuses one and sends the keys there; 5 Apps, 6 Close, 7 TV |
-| Apps | the apps that come with the desktop | Enter opens one and sends the keys there |
+| Windows | the open windows, the focused one marked | Enter focuses one and sends the keys there; 5 Apps, 6 Close, 7 TV; T floats or tiles, F fills the TV |
+| Apps | the apps that come with the desktop, then the device's own | Enter opens one and sends the keys there |
 | Keys on TV | the focused window's title | every key goes to the TV, Esc and the digits too; Fn+Tab comes back; Fn+Space is the mouse |
 | Mouse on TV | the same | the arrows and bare F, Z, X, C move; Enter clicks, Space right-clicks, Backspace middle-clicks, PgUp and PgDn scroll; Esc goes back to typing |
 
 - The keys go through `zwp_virtual_keyboard_manager_v1`, the pointer
   through `zwlr_virtual_pointer_manager_v1`, both on the app's own Wayland
-  connection. No root helper and no uinput: labwc offers both protocols to
+  connection. No root helper and no uinput: sway offers both protocols to
   its clients.
 - The virtual keyboard is US. The device's driver applies Fn and Sym, so
   its codes come final; a symbol-layer key whose character differs from the
   US key on that code goes as the US key for that character.
 - Fn, Sym, home, help, the volume, mute, brightness, SysRq and screenshot
-  keys stay with the OS. Apps repeat held keys themselves, at labwc's rate.
+  keys stay with the OS. Apps repeat held keys themselves, at sway's rate.
 - The app lets go of every key when it leaves the front or something
   covers its page. Fn+K leaves the session running behind
   (`X-Gh0st-Background=true`).
 - Esc belongs to the TV, so the app has no hold to close
   (`X-Gh0st-Closable=false`, `docs/apps.md`). Stop desktop in its menu
   ends the session, and the app with it.
-- One session at a time: `$XDG_RUNTIME_DIR/gh0st-desktop.lock`. labwc gets
-  a death signal from the app, and the app, a subreaper, ends labwc's apps
-  when labwc goes.
-- USB and Bluetooth keyboards and mice reach labwc directly, on seat0.
+- One session at a time: `$XDG_RUNTIME_DIR/gh0st-desktop.lock`. sway gets
+  a death signal from the app, and the app, a subreaper, ends sway's apps
+  when sway goes.
+- USB and Bluetooth keyboards and mice reach sway directly, on seat0.
 - When the device locks, the shell says so to every app on link version 3
   (`lock`, `docs/apps.md`), the Desktop too while it runs behind. It locks
   the session with `ext_session_lock_manager_v1`: the TV goes black and no
   app gets input, a plugged-in keyboard's included. Unlocking the device
-  gives the session back as it was. The lock makes no lock surfaces: labwc
-  covers each output itself, and labwc 0.8.3 crashed on unlock with one of
-  ours (a single pixel scaled by a viewport) in place.
+  gives the session back as it was. The lock makes no lock surfaces: sway
+  covers each output in black itself.
 - The panel going dark doesn't touch the TV: it may be in use from a
   plugged-in keyboard, or showing a video.
 
@@ -92,28 +91,38 @@ device has no Super key.
 | Keys | Does |
 |---|---|
 | Alt+Tab, Alt+Shift+Tab | next and previous window |
-| Alt+Space | the app menu |
 | Alt+Return | a terminal |
 | Alt+F4 | close the window |
-| Alt+Up | maximize or restore |
-| Alt+Down | minimize |
-| Alt+Left, Alt+Right | fill the left or right half |
+| Alt+arrows | focus the window that way |
+| Alt+Shift+arrows | move the window that way |
 
-Super does the same on a plugged-in keyboard. With a mouse, the title bar
-buttons minimize, maximize and close, a right click on the background
-opens the app menu, and a double click on a title maximizes.
+Super does the same on a plugged-in keyboard, and more: Super+F fills the
+TV, Super+Shift+Space floats or tiles, Super+W stacks windows as tabs,
+Super+E splits them again, Super+Q closes.
+
+With a mouse, a click focuses. On a title bar the middle button closes
+the window and the right one floats or tiles it. A floating window drags
+by its title and resizes by its edges; Super with the left or right
+button drags or resizes from anywhere in it.
 
 ## The window list
 
-The Desktop app sees labwc's windows through `gh0st-wayland`, our own
+The Desktop app sees sway's windows through `gh0st-wayland`, our own
 client, with no libwayland. It binds `zwlr_foreign_toplevel_manager_v1`
-(version 3) for each window's title, app id and state, and to focus,
-close, minimize and maximize it; `wl_seat` to focus; and
+(version 3) for each window's title, app id and state, and to focus and
+close it; `wl_seat` to focus; and
 `zwlr_output_power_manager_v1` to turn the display off and on,
 `zwp_virtual_keyboard_manager_v1` and `zwlr_virtual_pointer_manager_v1` to
 type and point, and `ext_session_lock_manager_v1` to lock. The keyboard's
-XKB keymap goes to labwc in a memfd; nothing it binds sends file
+XKB keymap goes to sway in a memfd; nothing it binds sends file
 descriptors back, and any that come are closed.
+
+sway ignores a request to minimize or maximize. Floating and fullscreen go
+through sway's IPC instead: the window takes focus, a round trip makes sure
+sway has it, then `floating toggle` or `fullscreen toggle`. The IPC socket
+runs any command, so no app reaches it: the sandbox binds only the Wayland
+socket from the runtime folder, and an app's env has no `SWAYSOCK` or
+`I3SOCK`.
 
 The connection stays open for the session. libwayland drops a client as
 soon as it hangs up, without reading what it sent, so a one-shot client
@@ -134,8 +143,35 @@ windows globals
 ## The apps
 
 The package brings foot, PCManFM, NetSurf, Mousepad, AbiWord, Gnumeric,
-zathura, imv and mpv. The app menu lists those installed. mpv plays H.264
-on the VPU (`--hwdec=v4l2m2m-copy`) and draws through shared memory.
+zathura, imv and mpv. The Apps view lists those installed. mpv plays H.264
+on the VPU (`--hwdec=v4l2m2m-copy`) and draws through shared memory. Each
+runs in the app sandbox, in a cgroup of its own named for it
+(`app-foot`), with the Wayland socket and no device input or display.
+
+## Device apps on the TV
+
+The Apps view lists the device's own apps after the desktop's, ours and
+stock alike, as home shows them. Each opens on a virtual panel and
+keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
+`gh0st-panel-modules`), which the package loads at install and at boot:
+
+- Each open of `/dev/gh0st-vfb` makes a 320x170 RGB565 framebuffer and a
+  keyboard. Deferred I/O tracks the app's writes; `read()` and `poll()`
+  on the control fd give the rows that changed, so nothing polls.
+  `write()` types into the keyboard. Closing the fd removes both. At most
+  8 pairs.
+- The keyboard sits on a seat of its own (`60-gh0st-vfb.rules`), so
+  neither sway nor the shell reads it.
+- The app runs in its sandbox and its own cgroup, with the pair bound over
+  `/dev/fb0`, `/dev/fb1`, the keyboard's by-path and `cardputer-zero-internal`
+  names and `event3`: stock apps open those by name.
+- A window of ours shows the panel at a whole-number scale (3 at 720p, 5 at
+  1080p) and redraws only the rows that changed. sway floats it, as it
+  has a fixed size. Its keys go to the pair as the device's own codes.
+- Closing the window ends the app; the app ending closes the window.
+  Ending the Desktop ends them all.
+
+Apps that open DRM directly can't be redirected.
 
 ## Size
 
@@ -143,13 +179,13 @@ At 720p, measured on the board:
 
 | Open | PSS |
 |---|---|
-| labwc and foot | 37 MB |
+| sway and foot | 28 MB |
 | NetSurf on a Wikipedia page | 106 MB |
 | AbiWord | 53 MB |
 | Mousepad, Gnumeric, zathura | 24 to 27 MB each |
 | PCManFM | 15 MB |
 
-With labwc, foot, AbiWord and NetSurf open, 122 MB stays available. At
+With sway, foot, AbiWord and NetSurf open, 122 MB stays available. At
 idle the session takes no CPU and no wakeups. mpv at 720p30 takes 70 MB
 and about 1.8 cores.
 

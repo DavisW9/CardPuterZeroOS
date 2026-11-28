@@ -1,8 +1,8 @@
 //! Wayland for gh0st: the wire format, a socket that fits one `poll` loop,
-//! and the two wlroots protocols the Desktop app needs from labwc. One lists,
-//! focuses and closes windows (`wlr-foreign-toplevel-management`), the other
-//! turns the display off and on (`wlr-output-power-management`). No threads,
-//! no libwayland.
+//! and the wlroots protocols the Desktop app needs from sway: windows
+//! (`wlr-foreign-toplevel-management`), the display's power
+//! (`wlr-output-power-management`), a virtual keyboard and pointer, the
+//! session lock, idle, and windows of our own. No threads, no libwayland.
 //!
 //! Every length on the wire is checked on the way in, so a broken peer gets
 //! an error, never a panic or a huge allocation. Nothing we bind sends file

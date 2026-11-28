@@ -1,10 +1,11 @@
-//! The TV for real: labwc through `session`, its windows, keys and pointer
+//! The TV for real: sway through `session`, its windows, keys and pointer
 //! through our Wayland client, and HDMI plugging through uevents. Nothing
 //! polls: the page watches the fds `fds` names.
 
 use crate::menu::Entry;
 use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
+use crate::sway;
 use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
 use gh0st_core::{apps, child, config, sandbox};
@@ -21,11 +22,13 @@ const DRM: &str = "/sys/class/drm";
 pub struct Real {
     paths: Option<Paths>,
     running: Option<Running>,
-    /// labwc's pid and device apps', until the page adopts them.
+    /// sway's pid and device apps', until the page adopts them.
     fresh: Vec<i32>,
     /// The run folder, until autostart says where to connect.
     dir: Option<DirWatch>,
     client: Option<Client>,
+    /// sway's IPC, for floating and fullscreen.
+    ipc: Option<sway::Ipc>,
     display: Option<String>,
     #[cfg(target_os = "linux")]
     uevents: Option<gh0st_core::status::Watch>,
@@ -104,13 +107,16 @@ pub fn command(
         .env("WAYLAND_DISPLAY", display)
         .env("PULSE_PROP", format!("gh0st.app={}", app.id))
         .env_remove("DISPLAY")
-        // Our link to the shell is ours alone.
+        // Our link to the shell is ours alone, and sway's IPC runs any
+        // command: an app gets neither.
         .env_remove(gh0st_core::link::ENV)
+        .env_remove(sway::SOCKET_ENV[0])
+        .env_remove(sway::SOCKET_ENV[1])
         .current_dir(&paths.home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // A session of its own, as labwc starts apps: the Desktop's group
+        // A session of its own, as sway starts apps: the Desktop's group
         // signals never reach it.
         .process_group(0);
     if std::env::var_os("LANG").is_none() {
@@ -246,6 +252,7 @@ impl Real {
             fresh: Vec::new(),
             dir: None,
             client: None,
+            ipc: None,
             display: None,
             #[cfg(target_os = "linux")]
             uevents: gh0st_core::status::Watch::uevents().ok(),
@@ -302,21 +309,40 @@ impl Real {
         }
     }
 
-    /// Connects once autostart has written the display's name.
+    /// Runs a sway command on window `id`. Wayland names windows by
+    /// handle and sway by its own id, so the window takes focus first, and
+    /// a round trip makes sure sway has it before the command arrives.
+    fn on_window(&mut self, id: WindowId, cmd: &str) {
+        self.with_client(|c| {
+            c.activate(id)?;
+            c.roundtrip()
+        });
+        if let Some(i) = &mut self.ipc
+            && i.command(cmd).is_err()
+        {
+            self.ipc = None;
+        }
+    }
+
+    /// Connects once autostart has written where: the display's name,
+    /// then sway's IPC socket.
     fn try_connect(&mut self) {
         let (Some(paths), None) = (&self.paths, &self.client) else {
             return;
         };
-        let Ok(name) = std::fs::read_to_string(paths.run.join(session::DISPLAY_FILE)) else {
+        let Ok(text) = std::fs::read_to_string(paths.run.join(session::DISPLAY_FILE)) else {
             return;
         };
-        let name = name.trim().to_string();
+        let mut lines = text.lines().map(str::trim);
+        let name = lines.next().unwrap_or_default().to_string();
+        let ipc = lines.next().filter(|p| !p.is_empty()).map(PathBuf::from);
         let Some(runtime) = paths.run.parent() else {
             return;
         };
         match Client::connect(&runtime.join(&name)) {
             Ok(c) => {
                 self.client = Some(c);
+                self.ipc = ipc.and_then(|p| sway::Ipc::connect(&p).ok());
                 self.display = Some(name);
                 self.dir = None;
                 // Just started: in use until idle for the panel's dark time.
@@ -346,13 +372,14 @@ impl Real {
     }
 
     /// Sends what waits, and reads what came; a dead connection is
-    /// dropped, and labwc's exit follows. True if anything changed.
+    /// dropped, and sway's exit follows. True if anything changed.
     fn flush(&mut self) -> bool {
         let changes = match self.client.as_mut().map(|c| c.dispatch()) {
             None => return false,
             Some(Ok(changes)) => changes,
             Some(Err(_)) => {
                 self.client = None;
+                self.ipc = None;
                 self.active = false;
                 self.panels.clear();
                 self.focused_panel = None;
@@ -408,7 +435,7 @@ impl Default for Real {
 }
 
 /// However the app ends without `stop` (a sim whose script ran out), the
-/// session and the device apps it started end with it. labwc would go by
+/// session and the device apps it started end with it. sway would go by
 /// its death signal; device apps have none.
 impl Drop for Real {
     fn drop(&mut self) {
@@ -476,7 +503,7 @@ impl Tv for Real {
             let pids: Vec<i32> = self.panels.iter().map(|p| p.pid).collect();
             eprintln!("gh0st-desktop: stopping, device apps {pids:?}");
         }
-        // Device apps draw on their panels, not through labwc: they don't
+        // Device apps draw on their panels, not through sway: they don't
         // end with it, so they are ended here.
         for w in self.panels.iter().map(|p| p.window).collect::<Vec<_>>() {
             self.end_panel(w);
@@ -487,6 +514,7 @@ impl Tv for Real {
         let pid = r.pid;
         self.release_keys();
         self.client = None;
+        self.ipc = None;
         self.active = false;
         self.dir = None;
         self.stopping = true;
@@ -520,10 +548,11 @@ impl Tv for Real {
         }
         self.running = None;
         self.client = None;
+        self.ipc = None;
         self.dir = None;
         self.display = None;
         self.stopping = false;
-        // labwc started each app in a session of its own; as our orphans
+        // sway started each app in a session of its own; as our orphans
         // they are ours to end.
         session::signal_all(libc::SIGTERM);
         true
@@ -681,6 +710,14 @@ impl Tv for Real {
         self.with_client(|c| c.close(id));
     }
 
+    fn float(&mut self, id: WindowId) {
+        self.on_window(id, "floating toggle");
+    }
+
+    fn fullscreen(&mut self, id: WindowId) {
+        self.on_window(id, "fullscreen toggle");
+    }
+
     fn key(&mut self, code: u16, down: bool) {
         self.with_client(|c| c.key(code, down));
     }
@@ -736,6 +773,9 @@ impl Tv for Real {
         if let Some(c) = &self.client {
             v.push(c.fd());
         }
+        if let Some(i) = &self.ipc {
+            v.push(i.fd());
+        }
         v.extend(self.panels.iter().map(|p| p.pair.fd()));
         v
     }
@@ -759,6 +799,15 @@ impl Tv for Real {
         }
         if self.client.as_ref().is_some_and(|c| c.fd() == fd) {
             return self.flush();
+        }
+        if let Some(i) = &mut self.ipc
+            && i.fd() == fd
+        {
+            // Replies to our commands; sway gone ends with the client.
+            if i.read().and_then(|_| i.flush()).is_err() {
+                self.ipc = None;
+            }
+            return false;
         }
         if let Some(i) = self.panels.iter().position(|p| p.pair.fd() == fd) {
             if self.panels[i].pair.damage().is_some() {

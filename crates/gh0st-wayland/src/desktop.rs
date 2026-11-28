@@ -1,5 +1,6 @@
-//! What the Desktop app asks of labwc: the windows, with their titles and
-//! states, focus, close, minimize and maximize for each, and the display's
+//! What the Desktop app asks of the compositor: the windows, with their
+//! titles and states, focus, close, minimize and maximize for each (sway
+//! ignores the last two), and the display's
 //! power. Connecting takes two round trips; after that `dispatch` reads
 //! whatever came and never blocks.
 
@@ -434,9 +435,8 @@ impl Client {
     /// Locks the session: the outputs show black, and no app gets input,
     /// a plugged-in keyboard's included. `Change::Locked` confirms it.
     ///
-    /// It makes no lock surfaces: labwc covers each output itself, and
-    /// labwc 0.8.3 crashed on unlock with ours (a single pixel scaled by a
-    /// viewport) in place.
+    /// It makes no lock surfaces: the compositor covers each output in
+    /// black itself, and labwc 0.8.3 crashed on unlock with ours in place.
     pub fn lock(&mut self) -> Result<()> {
         let manager = self.lock_manager.ok_or(Error::Missing(SESSION_LOCK))?;
         if self.lock.is_some() {

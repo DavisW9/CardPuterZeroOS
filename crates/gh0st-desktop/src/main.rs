@@ -33,7 +33,7 @@ fn main() -> ExitCode {
                 Err(e) => fail(&e),
             }
         }
-        // labwc's menu and keys start apps through this: the sandbox and
+        // sway's keys start apps through this: the sandbox and
         // cgroup the Desktop gives them, then exec.
         ["launch", id] => {
             let Some(app) = menu::APPS.iter().find(|a| a.id == *id) else {
@@ -61,8 +61,7 @@ fn main() -> ExitCode {
         }
         ["look", dir] => {
             let s = session::Settings::read(&gh0st_core::config::default_path());
-            let apps = menu::installed(Path::new("/"));
-            for f in look::files(&s.palette, &apps) {
+            for f in look::files(&s.palette) {
                 let p = Path::new(dir).join(&f.path);
                 let wrote = p
                     .parent()

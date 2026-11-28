@@ -11,7 +11,7 @@ ln -s ../gh0st/applications/desktop.desktop "$dest/usr/share/applications/gh0st-
 # at boot while the Desktop is installed.
 install -d "$dest/usr/lib/modules-load.d"
 echo gh0st-vfb > "$dest/usr/lib/modules-load.d/gh0st-vfb.conf"
-# The device's typefaces, for GTK, labwc and foot through fontconfig.
+# The device's typefaces, for GTK, sway and foot through fontconfig.
 install -D -m 644 "$SRC/assets/fonts/Inter.ttf" "$dest/usr/share/fonts/truetype/gh0st/Inter.ttf"
 install -D -m 644 "$SRC/assets/fonts/JetBrainsMono.ttf" \
     "$dest/usr/share/fonts/truetype/gh0st/JetBrainsMono.ttf"

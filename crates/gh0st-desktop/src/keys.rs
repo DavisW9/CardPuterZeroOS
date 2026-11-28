@@ -1,4 +1,4 @@
-//! What the device's keys become on the TV. labwc reads a US keymap, so a
+//! What the device's keys become on the TV. The session reads a US keymap, so a
 //! key the device's own symbol layer gives another character (Sym then A
 //! is `;` on code 79, keypad 1 in US) goes as the US key for that
 //! character. Mouse mode turns the arrows and a few keys into the pointer.
