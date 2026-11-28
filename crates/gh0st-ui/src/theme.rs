@@ -1055,6 +1055,9 @@ pub struct TvMetrics {
     /// An app's own picture on a menu row.
     pub app_icon: i32,
     pub menu_col_w: i32,
+    /// The app menu's column, and its submenu's: one width, whatever is in
+    /// them.
+    pub menu_w: i32,
     pub menu_row: i32,
     /// The menu's group labels.
     pub menu_head: i32,
@@ -1076,6 +1079,7 @@ pub const TV: TvMetrics = TvMetrics {
     icon: 16,
     app_icon: 20,
     menu_col_w: 240,
+    menu_w: 280,
     menu_row: 30,
     menu_head: 26,
     menu_pad: 6,

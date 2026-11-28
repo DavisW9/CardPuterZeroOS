@@ -269,12 +269,12 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
                 Group {
                     title: "Device",
                     items: device,
-                    folded: scene != Tv::Search,
+                    folded: true,
                 },
                 Group {
                     title: "Windows",
                     items: windows,
-                    folded: false,
+                    folded: true,
                 },
             ],
             h - TV.bar_h - 2 * TV.gap,
@@ -284,7 +284,9 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
                 m.type_char(ch);
             }
         } else {
-            m.selected = 2;
+            // The Device row's submenu open, a row in it current.
+            m.open_sub(1);
+            m.selected = gh0st_desktop::bar::SUB + 2;
         }
         let (mw, mh) = m.size();
         let mut mc = Canvas::new(mw, mh);

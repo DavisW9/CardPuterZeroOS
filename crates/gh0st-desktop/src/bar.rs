@@ -629,300 +629,375 @@ pub struct Group {
     pub folded: bool,
 }
 
-/// The app menu: a search field, the groups in columns, and Stop desktop
-/// across the foot with the keys that work here.
+/// The app menu: a search field over one column of a fixed width, the
+/// desktop's apps and then a row for each group kept as a submenu (the
+/// device's apps, the windows), Stop desktop at the foot. A submenu opens
+/// beside it. Each list scrolls on its own when it runs past the TV.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
     pub groups: Vec<Group>,
-    /// Over the rows shown, in order; Stop desktop is the one past them.
+    /// The current row: one of the main column's, or `SUB` and past for
+    /// the submenu's. Stop desktop is the main column's last.
     pub selected: usize,
     pub hover: Option<usize>,
     /// The tallest it may be: the screen under the bar.
     pub max_h: i32,
-    /// What was typed: only rows whose label holds it show.
+    /// What was typed: only rows whose label holds it show, from every
+    /// group, in the main column.
     pub query: String,
-    /// The row each folded group shows, by group.
-    folds: Vec<Item>,
+    /// The group whose submenu is open.
+    pub sub: Option<usize>,
+    /// The first row each list shows: the main column's, the submenu's.
+    top: [usize; 2],
 }
 
-/// Where each row of the menu sits.
-struct Rows {
-    w: i32,
-    h: i32,
-    search: Rect,
-    /// Each row shown, in order, then Stop desktop.
-    rows: Vec<Rect>,
-    /// Group labels: their boxes and text.
-    heads: Vec<(Rect, &'static str)>,
-}
+/// Row ids at and past this are the open submenu's.
+pub const SUB: usize = 1 << 16;
 
 /// The longest query kept: past it, typing does nothing.
 const MAX_QUERY: usize = 32;
 
+/// A row of the main column.
+enum Main<'a> {
+    Item(&'a Item),
+    /// A group kept as a submenu: its place, title and size.
+    Opener(usize, &'static str, usize),
+}
+
 impl Menu {
     pub fn new(groups: Vec<Group>, max_h: i32) -> Menu {
-        let folds = groups
-            .iter()
-            .enumerate()
-            .map(|(i, g)| Item {
-                label: format!("Show all {}", g.items.len()),
-                icon: "chevron-down".into(),
-                pick: Pick::Unfold(i),
-            })
-            .collect();
         Menu {
-            folds,
             groups,
             selected: 0,
             hover: None,
             max_h,
             query: String::new(),
+            sub: None,
+            top: [0, 0],
         }
     }
 
-    /// The groups as they show now: the rows that match what was typed,
-    /// and only groups with any.
-    fn shown(&self) -> Vec<(&'static str, Vec<&Item>)> {
+    fn main_rows(&self) -> Vec<Main<'_>> {
         let q = self.query.to_lowercase();
-        self.groups
-            .iter()
-            .enumerate()
-            .map(|(gi, g)| {
-                if g.folded && q.is_empty() {
-                    return (g.title, vec![&self.folds[gi]]);
-                }
-                let items = g
-                    .items
-                    .iter()
-                    .filter(|it| q.is_empty() || it.label.to_lowercase().contains(&q))
-                    .collect::<Vec<_>>();
-                (g.title, items)
-            })
-            .filter(|(_, items)| !items.is_empty())
-            .collect()
-    }
-
-    /// Rows shown, Stop desktop not counted.
-    fn count(&self) -> usize {
-        self.shown().iter().map(|(_, items)| items.len()).sum()
-    }
-
-    /// Rows a column holds under the search and the labels.
-    fn per_col(&self) -> usize {
-        let p = TV.menu_pad;
-        let top = p + TV.menu_row + p;
-        let foot = TV.menu_row + p;
-        let room = self.max_h - top - TV.menu_head - foot - p;
-        (room / TV.menu_row).max(1) as usize
-    }
-
-    fn layout_of(&self, groups: &[(&'static str, Vec<&Item>)]) -> Rows {
-        let p = TV.menu_pad;
-        let search = Rect::new(p, p, 0, TV.menu_row);
-        let top = search.bottom() + p;
-        let per_col = self.per_col();
-        let mut rows = Vec::new();
-        let mut heads = Vec::new();
-        let mut col = 0;
-        let mut tallest = 0;
-        for (title, items) in groups {
-            for i in 0..items.len() {
-                let (c, r) = (col + i / per_col, i % per_col);
-                if r == 0 {
-                    let x = p + c as i32 * TV.menu_col_w;
-                    let head = if i == 0 { *title } else { "" };
-                    heads.push((
-                        Rect::new(x + TV.pad, top, TV.menu_col_w - 2 * TV.pad, TV.menu_head),
-                        head,
-                    ));
-                }
-                tallest = tallest.max(r + 1);
-                rows.push(Rect::new(
-                    p + c as i32 * TV.menu_col_w,
-                    top + TV.menu_head + r as i32 * TV.menu_row,
-                    TV.menu_col_w,
-                    TV.menu_row,
-                ));
-            }
-            col += items.len().div_ceil(per_col);
+        if !q.is_empty() {
+            return self
+                .groups
+                .iter()
+                .flat_map(|g| g.items.iter())
+                .filter(|it| it.label.to_lowercase().contains(&q))
+                .map(Main::Item)
+                .collect();
         }
-        let cols = col.max(2) as i32;
-        let w = 2 * p + cols * TV.menu_col_w;
-        let foot_y = top + TV.menu_head + tallest.max(1) as i32 * TV.menu_row + p;
-        rows.push(Rect::new(p, foot_y, w - 2 * p, TV.menu_row));
-        Rows {
-            w,
-            h: foot_y + TV.menu_row + p,
-            search: Rect::new(p, p, w - 2 * p, TV.menu_row),
-            rows,
-            heads,
-        }
-    }
-
-    /// The rows as they show now, in a box the size of the menu with
-    /// nothing typed: typing narrows the rows, and grows the box only for
-    /// a folded group's rows it finds.
-    fn layout(&self) -> Rows {
-        let all: Vec<(&'static str, Vec<&Item>)> = self
+        let mut rows: Vec<Main> = self
             .groups
             .iter()
-            .enumerate()
-            .filter(|(_, g)| !g.items.is_empty())
-            .map(|(gi, g)| {
-                if g.folded {
-                    (g.title, vec![&self.folds[gi]])
-                } else {
-                    (g.title, g.items.iter().collect())
-                }
-            })
+            .filter(|g| !g.folded)
+            .flat_map(|g| g.items.iter().map(Main::Item))
             .collect();
-        let full = self.layout_of(&all);
-        if self.query.is_empty() {
-            return full;
-        }
-        let mut now = self.layout_of(&self.shown());
-        // Stop desktop keeps its place at the foot.
-        if let (Some(stop), Some(last)) = (full.rows.last(), now.rows.last_mut()) {
-            *last = *stop;
-        }
-        now.w = now.w.max(full.w);
-        now.h = now.h.max(full.h);
-        now.search = full.search;
-        now
+        rows.extend(
+            self.groups
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.folded && !g.items.is_empty())
+                .map(|(i, g)| Main::Opener(i, g.title, g.items.len())),
+        );
+        rows
     }
 
-    /// The menu's size in TV pixels.
-    pub fn size(&self) -> (i32, i32) {
-        let l = self.layout();
-        (l.w, l.h)
+    fn sub_items(&self) -> &[Item] {
+        self.sub
+            .and_then(|g| self.groups.get(g))
+            .map_or(&[], |g| g.items.as_slice())
     }
 
-    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        let l = self.layout();
-        let i = l.rows.iter().position(|r| r.contains(x, y))?;
-        // While searching, Stop desktop is out of reach.
-        (self.query.is_empty() || i < l.rows.len() - 1).then_some(i)
+    /// Rows in the main column, Stop desktop not counted.
+    fn count(&self) -> usize {
+        self.main_rows().len()
     }
 
-    pub fn pick(&self, i: usize) -> Option<Pick> {
-        let n = self.count();
-        if i == n {
-            return self.query.is_empty().then_some(Pick::Stop);
-        }
-        self.shown()
-            .into_iter()
-            .flat_map(|(_, items)| items)
-            .nth(i)
-            .map(|it| it.pick.clone())
+    /// Stop desktop's row, while nothing is typed.
+    fn stop_row(&self) -> Option<usize> {
+        self.query.is_empty().then(|| self.count())
     }
 
-    /// Up and down step through the rows, on into the next column.
-    pub fn step(&mut self, dy: i32) {
-        let n = self.count() as i32;
-        // Stop desktop is a row past the others, but not while searching.
-        let last = if self.query.is_empty() { n } else { n - 1 };
-        let next = self.selected as i32 + dy;
-        self.selected = next.clamp(0, last.max(0)) as usize;
+    fn row_h(n: usize) -> i32 {
+        n as i32 * TV.menu_row
     }
 
-    /// Left and right: the row beside this one in the next column, or the
-    /// nearest one there. `wrap` (Tab) goes from the last column to the
-    /// first.
-    pub fn column(&mut self, dx: i32, wrap: bool) {
-        let l = self.layout();
-        let n = self.count();
-        let rows = &l.rows[..n.min(l.rows.len().saturating_sub(1))];
-        let Some(cur) = rows.get(self.selected).or(rows.first()) else {
-            return;
-        };
-        let mut xs: Vec<i32> = rows.iter().map(|r| r.x).collect();
-        xs.sort_unstable();
-        xs.dedup();
-        let Some(at) = xs.iter().position(|&x| x == cur.x) else {
-            return;
-        };
-        let to = at as i32 + dx;
-        let to = if wrap {
-            to.rem_euclid(xs.len() as i32)
-        } else if (0..xs.len() as i32).contains(&to) {
-            to
+    /// The menu's height: its rows, up to the room there is.
+    fn height(&self) -> i32 {
+        let p = TV.menu_pad;
+        let chrome_main = p + TV.menu_row + p + p + TV.menu_row + p;
+        let chrome_sub = p + TV.menu_head + p;
+        let main = chrome_main + Self::row_h(self.count().max(1));
+        let sub = if self.sub.is_some() {
+            chrome_sub + Self::row_h(self.sub_items().len().max(1))
         } else {
-            return;
+            0
         };
-        let x = xs[to as usize];
-        if let Some((i, _)) = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.x == x)
-            .min_by_key(|(_, r)| (r.y - cur.y).abs())
-        {
-            self.selected = i;
+        main.max(sub).min(self.max_h)
+    }
+
+    /// The main column's list: where its rows go, and how many show.
+    fn main_list(&self) -> (Rect, usize) {
+        let p = TV.menu_pad;
+        let h = self.height();
+        let y = p + TV.menu_row + p;
+        let foot = p + TV.menu_row + p;
+        let r = Rect::new(p, y, TV.menu_w - 2 * p, (h - y - foot).max(TV.menu_row));
+        (r, (r.h / TV.menu_row).max(1) as usize)
+    }
+
+    fn sub_list(&self) -> (Rect, usize) {
+        let p = TV.menu_pad;
+        let h = self.height();
+        let y = p + TV.menu_head;
+        let r = Rect::new(
+            TV.menu_w + p,
+            y,
+            TV.menu_w - 2 * p,
+            (h - y - p).max(TV.menu_row),
+        );
+        (r, (r.h / TV.menu_row).max(1) as usize)
+    }
+
+    fn stop_rect(&self) -> Rect {
+        let p = TV.menu_pad;
+        Rect::new(
+            p,
+            self.height() - p - TV.menu_row,
+            TV.menu_w - 2 * p,
+            TV.menu_row,
+        )
+    }
+
+    /// The menu's size in TV pixels: one column, two with a submenu open.
+    pub fn size(&self) -> (i32, i32) {
+        let w = if self.sub.is_some() {
+            2 * TV.menu_w
+        } else {
+            TV.menu_w
+        };
+        (w, self.height())
+    }
+
+    /// The row under a point, by id.
+    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        let (r, shown) = self.main_list();
+        if r.contains(x, y) {
+            let i = self.top[0] + ((y - r.y) / TV.menu_row) as usize;
+            return (i < self.count() && i < self.top[0] + shown).then_some(i);
+        }
+        if self.stop_rect().contains(x, y) {
+            return self.stop_row();
+        }
+        let (r, shown) = self.sub_list();
+        if self.sub.is_some() && r.contains(x, y) {
+            let i = self.top[1] + ((y - r.y) / TV.menu_row) as usize;
+            return (i < self.sub_items().len() && i < self.top[1] + shown).then_some(SUB + i);
+        }
+        None
+    }
+
+    /// What row `i` opens. A submenu's row opens it: `Pick::Unfold`.
+    pub fn pick(&self, i: usize) -> Option<Pick> {
+        if i >= SUB {
+            return self.sub_items().get(i - SUB).map(|it| it.pick.clone());
+        }
+        if Some(i) == self.stop_row() {
+            return Some(Pick::Stop);
+        }
+        match self.main_rows().into_iter().nth(i)? {
+            Main::Item(it) => Some(it.pick.clone()),
+            Main::Opener(g, _, _) => Some(Pick::Unfold(g)),
         }
     }
 
-    /// A key typed into the search: the first row that matches is picked.
+    /// Opens group `g`'s submenu beside the main column, from its first row.
+    pub fn open_sub(&mut self, g: usize) {
+        if self.sub != Some(g) {
+            self.sub = Some(g);
+            self.top[1] = 0;
+        }
+    }
+
+    /// Up and down, in the list the current row is in, scrolling it so
+    /// the row shows.
+    pub fn step(&mut self, dy: i32) {
+        if self.selected >= SUB {
+            let n = self.sub_items().len() as i32;
+            let i = (self.selected - SUB) as i32 + dy;
+            self.selected = SUB + i.clamp(0, (n - 1).max(0)) as usize;
+        } else {
+            // Stop desktop is a row past the others, but not while searching.
+            let last = match self.stop_row() {
+                Some(s) => s as i32,
+                None => self.count() as i32 - 1,
+            };
+            self.selected = (self.selected as i32 + dy).clamp(0, last.max(0)) as usize;
+        }
+        self.reveal();
+    }
+
+    /// Right goes into the submenu (opening the one the row stands for),
+    /// Left back to the main column. Tab goes either way.
+    pub fn column(&mut self, dx: i32, wrap: bool) {
+        let into = if wrap { self.selected < SUB } else { dx > 0 };
+        if into && self.selected < SUB {
+            if let Some(Pick::Unfold(g)) = self.pick(self.selected) {
+                self.open_sub(g);
+            }
+            if self.sub.is_some() && !self.sub_items().is_empty() {
+                self.selected = SUB + self.top[1];
+            }
+        } else if !into && self.selected >= SUB {
+            let g = self.sub;
+            self.selected = self
+                .main_rows()
+                .iter()
+                .position(|r| matches!(r, Main::Opener(i, _, _) if Some(*i) == g))
+                .unwrap_or(0);
+        }
+        self.reveal();
+    }
+
+    /// Scrolls the list under a point by `rows`.
+    pub fn scroll(&mut self, x: i32, rows: i32) {
+        let (list, n, shown) = if x >= TV.menu_w {
+            (1, self.sub_items().len(), self.sub_list().1)
+        } else {
+            (0, self.count(), self.main_list().1)
+        };
+        let max = n.saturating_sub(shown) as i32;
+        self.top[list] = (self.top[list] as i32 + rows).clamp(0, max) as usize;
+    }
+
+    /// Scrolls so the current row shows.
+    fn reveal(&mut self) {
+        let (list, i, shown) = if self.selected >= SUB {
+            (1, self.selected - SUB, self.sub_list().1)
+        } else {
+            (0, self.selected.min(self.count()), self.main_list().1)
+        };
+        if i < self.top[list] {
+            self.top[list] = i;
+        } else if i >= self.top[list] + shown {
+            self.top[list] = i + 1 - shown;
+        }
+    }
+
+    /// A key typed into the search: rows from every group that match.
     pub fn type_char(&mut self, ch: char) {
         if self.query.chars().count() < MAX_QUERY {
             self.query.push(ch);
-            self.selected = 0;
-            self.hover = None;
+            self.searched();
         }
     }
 
     pub fn backspace(&mut self) {
         if self.query.pop().is_some() {
-            self.selected = 0;
-            self.hover = None;
+            self.searched();
         }
     }
 
+    /// Clears what was typed.
+    pub fn clear(&mut self) {
+        self.query.clear();
+        self.searched();
+    }
+
+    fn searched(&mut self) {
+        self.selected = 0;
+        self.hover = None;
+        self.top[0] = 0;
+        self.sub = None;
+    }
+
     pub fn draw(&self, c: &mut Canvas, t: &Theme) {
-        let l = self.layout();
-        let full = Rect::new(0, 0, l.w, l.h);
+        let (w, h) = self.size();
+        let full = Rect::new(0, 0, w, h);
         c.clear(full, t.c.bg);
-        c.stroke_round_rect(full, TV.radius, t.c.border);
-        self.draw_search(c, t, l.search);
-        for (r, title) in &l.heads {
-            if !title.is_empty() {
-                widgets::text_in(c, TEXT, *r, title, t.c.muted);
-            }
+        let main = Rect::new(0, 0, TV.menu_w, h);
+        c.stroke_round_rect(main, TV.radius, t.c.border);
+        let p = TV.menu_pad;
+        self.draw_search(c, t, Rect::new(p, p, TV.menu_w - 2 * p, TV.menu_row));
+        let on = |i: usize| i == self.selected || self.hover == Some(i);
+        let (list, shown) = self.main_list();
+        let rows = self.main_rows();
+        if rows.is_empty() {
+            let r = Rect::new(list.x + TV.pad, list.y, list.w, TV.menu_row);
+            widgets::text_in(c, TEXT, r, "Nothing matches", t.c.muted);
         }
-        let shown = self.shown();
-        let items: Vec<&Item> = shown
-            .iter()
-            .flat_map(|(_, it)| it.iter().copied())
-            .collect();
-        let foot = l.rows.len() - 1;
-        if items.is_empty() {
-            let r = l.rows.first().copied().unwrap_or_default();
-            let nr = Rect::new(
-                r.x + TV.pad,
-                l.search.bottom() + TV.menu_pad,
-                l.w,
+        for (k, row) in rows.iter().enumerate().skip(self.top[0]).take(shown) {
+            let r = Rect::new(
+                list.x,
+                list.y + Self::row_h(k - self.top[0]),
+                list.w,
                 TV.menu_row,
             );
-            widgets::text_in(c, TEXT, nr, "Nothing matches", t.c.muted);
+            match row {
+                Main::Item(it) => draw_row(c, t, r, &it.label, &it.icon, on(k), false),
+                Main::Opener(g, title, n) => {
+                    let open = self.sub == Some(*g);
+                    let icon = Icon::from(match *title {
+                        "Windows" => "copy",
+                        _ => "smartphone",
+                    });
+                    let right = TV.icon + TV.pad * 2 + TEXT.measure(&n.to_string());
+                    let lr = Rect::new(r.x, r.y, r.w - right, r.h);
+                    draw_row(c, t, r, "", &icon, on(k) || open, false);
+                    draw_row(c, t, lr, title, &icon, false, false);
+                    let (_, iy) = r.centre(TV.icon, TV.icon);
+                    let ink = if on(k) || open {
+                        t.c.accent
+                    } else {
+                        t.c.soft()
+                    };
+                    icon::draw(
+                        c,
+                        "chevron-right",
+                        ICON,
+                        r.right() - TV.pad - TV.icon,
+                        iy,
+                        ink,
+                    );
+                    let nr = Rect::new(r.right() - right, r.y, right - TV.icon - TV.pad * 2, r.h);
+                    widgets::text_in(c, TEXT, nr, &n.to_string(), t.c.muted);
+                }
+            }
         }
-        for (i, (r, it)) in l.rows.iter().zip(items.iter()).enumerate() {
-            let on = i == self.selected || self.hover == Some(i);
-            draw_row(c, t, *r, &it.label, &it.icon, on, false);
-        }
-        let sep = l.rows[foot].y - TV.menu_pad / 2 - 1;
-        c.hline(TV.menu_pad, l.w - TV.menu_pad, sep, t.c.border);
-        let stop_on = self.query.is_empty() && (self.selected == foot || self.hover == Some(foot));
-        let stop = l.rows[foot];
+        scrollbar(c, t, list, self.top[0], shown, rows.len());
+        let stop = self.stop_rect();
+        c.hline(p, TV.menu_w - p, stop.y - p / 2 - 1, t.c.border);
         let stop_w = TV.pad * 3 + TV.icon + TEXT.measure("Stop desktop") + TV.pad;
-        let icon = Icon::from("power");
+        let stop_on = self.stop_row().is_some_and(on);
         draw_row(
             c,
             t,
             Rect::new(stop.x, stop.y, stop_w, stop.h),
             "Stop desktop",
-            &icon,
+            &Icon::from("power"),
             stop_on,
             true,
         );
         self.draw_keys(c, t, stop, stop.x + stop_w + TV.section);
+        if let Some(g) = self.sub.and_then(|g| self.groups.get(g)) {
+            let side = Rect::new(TV.menu_w, 0, TV.menu_w, h);
+            c.stroke_round_rect(side, TV.radius, t.c.border);
+            let head = Rect::new(TV.menu_w + p + TV.pad, p, TV.menu_w, TV.menu_head);
+            widgets::text_in(c, TEXT, head, g.title, t.c.muted);
+            let (list, shown) = self.sub_list();
+            for (k, it) in g.items.iter().enumerate().skip(self.top[1]).take(shown) {
+                let r = Rect::new(
+                    list.x,
+                    list.y + Self::row_h(k - self.top[1]),
+                    list.w,
+                    TV.menu_row,
+                );
+                draw_row(c, t, r, &it.label, &it.icon, on(SUB + k), false);
+            }
+            scrollbar(c, t, list, self.top[1], shown, g.items.len());
+        }
     }
 
     fn draw_search(&self, c: &mut Canvas, t: &Theme, r: Rect) {
@@ -940,25 +1015,37 @@ impl Menu {
         }
     }
 
-    /// The keys that work here, right-aligned in the foot.
     /// The keys that work here, right-aligned on the foot, as many as fit
     /// right of `left`: the last go first when the menu is narrow.
     fn draw_keys(&self, c: &mut Canvas, t: &Theme, r: Rect, left: i32) {
-        let all: [(&str, &str); 3] = [("Enter", "open"), ("Esc", "close"), ("Tab", "next column")];
-        let width = |k: &str, l: &str| pill_w(k) + TV.pad / 2 + TEXT.measure(l) + TV.pad * 2;
+        let all: [(&str, &str); 2] = [("Enter", "open"), ("Esc", "close")];
+        let width = |k: &str, l: &str| pill_w(k) + TV.pad / 2 + TEXT.measure(l) + TV.pad;
         let mut n = all.len();
         while n > 0 && all[..n].iter().map(|(k, l)| width(k, l)).sum::<i32>() > r.right() - left {
             n -= 1;
         }
         let w: i32 = all[..n].iter().map(|(k, l)| width(k, l)).sum();
-        let mut x = r.right() - w;
+        let mut x = r.right() - w + TV.pad;
         for (k, label) in &all[..n] {
             x = pill(c, t, x, r, k) + TV.pad / 2;
             let lw = TEXT.measure(label);
             widgets::text_in(c, TEXT, Rect::new(x, r.y, lw, r.h), label, t.c.muted);
-            x += lw + TV.pad * 2;
+            x += lw + TV.pad;
         }
     }
+}
+
+/// A thin bar at a list's right edge while it scrolls: where the rows
+/// shown sit among all.
+fn scrollbar(c: &mut Canvas, t: &Theme, list: Rect, top: usize, shown: usize, n: usize) {
+    if n <= shown {
+        return;
+    }
+    let x = list.right() - 2;
+    let h = (list.h * shown as i32 / n as i32).max(TV.menu_row / 2);
+    let y = list.y + (list.h - h) * top as i32 / (n - shown) as i32;
+    c.fill(Rect::new(x, list.y, 2, list.h), t.c.surface);
+    c.fill(Rect::new(x, y, 2, h), t.c.muted);
 }
 
 fn draw_row(c: &mut Canvas, t: &Theme, r: Rect, label: &str, icon: &Icon, on: bool, stop: bool) {
@@ -1309,83 +1396,82 @@ mod tests {
         )
     }
 
-    #[test]
-    fn the_menu_flows_into_columns_and_fits_under_the_bar() {
-        let m = menu();
-        let (w, h) = m.size();
-        assert!(h <= 688);
-        assert_eq!(
-            w,
-            2 * TV.menu_pad + 3 * TV.menu_col_w,
-            "one column, then two"
-        );
-        assert_eq!(m.pick(0), Some(Pick::Desktop("foot")));
-        assert_eq!(m.pick(32), Some(Pick::Stop));
-        assert_eq!(m.pick(33), None);
+    fn folded(mut m: Menu) -> Menu {
+        m.groups[1].folded = true;
+        m
     }
 
     #[test]
-    fn keys_step_rows_and_columns() {
-        let mut m = menu();
-        m.step(1);
-        assert_eq!(m.selected, 1);
-        // The short Desktop column's second row: beside it, the Device
-        // column's second row.
+    fn one_column_of_a_fixed_width_and_a_submenu_beside_it() {
+        let mut m = folded(menu());
+        assert_eq!(m.size().0, TV.menu_w);
+        assert_eq!(m.count(), 3, "two apps and the Device row");
+        assert_eq!(m.pick(2), Some(Pick::Unfold(1)));
+        assert_eq!(m.pick(3), Some(Pick::Stop));
+        m.open_sub(1);
+        let (w, h) = m.size();
+        assert_eq!(w, 2 * TV.menu_w);
+        assert!(h <= 688, "thirty rows scroll, not grow past the TV");
+        assert_eq!(m.pick(SUB + 4), Some(Pick::Device("a4.desktop".into())));
+    }
+
+    #[test]
+    fn keys_go_into_the_submenu_and_back_and_scroll_it() {
+        let mut m = folded(menu());
+        m.step(2);
+        assert_eq!(m.pick(m.selected), Some(Pick::Unfold(1)));
         m.column(1, false);
-        assert_eq!(m.pick(m.selected), Some(Pick::Device("a1.desktop".into())));
-        m.column(1, false);
-        let per = m.per_col();
-        assert_eq!(
-            m.pick(m.selected),
-            Some(Pick::Device(format!("a{}.desktop", per + 1)))
-        );
-        // Past the last column: Right stays, Tab comes round.
-        let here = m.selected;
-        m.column(1, false);
-        assert_eq!(m.selected, here);
-        m.column(1, true);
-        assert_eq!(m.pick(m.selected), Some(Pick::Desktop("mousepad")));
+        assert_eq!(m.selected, SUB, "right opens it, on its first row");
+        m.step(29);
+        assert_eq!(m.selected, SUB + 29);
+        let (_, shown) = m.sub_list();
+        assert!(shown < 30);
+        assert_eq!(m.top[1], 30 - shown, "scrolled so the row shows");
+        m.column(-1, false);
+        assert_eq!(m.selected, 2, "left goes back to its row");
         m.step(100);
         assert_eq!(m.pick(m.selected), Some(Pick::Stop));
-        m.step(-100);
-        assert_eq!(m.selected, 0);
     }
 
     #[test]
-    fn typing_narrows_the_rows_and_enter_opens_the_first() {
-        let mut m = menu();
-        let size = m.size();
-        for ch in "text".chars() {
+    fn typing_finds_rows_in_every_group_and_closes_the_submenu() {
+        let mut m = folded(menu());
+        m.open_sub(1);
+        for ch in "app 2".chars() {
             m.type_char(ch);
         }
-        assert_eq!(m.count(), 1);
-        assert_eq!(m.pick(m.selected), Some(Pick::Desktop("mousepad")));
-        assert_eq!(m.size(), size, "the surface keeps its size");
-        // Searching, Stop desktop is out of reach.
-        m.step(100);
-        assert_eq!(m.pick(m.selected), Some(Pick::Desktop("mousepad")));
+        assert_eq!(m.sub, None);
+        assert!(matches!(m.pick(0), Some(Pick::Device(_))));
+        assert_eq!(
+            m.stop_row(),
+            None,
+            "searching, Stop desktop is out of reach"
+        );
         m.type_char('z');
         assert_eq!(m.count(), 0);
         assert_eq!(m.pick(m.selected), None, "Enter on nothing does nothing");
-        m.backspace();
-        assert_eq!(m.count(), 1);
-        for _ in 0..4 {
-            m.backspace();
-        }
-        assert_eq!(m.count(), 32);
+        m.clear();
+        assert_eq!(m.count(), 3);
     }
 
     #[test]
-    fn a_row_click_finds_its_item() {
-        let m = menu();
-        let l = m.layout();
-        let r = l.rows[2];
-        assert_eq!(m.hit(r.x + 3, r.y + 3), Some(2));
-        let stop = l.rows.last().unwrap();
+    fn clicks_and_the_wheel_find_rows_in_either_list() {
+        let mut m = folded(menu());
+        m.open_sub(1);
+        let (main, _) = m.main_list();
+        assert_eq!(m.hit(main.x + 3, main.y + TV.menu_row + 3), Some(1));
+        let stop = m.stop_rect();
         assert_eq!(
             m.pick(m.hit(stop.x + 3, stop.y + 3).unwrap()),
             Some(Pick::Stop)
         );
+        let (sub, _) = m.sub_list();
+        assert_eq!(m.hit(sub.x + 3, sub.y + 3), Some(SUB));
+        m.scroll(sub.x + 3, 5);
+        assert_eq!(m.hit(sub.x + 3, sub.y + 3), Some(SUB + 5));
+        m.scroll(sub.x + 3, 1000);
+        let (_, shown) = m.sub_list();
+        assert_eq!(m.top[1], 30 - shown, "no further than the last row");
     }
 
     fn with_sway(mut b: Bar) -> Bar {
@@ -1504,26 +1590,5 @@ mod tests {
         );
         let (w, h) = power_menu().size();
         assert!(w > 0 && h == 2 * TV.menu_pad + 2 * TV.menu_row);
-    }
-
-    #[test]
-    fn a_folded_group_is_one_row_until_opened_and_typing_still_finds_it() {
-        let mut m = menu();
-        let open = m.size();
-        m.groups[1].folded = true;
-        let (w, h) = m.size();
-        assert!(w <= open.0 && h < open.1, "folded, the menu is smaller");
-        assert_eq!(m.pick(2), Some(Pick::Unfold(1)), "two apps, then the fold");
-        assert_eq!(m.pick(3), Some(Pick::Stop));
-        for ch in "app 2".chars() {
-            m.type_char(ch);
-        }
-        assert!(
-            matches!(m.pick(0), Some(Pick::Device(_))),
-            "found under the fold"
-        );
-        m.query.clear();
-        m.groups[1].folded = false;
-        assert_eq!(m.size(), open);
     }
 }

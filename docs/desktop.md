@@ -155,19 +155,23 @@ device's keyboard needs no pointer:
 | Key | Does |
 |---|---|
 | Letters, digits | find: only rows whose name holds what was typed show |
-| Arrows | move; Left and Right a column |
-| Tab | the next column |
+| Up, Down | move; the list scrolls to the row |
+| Right, Enter on a submenu's row | open it; Left back |
+| Tab | between the column and the submenu |
 | Enter | open the row; on nothing found, nothing |
 | Backspace | take back a letter |
 | Esc | clear what was typed, then close |
 
-Its columns: the desktop's apps, the device's own (with their icons,
-folded into one "Show all" row until opened, though typing finds them),
-and Windows: each open window, then float or tile, full screen and close
-for the focused one. Stop desktop is across the foot, beside the keys
-that work. The pointer over a row selects it, so mouse and keys always
-agree on which row is current. A click off the menu closes it. Typing
-narrows the rows; the menu keeps its size.
+The menu is one column of a fixed width: the search field, the desktop's
+apps, then a row for the device's apps and one for the windows, with
+their counts, and Stop desktop at the foot. Each of those rows opens a
+submenu beside the column: the pointer over it, Enter, or Right. Left or
+Esc goes back. The windows' submenu lists each window, then float or
+tile, full screen and close for the focused one. A list longer than the
+TV scrolls, by the wheel or as the current row moves, with a thin bar at
+its edge. The pointer over a row selects it, so mouse and keys agree on
+the current row. Typing finds rows in every list, in the column; a click
+off the menu closes it.
 
 The bar reads sway's tree over its IPC: `get_tree` after each window or
 workspace event, one asked for at a time however many come, parsed by a

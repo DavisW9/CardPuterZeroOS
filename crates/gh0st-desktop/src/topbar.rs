@@ -138,6 +138,8 @@ pub struct TopBar {
     /// Every window there was at the last count, for telling new ones.
     known: Vec<Win>,
     popup: Option<Popup>,
+    /// Where the pointer is across the menu, for the wheel.
+    menu_x: i32,
 }
 
 fn open_bar(c: &mut Client) -> Option<SurfaceId> {
@@ -183,6 +185,7 @@ impl TopBar {
             opening: Vec::new(),
             known: Vec::new(),
             popup: None,
+            menu_x: 0,
         })
     }
 
@@ -474,7 +477,7 @@ impl TopBar {
         Some(Group {
             title: "Windows",
             items,
-            folded: false,
+            folded: true,
         })
     }
 
@@ -542,12 +545,10 @@ impl TopBar {
         }
     }
 
-    /// Opens a folded group in place; the menu grows to hold it.
+    /// Opens group `g`'s submenu beside the menu, which grows to hold it.
     fn unfold(&mut self, c: &mut Client, g: usize) {
-        if let Some(m) = self.menu.as_mut()
-            && let Some(group) = m.menu.groups.get_mut(g)
-        {
-            group.folded = false;
+        if let Some(m) = self.menu.as_mut() {
+            m.menu.open_sub(g);
             m.surface.dirty = true;
         }
         self.fit_menu(c);
@@ -682,11 +683,10 @@ impl TopBar {
                     None => {}
                 }
             }
-            // Esc clears what was typed first, then closes.
-            KEY_ESC if !m.menu.query.is_empty() => {
-                m.menu.query.clear();
-                m.menu.selected = 0;
-            }
+            // Esc clears what was typed first, leaves a submenu next,
+            // then closes.
+            KEY_ESC if !m.menu.query.is_empty() => m.menu.clear(),
+            KEY_ESC if m.menu.selected >= bar::SUB => m.menu.column(-1, false),
             KEY_ESC => self.close_menu(c),
             _ => match typed(code) {
                 Some(ch) => m.menu.type_char(ch),
@@ -793,6 +793,7 @@ impl TopBar {
         };
         match p {
             Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
+                self.menu_x = x as i32;
                 let hover = m.menu.hit(x as i32, y as i32);
                 if hover != m.menu.hover {
                     m.menu.hover = hover;
@@ -800,7 +801,16 @@ impl TopBar {
                         m.menu.selected = h;
                     }
                     m.surface.dirty = true;
+                    // Over a submenu's row: it opens beside the menu.
+                    if let Some(Pick::Unfold(g)) = hover.and_then(|h| m.menu.pick(h)) {
+                        self.unfold(c, g);
+                    }
                 }
+            }
+            Pointer::Scroll(v) => {
+                let rows = if v > 0.0 { 1 } else { -1 };
+                m.menu.scroll(self.menu_x, rows);
+                m.surface.dirty = true;
             }
             Pointer::Leave => {
                 if m.menu.hover.take().is_some() {
