@@ -162,3 +162,29 @@ fn an_idle_page_wakes_for_nothing_but_the_clock() {
     d.wait(100);
     assert!(d.idle_wakes(120_000) <= 3);
 }
+
+#[test]
+fn device_apps_open_on_a_panel_and_get_the_keys_as_they_are() {
+    let mut f = Fake::running(&[("foot", "foot")]);
+    f.device = vec![
+        ("settings.desktop".into(), "Settings".into()),
+        ("files.desktop".into(), "Files".into()),
+    ];
+    let (mut d, log) = drive(f);
+    d.keys("5");
+    d.wait(50);
+    // The desktop's own apps first, then the device's.
+    let below = APPS.len();
+    for _ in 0..below {
+        d.keys("x");
+    }
+    d.keys("enter");
+    assert_eq!(take(&log), ["device settings.desktop"]);
+    assert_eq!(d.title(), "Keys on TV");
+    // Sym and Fn go too, and Esc: the app reads the device's own codes.
+    d.keys("a\nesc");
+    assert_eq!(
+        take(&log),
+        ["panel 30 down", "panel 30 up", "panel 1 down", "panel 1 up"]
+    );
+}

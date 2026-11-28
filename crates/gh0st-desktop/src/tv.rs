@@ -29,13 +29,20 @@ pub trait Tv {
     fn start(&mut self, mode: Mode);
     /// Asks labwc and its apps to end. `exited` and `kill_rest` finish it.
     fn stop(&mut self);
-    /// labwc's pid once started, for the page to adopt.
-    fn take_pid(&mut self) -> Option<i32>;
+    /// Pids to adopt: labwc once started, and device apps.
+    fn take_pids(&mut self) -> Vec<i32>;
     /// A child exited. True if it was labwc: the session is over.
     fn exited(&mut self, pid: i32) -> bool;
     /// The grace after `stop` ran out: kill what is left.
     fn kill_rest(&mut self);
     fn launch(&mut self, app: &Entry) -> Result<(), String>;
+    /// The device's own apps that can show on the TV: (desktop file, name).
+    fn device_apps(&self) -> Vec<(String, String)>;
+    /// Opens a device app in a window, on a virtual panel and keyboard.
+    fn launch_device(&mut self, file: &str) -> Result<(), String>;
+    /// A device app's window has the keyboard: keys go to it as they are.
+    fn panel_focused(&self) -> bool;
+    fn panel_key(&mut self, code: u16, down: bool);
     fn focus(&mut self, id: WindowId);
     fn close(&mut self, id: WindowId);
     fn key(&mut self, code: u16, down: bool);

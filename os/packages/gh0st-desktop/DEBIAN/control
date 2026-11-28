@@ -4,7 +4,7 @@ Architecture: arm64
 Maintainer: Gh0st OS <15324879+therezor@users.noreply.github.com>
 Section: x11
 Priority: optional
-Depends: gh0st (>= @GH0ST_VERSION@), labwc, swaybg, wlr-randr, xwayland, grim,
+Depends: gh0st (>= @GH0ST_VERSION@), gh0st-panel-modules (>= @PANEL_VERSION@), labwc, swaybg, wlr-randr, xwayland, grim,
  adwaita-icon-theme, fontconfig, foot, pcmanfm, netsurf-gtk, mousepad,
  abiword, gnumeric, zathura, zathura-pdf-poppler, imv, mpv
 Description: a light window desktop on the Gh0st OS HDMI port

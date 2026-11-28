@@ -10,6 +10,9 @@ use std::os::fd::{AsRawFd, OwnedFd};
 pub(super) const COMPOSITOR: &str = "wl_compositor";
 pub(super) const SHM: &str = "wl_shm";
 pub(super) const WM_BASE: &str = "xdg_wm_base";
+pub(super) const DECORATION: &str = "zxdg_decoration_manager_v1";
+/// zxdg_toplevel_decoration_v1's server_side mode.
+const SERVER_SIDE: u32 = 2;
 
 /// XRGB8888, which every compositor takes.
 const XRGB8888: u32 = 1;
@@ -21,10 +24,13 @@ pub(super) struct Shell {
     pub compositor: u32,
     pub shm: u32,
     pub wm_base: u32,
+    /// Title bars drawn by the compositor, as for every other window.
+    pub decoration: Option<u32>,
 }
 
 pub(super) struct Win {
     pub toplevel: u32,
+    pub decoration: Option<u32>,
     pub xdg_surface: u32,
     pub surface: u32,
     pub pool: u32,
@@ -103,7 +109,7 @@ impl Client {
     /// `Change::WindowReady` says so.
     pub fn open_window(&mut self, title: &str, app_id: &str, w: u32, h: u32) -> Result<SurfaceId> {
         let sh = self.shell.as_ref().ok_or(Error::Missing(WM_BASE))?;
-        let (compositor, shm, wm_base) = (sh.compositor, sh.shm, sh.wm_base);
+        let (compositor, shm, wm_base, deco) = (sh.compositor, sh.shm, sh.wm_base, sh.decoration);
         if w == 0 || h == 0 || w > 4096 || h > 4096 {
             return Err(Error::Invalid("window size"));
         }
@@ -114,6 +120,16 @@ impl Client {
         self.send(Writer::new(wm_base, 2).uint(xdg_surface).uint(surface))?;
         let toplevel = self.new_id(Kind::Toplevel);
         self.send(Writer::new(xdg_surface, 1).uint(toplevel))?;
+        // Before the first commit, as the protocol asks.
+        let decoration = match deco {
+            Some(m) => {
+                let d = self.new_id(Kind::Plain);
+                self.send(Writer::new(m, 1).uint(d).uint(toplevel))?;
+                self.send(Writer::new(d, 1).uint(SERVER_SIDE))?;
+                Some(d)
+            }
+            None => None,
+        };
         self.send(Writer::new(toplevel, 2).string(title))?;
         self.send(Writer::new(toplevel, 3).string(app_id))?;
         // A fixed size: the picture is an app's screen, scaled whole.
@@ -146,6 +162,7 @@ impl Client {
         }
         self.windows_ours.push(Win {
             toplevel,
+            decoration,
             xdg_surface,
             surface,
             pool,
@@ -203,6 +220,10 @@ impl Client {
             return Ok(());
         };
         let w = self.windows_ours.remove(i);
+        if let Some(d) = w.decoration {
+            self.send(Writer::new(d, 0))?;
+            self.objects.remove(&d);
+        }
         for obj in [w.toplevel, w.xdg_surface, w.buffers[0], w.buffers[1]] {
             self.send(Writer::new(obj, 0))?;
             self.objects.remove(&obj);

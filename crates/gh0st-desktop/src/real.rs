@@ -3,11 +3,12 @@
 //! polls: the page watches the fds `fds` names.
 
 use crate::menu::Entry;
+use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
 use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
-use gh0st_core::sandbox;
-use gh0st_wayland::Client;
+use gh0st_core::{apps, child, config, sandbox};
+use gh0st_wayland::{Change, Client, SurfaceId};
 use std::ffi::OsString;
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
@@ -20,8 +21,8 @@ const DRM: &str = "/sys/class/drm";
 pub struct Real {
     paths: Option<Paths>,
     running: Option<Running>,
-    /// labwc's pid, until the page adopts it.
-    fresh: Option<i32>,
+    /// labwc's pid and device apps', until the page adopts them.
+    fresh: Vec<i32>,
     /// The run folder, until autostart says where to connect.
     dir: Option<DirWatch>,
     client: Option<Client>,
@@ -37,6 +38,35 @@ pub struct Real {
     active: bool,
     /// The shell's cgroup, where each app gets its own.
     cgroups: Option<sandbox::Cgroups>,
+    /// The device's own apps, for showing on the TV.
+    apps: Vec<apps::App>,
+    /// Device apps on the TV now, each in a window of ours.
+    panels: Vec<Panel>,
+    /// The window of ours with the keyboard: device keys go to its app.
+    focused_panel: Option<SurfaceId>,
+    /// How many TV pixels a panel pixel takes, from the mode.
+    scale: u32,
+    /// Device apps' cgroups made this session.
+    panel_stems: Vec<String>,
+}
+
+/// A device app on the TV: its pair, its window, its process.
+struct Panel {
+    pair: Pair,
+    window: SurfaceId,
+    pid: i32,
+    /// Drawn since the window last took a frame.
+    dirty: bool,
+}
+
+/// The device's apps that can show on the TV: all on home but the Desktop
+/// itself and those that run as root.
+fn device_apps() -> Vec<apps::App> {
+    let c = config::Config::load(&config::default_path());
+    apps::scan(&apps::Dirs::from_env(), &c, &apps::load_pins())
+        .into_iter()
+        .filter(|a| a.file != "desktop.desktop" && !apps::runs_as_root(&a.entry.exec))
+        .collect()
 }
 
 /// The command that starts `app` on the TV at `display`: in its sandbox,
@@ -116,6 +146,7 @@ fn sandboxed(
         ro_binds: &ro,
         hide: &hide,
         empty: &empty,
+        ..sandbox::Extra::default()
     };
     sandbox::argv_with(&host, grants, app.id, &user, inner, &extra)
 }
@@ -209,7 +240,7 @@ impl Real {
                 .then(|| "No runtime folder: is the session bus up?".to_string()),
             paths,
             running: None,
-            fresh: None,
+            fresh: Vec::new(),
             dir: None,
             client: None,
             display: None,
@@ -220,6 +251,51 @@ impl Real {
             locked: false,
             active: false,
             cgroups: sandbox::Cgroups::of_shell(),
+            apps: device_apps(),
+            panels: Vec::new(),
+            focused_panel: None,
+            scale: 3,
+            panel_stems: Vec::new(),
+        }
+    }
+
+    /// Draws a device app's panel into its window, if the window can take
+    /// a frame now; else it waits for `WindowFree`.
+    fn draw_panel(&mut self, w: SurfaceId) {
+        let (Some(c), Some(p)) = (
+            self.client.as_mut(),
+            self.panels.iter_mut().find(|p| p.window == w),
+        ) else {
+            return;
+        };
+        if !p.dirty {
+            return;
+        }
+        let s = self.scale;
+        if let Some(frame) = c.window_frame(w) {
+            panel::draw(p.pair.pixels(), frame, s);
+            if c.present(w, 0..panel::H * s).is_ok() {
+                p.dirty = false;
+            }
+            let _ = c.send_now();
+        }
+    }
+
+    /// A device app's window closed: its app goes, and the pair with it.
+    fn end_panel(&mut self, w: SurfaceId) {
+        let Some(i) = self.panels.iter().position(|p| p.window == w) else {
+            return;
+        };
+        let p = self.panels.remove(i);
+        if p.pid > 0 {
+            child::terminate(p.pid);
+        }
+        if let Some(c) = &mut self.client {
+            let _ = c.close_window(w);
+            let _ = c.send_now();
+        }
+        if self.focused_panel == Some(w) {
+            self.focused_panel = None;
         }
     }
 
@@ -260,30 +336,58 @@ impl Real {
             for a in crate::menu::APPS {
                 c.remove(a.id);
             }
+            for s in &self.panel_stems {
+                c.remove(s);
+            }
         }
     }
 
     /// Sends what waits, and reads what came; a dead connection is
     /// dropped, and labwc's exit follows. True if anything changed.
     fn flush(&mut self) -> bool {
-        let Some(c) = &mut self.client else {
-            return false;
-        };
-        match c.dispatch() {
-            Ok(changes) => {
-                for ch in &changes {
-                    if let gh0st_wayland::Change::Idle(idle) = ch {
-                        self.active = !idle;
-                    }
-                }
-                !changes.is_empty()
-            }
-            Err(_) => {
+        let changes = match self.client.as_mut().map(|c| c.dispatch()) {
+            None => return false,
+            Some(Ok(changes)) => changes,
+            Some(Err(_)) => {
                 self.client = None;
                 self.active = false;
-                true
+                self.panels.clear();
+                self.focused_panel = None;
+                return true;
+            }
+        };
+        let mut shown = false;
+        for ch in changes {
+            match ch {
+                Change::Idle(idle) => {
+                    self.active = !idle;
+                    shown = true;
+                }
+                Change::WindowReady(w) | Change::WindowFree(w) => self.draw_panel(w),
+                Change::WindowClosed(w) => {
+                    self.end_panel(w);
+                    shown = true;
+                }
+                Change::WindowFocus(w, on) => {
+                    if on {
+                        self.focused_panel = Some(w);
+                    } else if self.focused_panel == Some(w) {
+                        self.focused_panel = None;
+                    }
+                }
+                // A plugged-in keyboard typing into a device app's window.
+                Change::WindowKey(code, down) => {
+                    if let Some(p) = self
+                        .focused_panel
+                        .and_then(|w| self.panels.iter().find(|p| p.window == w))
+                    {
+                        p.pair.key(code, down as i32);
+                    }
+                }
+                _ => shown = true,
             }
         }
+        shown
     }
 
     fn with_client(&mut self, f: impl FnOnce(&mut Client) -> gh0st_wayland::Result<()>) {
@@ -297,6 +401,17 @@ impl Real {
 impl Default for Real {
     fn default() -> Real {
         Real::new()
+    }
+}
+
+/// However the app ends without `stop` (a sim whose script ran out), the
+/// session and the device apps it started end with it. labwc would go by
+/// its death signal; device apps have none.
+impl Drop for Real {
+    fn drop(&mut self) {
+        if self.running.is_some() || !self.panels.is_empty() {
+            self.stop();
+        }
     }
 }
 
@@ -335,11 +450,16 @@ impl Tv for Real {
         }
         self.sweep_cgroups();
         self.error = None;
+        self.apps = device_apps();
+        self.scale = match mode {
+            Mode::Fixed(w, h) => panel::scale_for(w, h),
+            Mode::Auto => 3,
+        };
         let mut s = Settings::read(&paths.config);
         s.mode = mode;
         match session::start(&paths, &s) {
             Ok(r) => {
-                self.fresh = Some(r.pid);
+                self.fresh.push(r.pid);
                 self.running = Some(r);
                 self.dir = DirWatch::new(&paths.run).ok();
                 self.try_connect();
@@ -349,6 +469,15 @@ impl Tv for Real {
     }
 
     fn stop(&mut self) {
+        if std::env::var_os("GH0ST_LOG").is_some() {
+            let pids: Vec<i32> = self.panels.iter().map(|p| p.pid).collect();
+            eprintln!("gh0st-desktop: stopping, device apps {pids:?}");
+        }
+        // Device apps draw on their panels, not through labwc: they don't
+        // end with it, so they are ended here.
+        for w in self.panels.iter().map(|p| p.window).collect::<Vec<_>>() {
+            self.end_panel(w);
+        }
         let Some(r) = &self.running else {
             return;
         };
@@ -361,14 +490,25 @@ impl Tv for Real {
         session::signal_group(pid, libc::SIGTERM);
     }
 
-    fn take_pid(&mut self) -> Option<i32> {
-        self.fresh.take()
+    fn take_pids(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.fresh)
     }
 
     fn exited(&mut self, pid: i32) -> bool {
+        if let Some(i) = self.panels.iter().position(|p| p.pid == pid) {
+            let w = self.panels[i].window;
+            // The app left its window: the window goes too.
+            self.panels[i].pid = 0;
+            self.end_panel(w);
+            return false;
+        }
         if self.running.as_ref().is_none_or(|r| r.pid != pid) {
             return false;
         }
+        for p in self.panels.drain(..) {
+            child::terminate(p.pid);
+        }
+        self.focused_panel = None;
         if !self.stopping && self.error.is_none() && self.client.is_none() {
             self.error = Some("The desktop ended as it started.".into());
         }
@@ -399,6 +539,132 @@ impl Tv for Real {
         cmd.spawn()
             .map(|_| ())
             .map_err(|e| format!("{} didn't start: {e}", app.label))
+    }
+
+    fn device_apps(&self) -> Vec<(String, String)> {
+        self.apps
+            .iter()
+            .map(|a| (a.file.clone(), a.entry.name.clone()))
+            .collect()
+    }
+
+    fn launch_device(&mut self, file: &str) -> Result<(), String> {
+        let (Some(paths), true) = (self.paths.clone(), self.client.is_some()) else {
+            return Err("The desktop isn't up.".into());
+        };
+        let app = self
+            .apps
+            .iter()
+            .find(|a| a.file == file)
+            .cloned()
+            .ok_or_else(|| "That app is gone.".to_string())?;
+        let pair = Pair::open().map_err(|e| format!("No virtual panel: {e}"))?;
+        let c = config::Config::load(&paths.config);
+        let terminal = c
+            .get_str(config::key::TERMINAL)
+            .unwrap_or(child::DEFAULT_TERMINAL)
+            .to_string();
+        let inner = child::argv(&app, &terminal, &[]);
+        let stem = app
+            .file
+            .strip_suffix(".desktop")
+            .unwrap_or(&app.file)
+            .to_string();
+        let runtime = paths
+            .run
+            .parent()
+            .unwrap_or(Path::new("/run"))
+            .to_path_buf();
+        let iso = apps::isolation(&c, &app, false);
+        let fb = pair.fb.to_string_lossy().into_owned();
+        let event = pair.event.to_string_lossy().into_owned();
+        // In its sandbox the pair stands where the device's own are; outside
+        // it (ours, which read the env), the env names the pair.
+        let (argv, dev_fb, dev_kb) = if iso.sandbox {
+            if !Path::new(sandbox::BWRAP).exists() {
+                return Err(format!("Couldn't open {}: no sandbox", app.entry.name));
+            }
+            let l = panel::layout(
+                &pair.fb,
+                &pair.event,
+                &panel::keyboard_node(),
+                hidden_nodes(Path::new("/dev")),
+            );
+            let host = sandbox::Host::read(&paths.home, &runtime);
+            let user = gh0st_core::notify::user_dir();
+            let _ = std::fs::create_dir_all(sandbox::notice_dir(&user, &stem));
+            let extra = sandbox::Extra {
+                hide: &l.hide,
+                empty: &l.empty,
+                dirs: &l.dirs,
+                devices: &l.devices,
+                symlinks: &l.symlinks,
+                ..sandbox::Extra::default()
+            };
+            let a = sandbox::argv_with(&host, iso.grants, &stem, &user, &inner, &extra)
+                .ok_or_else(|| format!("Couldn't open {}: no sandbox", app.entry.name))?;
+            (
+                a,
+                "/dev/fb_lcd".to_string(),
+                panel::KEYBOARD_BY_PATH.to_string(),
+            )
+        } else {
+            (inner, fb, event)
+        };
+        let cgroup = self.cgroups.as_ref().and_then(|g| g.make(&stem));
+        if cgroup.is_some() && !self.panel_stems.contains(&stem) {
+            self.panel_stems.push(stem.clone());
+        }
+        let dev = child::Devices {
+            fb: &dev_fb,
+            keyboard: &dev_kb,
+            keymap: gh0st_core::keys::SYM_MAP_PATH,
+        };
+        let extra = child::Extra {
+            cgroup: cgroup.as_deref(),
+            env: vec![("PULSE_PROP", format!("gh0st.app={stem}"))],
+            keep_fd: None,
+        };
+        let pid = child::spawn_with(&argv, &dev, false, None, &extra)
+            .map_err(|e| format!("{} didn't start: {e}", app.entry.name))?;
+        let s = self.scale;
+        let opened = self.client.as_mut().map(|c| {
+            c.open_window(
+                &app.entry.name,
+                &format!("gh0st-panel-{stem}"),
+                panel::W * s,
+                panel::H * s,
+            )
+        });
+        let window = match opened {
+            Some(Ok(w)) => w,
+            _ => {
+                child::terminate(pid);
+                return Err("The desktop can't make windows.".into());
+            }
+        };
+        self.panels.push(Panel {
+            pair,
+            window,
+            pid,
+            dirty: true,
+        });
+        self.fresh.push(pid);
+        self.flush();
+        Ok(())
+    }
+
+    fn panel_focused(&self) -> bool {
+        self.focused_panel.is_some()
+    }
+
+    fn panel_key(&mut self, code: u16, down: bool) {
+        if let Some(p) = self
+            .focused_panel
+            .and_then(|w| self.panels.iter().find(|p| p.window == w))
+        {
+            p.pair.key(code, down as i32);
+        }
     }
 
     fn focus(&mut self, id: WindowId) {
@@ -464,6 +730,7 @@ impl Tv for Real {
         if let Some(c) = &self.client {
             v.push(c.fd());
         }
+        v.extend(self.panels.iter().map(|p| p.pair.fd()));
         v
     }
 
@@ -486,6 +753,14 @@ impl Tv for Real {
         }
         if self.client.as_ref().is_some_and(|c| c.fd() == fd) {
             return self.flush();
+        }
+        if let Some(i) = self.panels.iter().position(|p| p.pair.fd() == fd) {
+            if self.panels[i].pair.damage().is_some() {
+                self.panels[i].dirty = true;
+                let w = self.panels[i].window;
+                self.draw_panel(w);
+            }
+            return false;
         }
         false
     }

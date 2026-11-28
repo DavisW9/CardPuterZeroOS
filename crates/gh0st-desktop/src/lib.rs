@@ -8,6 +8,7 @@ pub mod fake;
 pub mod keys;
 pub mod look;
 pub mod menu;
+pub mod panel;
 pub mod real;
 pub mod session;
 pub mod tv;

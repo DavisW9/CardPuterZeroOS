@@ -52,6 +52,9 @@ pub struct App {
     watches: Vec<(RawFd, Watch)>,
     /// Device keys down on the TV, and what lets each go there.
     pressed: HashMap<u16, Vec<(u16, bool)>>,
+    /// Keys down in a device app's window: a release without its press
+    /// (the Enter that opened it) never reaches it.
+    panel_pressed: Vec<u16>,
     /// Repeats of a mouse move key so far, for its speed.
     repeats: u32,
     kill: Option<Timer>,
@@ -78,6 +81,7 @@ impl App {
             installed,
             watches: Vec::new(),
             pressed: HashMap::new(),
+            panel_pressed: Vec::new(),
             repeats: 0,
             kill: None,
             quitting: false,
@@ -113,7 +117,7 @@ impl App {
                 self.watches.push((fd, w));
             }
         }
-        if let Some(pid) = self.tv.take_pid() {
+        for pid in self.tv.take_pids() {
             cx.adopt(pid);
         }
         // While the TV is used, from a plugged-in keyboard say, the device
@@ -149,6 +153,9 @@ impl App {
             self.tv.release_keys();
         }
         self.pressed.clear();
+        for code in std::mem::take(&mut self.panel_pressed) {
+            self.tv.panel_key(code, false);
+        }
         self.repeats = 0;
     }
 
@@ -163,6 +170,26 @@ impl App {
     }
 
     fn type_key(&mut self, key: &RawKey) {
+        // A device app reads the device's own codes, Fn and Sym included.
+        if self.tv.panel_focused() {
+            match key.state {
+                KeyState::Press => {
+                    if !self.panel_pressed.contains(&key.code) {
+                        self.panel_pressed.push(key.code);
+                    }
+                    self.tv.panel_key(key.code, true);
+                }
+                KeyState::Release => {
+                    if let Some(i) = self.panel_pressed.iter().position(|&c| c == key.code) {
+                        self.panel_pressed.remove(i);
+                        self.tv.panel_key(key.code, false);
+                    }
+                }
+                // Its keyboard repeats by itself.
+                KeyState::Repeat => {}
+            }
+            return;
+        }
         match key.state {
             KeyState::Press => {
                 let send = keys::translate(key.code, key.text, self.tv.shift_held());
@@ -399,12 +426,21 @@ impl Page for App {
                 }
             }
             View::Apps => {
-                if let Some(Action::Open(i)) = self.apps.key(key)
-                    && let Some(app) = self.installed.get(i).cloned()
-                {
-                    match self.tv.launch(&app) {
+                if let Some(Action::Open(i)) = self.apps.key(key) {
+                    let n = self.installed.len();
+                    let opened = match self.installed.get(i).cloned() {
+                        Some(app) => self.tv.launch(&app),
+                        None => match self.tv.device_apps().get(i - n) {
+                            Some((file, _)) => self.tv.launch_device(file),
+                            None => Ok(()),
+                        },
+                    };
+                    match opened {
                         Ok(()) => self.send_keys_to_tv(),
-                        Err(e) => cx.toast_tone(Tone::Critical, &e),
+                        Err(e) => {
+                            eprintln!("gh0st-desktop: {e}");
+                            cx.toast_tone(Tone::Critical, &e);
+                        }
                     }
                 }
             }
@@ -417,8 +453,13 @@ impl Page for App {
         match self.view {
             // Esc belongs to the window on the TV.
             View::Tv { mouse: false } => {
-                self.tv.key(1, true);
-                self.tv.key(1, false);
+                if self.tv.panel_focused() {
+                    self.tv.panel_key(1, true);
+                    self.tv.panel_key(1, false);
+                } else {
+                    self.tv.key(1, true);
+                    self.tv.key(1, false);
+                }
                 false
             }
             View::Tv { mouse: true } => {
@@ -443,6 +484,10 @@ impl Page for App {
     }
 
     fn start(&mut self, cx: &mut Cx) {
+        // The SDK has read our link's fd number. Children must not: a stale
+        // number would name some other fd in them.
+        // SAFETY: before this app starts any thread or child.
+        unsafe { std::env::remove_var(gh0st_core::link::ENV) };
         if let Some(m) = cx.settings().get_str(MODE_KEY) {
             self.mode = m.to_string();
         }
@@ -539,11 +584,18 @@ impl Page for App {
                 ui.notice(icon, None, line, &note, keys);
             }
             View::Apps => {
-                let rows: Vec<Row> = self
+                let device = self.tv.device_apps();
+                let mut rows: Vec<Row> = self
                     .installed
                     .iter()
                     .map(|e| Row::link(e.label).icon(icon_for("", e.program)))
                     .collect();
+                // The device's own apps come after, each on a panel of its own.
+                rows.extend(
+                    device
+                        .iter()
+                        .map(|(_, name)| Row::link(name).icon("monitor").value("Device")),
+                );
                 ui.list(&self.apps, &rows);
             }
             View::Windows => match self.tv.phase() {

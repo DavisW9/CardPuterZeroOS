@@ -17,6 +17,10 @@ pub struct Fake {
     pub error: Option<String>,
     pub log: Log,
     pub in_use: bool,
+    /// The device's apps: (desktop file, name).
+    pub device: Vec<(String, String)>,
+    /// A device app's window has the keyboard.
+    pub panel: bool,
     shift: bool,
     pid: Option<i32>,
 }
@@ -30,6 +34,8 @@ impl Fake {
             error: None,
             log: Rc::new(RefCell::new(Vec::new())),
             in_use: false,
+            device: Vec::new(),
+            panel: false,
             shift: false,
             pid: None,
         }
@@ -96,8 +102,8 @@ impl Tv for Fake {
         self.windows.clear();
     }
 
-    fn take_pid(&mut self) -> Option<i32> {
-        self.pid.take()
+    fn take_pids(&mut self) -> Vec<i32> {
+        self.pid.take().into_iter().collect()
     }
 
     fn exited(&mut self, _: i32) -> bool {
@@ -109,6 +115,24 @@ impl Tv for Fake {
     fn launch(&mut self, app: &Entry) -> Result<(), String> {
         self.note(format!("launch {}", app.label));
         Ok(())
+    }
+
+    fn device_apps(&self) -> Vec<(String, String)> {
+        self.device.clone()
+    }
+
+    fn launch_device(&mut self, file: &str) -> Result<(), String> {
+        self.note(format!("device {file}"));
+        self.panel = true;
+        Ok(())
+    }
+
+    fn panel_focused(&self) -> bool {
+        self.panel
+    }
+
+    fn panel_key(&mut self, code: u16, down: bool) {
+        self.note(format!("panel {code} {}", if down { "down" } else { "up" }));
     }
 
     fn focus(&mut self, id: WindowId) {

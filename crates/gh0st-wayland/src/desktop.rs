@@ -251,10 +251,17 @@ impl Client {
             wanted(&c, window::WM_BASE),
         ) && cv >= 4
         {
+            let decoration = match wanted(&c, window::DECORATION) {
+                Some((name, _)) => {
+                    Some(c.bind(registry, name, window::DECORATION, 1, Kind::Bound)?)
+                }
+                None => None,
+            };
             c.shell = Some(window::Shell {
                 compositor: c.bind(registry, comp, window::COMPOSITOR, 4, Kind::Bound)?,
                 shm: c.bind(registry, shm, window::SHM, 1, Kind::Bound)?,
                 wm_base: c.bind(registry, wm, window::WM_BASE, 1, Kind::WmBase)?,
+                decoration,
             });
         }
         if let Some((name, _)) = wanted(&c, SESSION_LOCK) {
@@ -455,6 +462,11 @@ impl Client {
     /// Whether the display can be turned off and on.
     pub fn has_power(&self) -> bool {
         self.outputs.iter().any(|o| o.power.is_some())
+    }
+
+    /// Writes what waits, reading nothing. Never blocks.
+    pub fn send_now(&mut self) -> Result<()> {
+        self.conn.flush().map(|_| ())
     }
 
     /// Reads what came, writes what waits. Never blocks.

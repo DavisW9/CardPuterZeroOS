@@ -418,6 +418,13 @@ pub struct Extra<'a> {
     pub hide: &'a [PathBuf],
     /// Folders emptied: /dev/input.
     pub empty: &'a [PathBuf],
+    /// Folders made, in an emptied one.
+    pub dirs: &'a [PathBuf],
+    /// Device nodes shown under another name, after `hide`: a virtual
+    /// panel's framebuffer as /dev/fb1.
+    pub devices: &'a [(PathBuf, PathBuf)],
+    /// Symlinks made: (target, link).
+    pub symlinks: &'a [(PathBuf, PathBuf)],
 }
 
 /// The bwrap command that runs `inner` for app `stem` with `grants`.
@@ -500,6 +507,15 @@ pub fn argv_with(
     }
     for n in extra.hide {
         a.pair("--dev-bind-try", "/dev/null", n);
+    }
+    for d in extra.dirs {
+        a.one("--dir", d);
+    }
+    for (src, dst) in extra.devices {
+        a.pair("--dev-bind", src, dst);
+    }
+    for (target, link) in extra.symlinks {
+        a.pair("--symlink", target, link);
     }
     a.raw("--");
     a.0.extend(inner.iter().cloned());
@@ -807,6 +823,12 @@ mod tests {
             ro_binds: &[PathBuf::from("/run/user/1000/gh0st-desktop")],
             hide: &[PathBuf::from("/dev/fb1"), PathBuf::from("/dev/dri/card1")],
             empty: &[PathBuf::from("/dev/input")],
+            dirs: &[PathBuf::from("/dev/input/by-path")],
+            devices: &[(PathBuf::from("/dev/fb2"), PathBuf::from("/dev/fb1"))],
+            symlinks: &[(
+                PathBuf::from("../event1"),
+                PathBuf::from("/dev/input/by-path/kb"),
+            )],
         };
         let v = argv_with(&host(), Grants::default(), "foot", notify, &inner, &extra).unwrap();
         let v: Vec<String> = v.iter().map(|s| s.to_string_lossy().into_owned()).collect();
@@ -832,6 +854,14 @@ mod tests {
         assert!(has(&v, &["--dev-bind-try", "/dev/null", "/dev/dri/card1"]));
         let sep = v.iter().position(|s| s == "--").unwrap();
         assert!(at(&["--tmpfs", "/dev/input"]).unwrap() < sep);
+        // The panel's framebuffer goes over fb1 after fb1 is hidden.
+        let hidden = at(&["--dev-bind-try", "/dev/null", "/dev/fb1"]).unwrap();
+        let shown = at(&["--dev-bind", "/dev/fb2", "/dev/fb1"]).unwrap();
+        assert!(hidden < shown && shown < sep);
+        assert!(
+            at(&["--dir", "/dev/input/by-path"]).unwrap()
+                < at(&["--symlink", "../event1", "/dev/input/by-path/kb"]).unwrap()
+        );
         // Without extras, nothing of them.
         let plain = argv(&host(), Grants::default(), "foot", notify, &inner).unwrap();
         assert!(
