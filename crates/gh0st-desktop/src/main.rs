@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: gh0st-desktop              the Desktop app
        gh0st-desktop session      run the desktop on HDMI until it ends
+       gh0st-desktop launch ID    start an app in the session, in its sandbox
        gh0st-desktop look DIR     write the look for the current palette into DIR";
 
 fn main() -> ExitCode {
@@ -30,6 +31,32 @@ fn main() -> ExitCode {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
                 Err(e) => fail(&e),
+            }
+        }
+        // labwc's menu and keys start apps through this: the sandbox and
+        // cgroup the Desktop gives them, then exec.
+        ["launch", id] => {
+            let Some(app) = menu::APPS.iter().find(|a| a.id == *id) else {
+                eprintln!("gh0st-desktop: no app {id}");
+                return ExitCode::from(2);
+            };
+            let (Ok(paths), Ok(display)) =
+                (session::Paths::from_env(), std::env::var("WAYLAND_DISPLAY"))
+            else {
+                eprintln!("gh0st-desktop: not in a desktop session");
+                return ExitCode::FAILURE;
+            };
+            let cg = gh0st_core::sandbox::Cgroups::of_shell();
+            match real::command(&paths, &display, cg.as_ref(), app) {
+                Ok(mut cmd) => {
+                    use std::os::unix::process::CommandExt;
+                    let e = cmd.exec();
+                    fail(&e)
+                }
+                Err(e) => {
+                    eprintln!("gh0st-desktop: {e}");
+                    ExitCode::FAILURE
+                }
             }
         }
         ["look", dir] => {

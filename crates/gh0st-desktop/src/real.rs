@@ -6,10 +6,13 @@ use crate::menu::Entry;
 use crate::session::{self, Mode, Paths, Running, Settings};
 use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
+use gh0st_core::sandbox;
 use gh0st_wayland::Client;
+use std::ffi::OsString;
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const DRM: &str = "/sys/class/drm";
@@ -32,6 +35,145 @@ pub struct Real {
     locked: bool,
     /// Input reached the session lately, or idle is held off.
     active: bool,
+    /// The shell's cgroup, where each app gets its own.
+    cgroups: Option<sandbox::Cgroups>,
+}
+
+/// The command that starts `app` on the TV at `display`: in its sandbox,
+/// in its own cgroup beside the Desktop's, with the session's env. Fails
+/// closed: an app expected in its sandbox never starts outside it.
+pub fn command(
+    paths: &Paths,
+    display: &str,
+    cgroups: Option<&sandbox::Cgroups>,
+    app: &Entry,
+) -> Result<Command, String> {
+    let runtime = paths
+        .run
+        .parent()
+        .unwrap_or(Path::new("/run"))
+        .to_path_buf();
+    let base_data = std::env::var("XDG_DATA_DIRS").ok();
+    let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
+    let env = session::env(paths, base_data.as_deref(), base_config.as_deref());
+    let inner: Vec<OsString> = std::iter::once(app.program)
+        .chain(app.args.iter().copied())
+        .map(OsString::from)
+        .collect();
+    let argv = sandboxed(paths, &runtime, display, app, &inner)
+        .ok_or_else(|| format!("Couldn't open {}: no sandbox", app.label))?;
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .envs(
+            env.into_iter()
+                .filter(|(k, _)| !k.starts_with("WLR_") && !k.starts_with("LIBSEAT")),
+        )
+        .env("WAYLAND_DISPLAY", display)
+        .env("PULSE_PROP", format!("gh0st.app={}", app.id))
+        .env_remove("DISPLAY")
+        // Our link to the shell is ours alone.
+        .env_remove(gh0st_core::link::ENV)
+        .current_dir(&paths.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // A session of its own, as labwc starts apps: the Desktop's group
+        // signals never reach it.
+        .process_group(0);
+    if std::env::var_os("LANG").is_none() {
+        cmd.env("LANG", "C.UTF-8");
+    }
+    if let Some(cg) = cgroups.and_then(|c| c.make(app.id)) {
+        join_cgroup(&mut cmd, &cg).map_err(|e| e.to_string())?;
+    }
+    Ok(cmd)
+}
+
+/// The bwrap command for `app` on the TV: the usual sandbox with the
+/// user's switches for it, plus the session's socket and look, and none of
+/// the device's input or displays.
+fn sandboxed(
+    paths: &Paths,
+    runtime: &Path,
+    display: &str,
+    app: &Entry,
+    inner: &[OsString],
+) -> Option<Vec<OsString>> {
+    if !Path::new(sandbox::BWRAP).exists() {
+        return None;
+    }
+    let host = sandbox::Host::read(&paths.home, runtime);
+    let config = gh0st_core::config::Config::load(&paths.config);
+    let grants = grants_for(&config, app.id);
+    let user = gh0st_core::notify::user_dir();
+    let _ = std::fs::create_dir_all(sandbox::notice_dir(&user, app.id));
+    let binds = [runtime.join(display)];
+    let ro = [paths.run.clone()];
+    let hide = hidden_nodes(Path::new("/dev"));
+    let empty = [PathBuf::from("/dev/input")];
+    let extra = sandbox::Extra {
+        binds: &binds,
+        ro_binds: &ro,
+        hide: &hide,
+        empty: &empty,
+    };
+    sandbox::argv_with(&host, grants, app.id, &user, inner, &extra)
+}
+
+/// The user's switches for a TV app, by its desktop id, else everything on.
+pub fn grants_for(c: &gh0st_core::config::Config, id: &str) -> sandbox::Grants {
+    let file = format!("{id}.desktop");
+    let get = |leaf: &str| {
+        c.get_bool(&gh0st_core::apps::app_key(&file, leaf))
+            .unwrap_or(true)
+    };
+    sandbox::Grants {
+        network: get("network"),
+        camera: get("camera"),
+        mic: get("mic"),
+        input: false,
+    }
+}
+
+/// The framebuffers and DRM cards: a window on the TV draws through
+/// Wayland, and must not take a display.
+pub fn hidden_nodes(dev: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for (dir, prefix) in [(dev.to_path_buf(), "fb"), (dev.join("dri"), "card")] {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(prefix) {
+                    v.push(dir.join(&*name));
+                }
+            }
+        }
+    }
+    v.push(dev.join("uinput"));
+    v.sort();
+    v
+}
+
+/// Makes the child join `cgroup` before exec.
+fn join_cgroup(cmd: &mut Command, cgroup: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let procs = std::ffi::CString::new(cgroup.join("cgroup.procs").as_os_str().as_bytes())
+        .map_err(std::io::Error::other)?;
+    // SAFETY: open, write and close are async-signal-safe, and the path was
+    // built before the fork. Best effort, as the shell's: an app left out of
+    // its cgroup still runs.
+    unsafe {
+        cmd.pre_exec(move || {
+            let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd >= 0 {
+                libc::write(fd, b"0".as_ptr().cast(), 1);
+                libc::close(fd);
+            }
+            Ok(())
+        });
+    }
+    Ok(())
 }
 
 /// How long without input before the TV counts as not in use: the panel's
@@ -74,6 +216,7 @@ impl Real {
             stopping: false,
             locked: false,
             active: false,
+            cgroups: sandbox::Cgroups::of_shell(),
         }
     }
 
@@ -236,27 +379,7 @@ impl Tv for Real {
         let (Some(paths), Some(display)) = (&self.paths, &self.display) else {
             return Err("The desktop isn't up.".into());
         };
-        let base_data = std::env::var("XDG_DATA_DIRS").ok();
-        let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
-        let env = session::env(paths, base_data.as_deref(), base_config.as_deref());
-        let mut cmd = Command::new(app.program);
-        cmd.args(app.args)
-            .envs(
-                env.into_iter()
-                    .filter(|(k, _)| !k.starts_with("WLR_") && !k.starts_with("LIBSEAT")),
-            )
-            .env("WAYLAND_DISPLAY", display)
-            .env_remove("DISPLAY")
-            .current_dir(&paths.home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // A session of its own, as labwc starts apps: the app's group
-            // signals never reach it.
-            .process_group(0);
-        if std::env::var_os("LANG").is_none() {
-            cmd.env("LANG", "C.UTF-8");
-        }
+        let mut cmd = command(paths, display, self.cgroups.as_ref(), app)?;
         cmd.spawn()
             .map(|_| ())
             .map_err(|e| format!("{} didn't start: {e}", app.label))
@@ -355,6 +478,39 @@ impl Tv for Real {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_on_the_tv_get_no_display_or_uinput() {
+        let d = std::env::temp_dir().join(format!("gh0st-desktop-dev-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("dri")).unwrap();
+        for f in [
+            "fb0",
+            "fb1",
+            "fb_lcd",
+            "null",
+            "dri/card0",
+            "dri/card1",
+            "dri/renderD128",
+        ] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let got: Vec<String> = hidden_nodes(&d)
+            .iter()
+            .map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            got,
+            ["dri/card0", "dri/card1", "fb0", "fb1", "fb_lcd", "uinput"]
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn grants_default_to_everything_but_input() {
+        let c = gh0st_core::config::Config::load(Path::new("/nonexistent/config.json"));
+        let g = grants_for(&c, "foot");
+        assert!(g.network && g.camera && g.mic && !g.input);
+    }
 
     #[test]
     fn hdmi_is_connected_when_a_card0_hdmi_connector_says_so() {

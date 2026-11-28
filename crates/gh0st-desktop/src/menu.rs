@@ -6,6 +6,9 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub label: &'static str,
+    /// Its desktop id's stem: its sandbox's and cgroup's name, and the key
+    /// its switches in config.json go under.
+    pub id: &'static str,
     /// The program to run, an absolute path checked before listing.
     pub program: &'static str,
     pub args: &'static [&'static str],
@@ -15,36 +18,43 @@ pub struct Entry {
 pub const APPS: &[Entry] = &[
     Entry {
         label: "Terminal",
+        id: "foot",
         program: "/usr/bin/foot",
         args: &[],
     },
     Entry {
         label: "Files",
+        id: "pcmanfm",
         program: "/usr/bin/pcmanfm",
         args: &[],
     },
     Entry {
         label: "Browser",
+        id: "netsurf-gtk",
         program: "/usr/bin/netsurf-gtk",
         args: &[],
     },
     Entry {
         label: "Text editor",
+        id: "org.xfce.mousepad",
         program: "/usr/bin/mousepad",
         args: &[],
     },
     Entry {
         label: "Word processor",
+        id: "abiword",
         program: "/usr/bin/abiword",
         args: &[],
     },
     Entry {
         label: "Spreadsheet",
+        id: "org.gnumeric.gnumeric",
         program: "/usr/bin/gnumeric",
         args: &[],
     },
     Entry {
         label: "Media player",
+        id: "mpv",
         program: "/usr/bin/mpv",
         // The VPU decodes H.264; `auto-copy` never picks it. Under a pixman
         // compositor GL would be llvmpipe, so draw through shared memory.
@@ -72,15 +82,19 @@ pub fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The program labwc runs for an app: `gh0st-desktop launch ID`.
+pub const SELF: &str = "/usr/bin/gh0st-desktop";
+
+pub fn launch_command(id: &str) -> String {
+    format!("{SELF} launch {id}")
+}
+
 /// labwc's menu.xml. Closing the desktop is the last item.
 pub fn xml(apps: &[Entry]) -> String {
     let mut items = String::new();
     for e in apps {
-        let mut cmd = e.program.to_string();
-        for a in e.args {
-            cmd.push(' ');
-            cmd.push_str(a);
-        }
+        // Through us, so the app gets its sandbox and its cgroup.
+        let cmd = launch_command(e.id);
         items.push_str(&format!(
             "    <item label=\"{}\"><action name=\"Execute\" command=\"{}\" /></item>\n",
             escape(e.label),
@@ -119,12 +133,13 @@ mod tests {
     fn xml_escapes_and_ends_with_close() {
         let e = Entry {
             label: "A & B",
+            id: "ab",
             program: "/usr/bin/x",
-            args: &["--y=\"z\""],
+            args: &[],
         };
         let x = xml(&[e]);
         assert!(x.contains("label=\"A &amp; B\""));
-        assert!(x.contains("command=\"/usr/bin/x --y=&quot;z&quot;\""));
+        assert!(x.contains("command=\"/usr/bin/gh0st-desktop launch ab\""));
         let close = x.find("Close desktop").expect("close item");
         assert!(x.find("A &amp; B").expect("item") < close);
     }

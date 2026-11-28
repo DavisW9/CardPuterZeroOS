@@ -150,7 +150,10 @@ pub const KEYS: &[(&str, &str)] = &[
         "A-space",
         "<action name=\"ShowMenu\" menu=\"root-menu\" atCursor=\"no\" />",
     ),
-    ("A-Return", "<action name=\"Execute\" command=\"foot\" />"),
+    (
+        "A-Return",
+        "<action name=\"Execute\" command=\"/usr/bin/gh0st-desktop launch foot\" />",
+    ),
     ("A-Up", "<action name=\"ToggleMaximize\" />"),
     ("A-Down", "<action name=\"Iconify\" />"),
     (
@@ -171,7 +174,10 @@ pub const KEYS: &[(&str, &str)] = &[
         "W-Right",
         "<action name=\"SnapToEdge\" direction=\"right\" />",
     ),
-    ("W-Return", "<action name=\"Execute\" command=\"foot\" />"),
+    (
+        "W-Return",
+        "<action name=\"Execute\" command=\"/usr/bin/gh0st-desktop launch foot\" />",
+    ),
 ];
 
 /// Title bars on `surface`, the focused window ringed in the accent, menus
