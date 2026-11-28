@@ -64,6 +64,10 @@ pub trait Tv {
     /// The TV is in use: input reached the session within the panel's dark
     /// time, or an app holds idle off (a video playing).
     fn in_use(&self) -> bool;
+    /// The minute turned: the TV's clock moves on.
+    fn tick(&mut self);
+    /// Stop desktop was picked on the TV. Asking clears it.
+    fn take_stop(&mut self) -> bool;
     /// The fds to watch now; the page follows this after every call.
     fn fds(&self) -> Vec<RawFd>;
     /// `fd` is readable. True if what the page shows may have changed.

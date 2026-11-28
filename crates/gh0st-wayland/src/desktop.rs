@@ -99,6 +99,8 @@ pub enum Change {
     WindowFocus(SurfaceId, bool),
     /// A key into the window of ours that has focus, by Linux code.
     WindowKey(u16, bool),
+    /// The pointer over a surface of ours.
+    Pointer(SurfaceId, Pointer),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,8 +121,10 @@ enum Kind {
     WmBase,
     XdgSurface,
     Toplevel,
+    Layer,
     Buffer,
     SeatKeyboard,
+    SeatPointer,
     /// Surfaces and pools: events we don't use.
     Plain,
 }
@@ -174,6 +178,11 @@ pub struct Client {
     shell: Option<window::Shell>,
     windows_ours: Vec<window::Win>,
     seat_keyboard: Option<u32>,
+    seat_pointer: Option<u32>,
+    /// The cursor shape device on the seat's pointer.
+    cursor: Option<u32>,
+    /// The surface of ours under the pointer.
+    pointer_on: Option<SurfaceId>,
 }
 
 impl Client {
@@ -209,6 +218,9 @@ impl Client {
             shell: None,
             windows_ours: Vec::new(),
             seat_keyboard: None,
+            seat_pointer: None,
+            cursor: None,
+            pointer_on: None,
         };
         let registry = c.new_id(Kind::Registry);
         c.send(Writer::new(DISPLAY, 1).uint(registry))?;
@@ -252,17 +264,27 @@ impl Client {
             wanted(&c, window::WM_BASE),
         ) && cv >= 4
         {
-            let decoration = match wanted(&c, window::DECORATION) {
-                Some((name, _)) => {
-                    Some(c.bind(registry, name, window::DECORATION, 1, Kind::Bound)?)
+            let optional = |c: &mut Client, iface: &'static str, min: u32| match wanted(c, iface) {
+                Some((name, v)) if v >= min => {
+                    c.bind(registry, name, iface, min, Kind::Bound).map(Some)
                 }
-                None => None,
+                _ => Ok(None),
             };
+            let decoration = optional(&mut c, window::DECORATION, 1)?;
+            // Version 4 for on-demand keyboard focus.
+            let layer_shell = optional(&mut c, window::LAYER_SHELL, 4)?;
+            let cursor_shape = optional(&mut c, window::CURSOR_SHAPE, 1)?;
+            let viewporter = optional(&mut c, window::VIEWPORTER, 1)?;
+            let single_pixel = optional(&mut c, window::SINGLE_PIXEL, 1)?;
             c.shell = Some(window::Shell {
                 compositor: c.bind(registry, comp, window::COMPOSITOR, 4, Kind::Bound)?,
                 shm: c.bind(registry, shm, window::SHM, 1, Kind::Bound)?,
                 wm_base: c.bind(registry, wm, window::WM_BASE, 1, Kind::WmBase)?,
                 decoration,
+                layer_shell,
+                cursor_shape,
+                viewporter,
+                single_pixel,
             });
         }
         if let Some((name, _)) = wanted(&c, SESSION_LOCK) {
@@ -776,8 +798,11 @@ impl Client {
                 Kind::WmBase
                 | Kind::XdgSurface
                 | Kind::Toplevel
+                | Kind::Layer
                 | Kind::Buffer
-                | Kind::SeatKeyboard,
+                | Kind::SeatKeyboard
+                | Kind::SeatPointer
+                | Kind::Seat,
                 _,
             ) => self.window_event(kind, &m),
             (Kind::Idle, 0 | 1) if self.idle == Some(m.object) => {
@@ -820,7 +845,7 @@ fn cut(mut s: String) -> String {
 }
 
 mod window;
-pub use window::SurfaceId;
+pub use window::{Keys, Layer, LayerSpec, Pointer, SurfaceId, anchor};
 
 #[cfg(test)]
 mod tests;

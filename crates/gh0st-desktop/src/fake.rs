@@ -21,6 +21,8 @@ pub struct Fake {
     pub device: Vec<(String, String)>,
     /// A device app's window has the keyboard.
     pub panel: bool,
+    /// Stop desktop, as if picked on the TV: set it from a test.
+    pub stop_asked: Rc<std::cell::Cell<bool>>,
     shift: bool,
     pid: Option<i32>,
 }
@@ -36,6 +38,7 @@ impl Fake {
             in_use: false,
             device: Vec::new(),
             panel: false,
+            stop_asked: Rc::new(std::cell::Cell::new(false)),
             shift: false,
             pid: None,
         }
@@ -148,6 +151,14 @@ impl Tv for Fake {
     fn close(&mut self, id: WindowId) {
         self.note(format!("close {id:x}"));
         self.windows.retain(|w| w.id != id);
+    }
+
+    fn tick(&mut self) {
+        self.note("tick".into());
+    }
+
+    fn take_stop(&mut self) -> bool {
+        self.stop_asked.replace(false)
     }
 
     fn float(&mut self, id: WindowId) {

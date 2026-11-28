@@ -91,12 +91,14 @@ device has no Super key.
 | Keys | Does |
 |---|---|
 | Alt+Tab, Alt+Shift+Tab | next and previous window |
+| Alt+Space | the app menu |
 | Alt+Return | a terminal |
 | Alt+F4 | close the window |
 | Alt+arrows | focus the window that way |
 | Alt+Shift+arrows | move the window that way |
 
-Super does the same on a plugged-in keyboard, and more: Super+F fills the
+Super does the same on a plugged-in keyboard (Super+D for the app menu),
+and more: Super+F fills the
 TV, Super+Shift+Space floats or tiles, Super+W stacks windows as tabs,
 Super+E splits them again, Super+Q closes.
 
@@ -104,6 +106,38 @@ With a mouse, a click focuses. On a title bar the middle button closes
 the window and the right one floats or tiles it. A floating window drags
 by its title and resizes by its edges; Super with the left or right
 button drags or resizes from anywhere in it.
+
+## The bar
+
+A bar across the top of the TV, drawn by the Desktop app with the
+device's fonts, icons and palette (`src/bar.rs`, geometry in
+`gh0st-ui`'s `theme::TV`). sway keeps its strip clear of windows; a
+window filling the TV covers it.
+
+- **Apps** opens the app menu: the desktop's apps in one column, the
+  device's in the next, Stop desktop across the foot. The arrows, Enter
+  and Esc work in it, and so does the mouse. A click anywhere off the menu
+  closes it.
+- **A button for each window**, the focused one marked in `accent`. A
+  click focuses; the middle button, or the cross that shows under the
+  pointer, closes.
+- **The focused window's controls**: float or tile, fill the TV or give
+  it back, close.
+- **Status**: Bluetooth, the network, the battery and the clock, as the
+  device's own top bar shows them.
+
+The bar is a `zwlr_layer_shell_v1` surface in the top layer. The menu is
+one in the overlay layer that takes the keyboard while open, over a clear
+catcher: one transparent pixel (`wp_single_pixel_buffer_manager_v1`)
+stretched over the screen by `wp_viewporter`, so it costs no buffer. A
+click on the catcher closes the menu. Our surfaces set the arrow cursor
+through `wp_cursor_shape_manager_v1`.
+
+Nothing polls. The clock moves once a minute while the session runs,
+behind or not. The battery and charger come with uevents, the network
+with rtnetlink, and both are read again on the minute too. Alt+Space and
+Super+D are sway bindings to `nop gh0st menu`, which reach the app as IPC
+binding events: no process starts.
 
 ## The window list
 

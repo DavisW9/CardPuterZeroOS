@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod app;
+pub mod bar;
 pub mod fake;
 pub mod keys;
 pub mod look;
@@ -12,4 +13,5 @@ pub mod panel;
 pub mod real;
 pub mod session;
 pub mod sway;
+pub mod topbar;
 pub mod tv;

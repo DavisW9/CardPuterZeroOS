@@ -190,3 +190,173 @@ fn unmutated_events_keep_the_model_right() {
     assert_eq!(w[0].title, "A title with ünïcode");
     assert!(w[0].maximized && w[0].activated && w[0].fullscreen && !w[0].minimized);
 }
+
+/// The setup again, with what windows, layers and the pointer need.
+fn serve_layers(mut b: UnixStream) -> UnixStream {
+    let mut buf = Vec::new();
+    let mut syncs = 0;
+    while syncs < 2 {
+        let m = next(&mut b, &mut buf);
+        if (m.object, m.opcode) != (1, 0) {
+            continue;
+        }
+        let cb = Args::new(&m.body).uint().expect("callback id");
+        if syncs == 0 {
+            for (name, iface, v) in [
+                (1, "wl_seat", 7),
+                (2, "zwlr_foreign_toplevel_manager_v1", 3),
+                (3, "wl_compositor", 6),
+                (4, "wl_shm", 1),
+                (5, "xdg_wm_base", 5),
+                (6, "zwlr_layer_shell_v1", 4),
+                (7, "wp_cursor_shape_manager_v1", 1),
+                (8, "wp_viewporter", 1),
+                (9, "wp_single_pixel_buffer_manager_v1", 1),
+            ] {
+                b.write_all(&msg(Writer::new(REGISTRY, 0)
+                    .uint(name)
+                    .string(iface)
+                    .uint(v)))
+                    .expect("global");
+            }
+        }
+        b.write_all(&msg(Writer::new(cb, 0).uint(0))).expect("done");
+        b.write_all(&msg(Writer::new(1, 1).uint(cb)))
+            .expect("delete_id");
+        syncs += 1;
+    }
+    b
+}
+
+fn next(b: &mut UnixStream, buf: &mut Vec<u8>) -> wire::Message {
+    loop {
+        if let Some((m, n)) = wire::split(buf).expect("split") {
+            buf.drain(..n);
+            return m;
+        }
+        let mut chunk = [0u8; 4096];
+        let n = b.read(&mut chunk).expect("read");
+        assert!(n > 0, "client hung up");
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+/// A client with a bar open and the seat's pointer bound, and the ids the
+/// events go to: the seat, the pointer, the keyboard, the layer surface
+/// and its wl_surface.
+fn layered() -> (Client, UnixStream, [u32; 5]) {
+    let (a, b) = UnixStream::pair().expect("pair");
+    let server = std::thread::spawn(move || serve_layers(b));
+    let mut c = Client::start(Conn::from_fd(a.into()).expect("conn")).expect("start");
+    let mut b = server.join().expect("server");
+    let mut buf = Vec::new();
+    let seat = 5;
+    b.write_all(&msg(Writer::new(seat, 0).uint(3)))
+        .expect("caps");
+    let spec = gh0st_wayland::LayerSpec {
+        namespace: "bar",
+        layer: gh0st_wayland::Layer::Top,
+        anchor: gh0st_wayland::anchor::TOP,
+        width: 0,
+        height: 32,
+        exclusive: 32,
+        margin: [0; 4],
+        keys: gh0st_wayland::Keys::None,
+    };
+    let layer = c.open_layer(&spec).expect("layer");
+    c.dispatch().expect("dispatch");
+    // wl_compositor.create_surface comes right before the layer surface.
+    let surface = layer - 1;
+    let (mut pointer, mut keyboard) = (0, 0);
+    while pointer == 0 || keyboard == 0 {
+        let m = next(&mut b, &mut buf);
+        let first = Args::new(&m.body).uint().unwrap_or(0);
+        match (m.object, m.opcode) {
+            (o, 0) if o == seat => pointer = first,
+            (o, 1) if o == seat => keyboard = first,
+            _ => {}
+        }
+    }
+    (c, b, [seat, pointer, keyboard, layer, surface])
+}
+
+fn layer_corpus(ids: [u32; 5]) -> Vec<Vec<u8>> {
+    let [seat, ptr, kb, layer, surface] = ids;
+    let fx = |v: i32| v * 256;
+    vec![
+        msg(Writer::new(seat, 0).uint(3)),
+        msg(Writer::new(layer, 0).uint(1).uint(1280).uint(32)),
+        msg(Writer::new(layer, 0).uint(2).uint(0).uint(0)),
+        msg(Writer::new(layer, 0).uint(3).uint(99_999).uint(99_999)),
+        msg(Writer::new(layer, 1)),
+        msg(Writer::new(ptr, 0)
+            .uint(4)
+            .uint(surface)
+            .int(fx(10))
+            .int(fx(5))),
+        msg(Writer::new(ptr, 2).uint(0).int(fx(11)).int(fx(6))),
+        msg(Writer::new(ptr, 3).uint(5).uint(0).uint(0x110).uint(1)),
+        msg(Writer::new(ptr, 4).uint(0).uint(0).int(fx(15))),
+        msg(Writer::new(ptr, 1).uint(6).uint(surface)),
+        msg(Writer::new(kb, 1).uint(7).uint(surface).array(&[])),
+        msg(Writer::new(kb, 3).uint(8).uint(0).uint(30).uint(1)),
+        msg(Writer::new(kb, 2).uint(9).uint(surface)),
+    ]
+}
+
+#[test]
+fn mutated_layer_and_pointer_events_never_panic() {
+    let mut r = Rng(0x2545_f491_4f6c_dd1d);
+    for _ in 0..200 {
+        let (mut c, mut b, ids) = layered();
+        let corpus = layer_corpus(ids);
+        b.set_nonblocking(true).expect("nonblocking");
+        for _ in 0..10 {
+            let mut m = corpus[r.below(corpus.len())].clone();
+            for _ in 0..r.below(3) {
+                mutate(&mut r, &mut m);
+            }
+            if b.write_all(&m).is_err() {
+                break;
+            }
+            match c.dispatch() {
+                Ok(_) => {
+                    if let Some((w, h)) = c.surface_size(ids[3]) {
+                        assert!(w <= 4096 && h <= 4096);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+#[test]
+fn unmutated_layer_events_make_a_bar_and_hear_the_pointer() {
+    let (mut c, mut b, ids) = layered();
+    for m in layer_corpus(ids)
+        .iter()
+        .take(2)
+        .chain(layer_corpus(ids)[5..9].iter())
+    {
+        b.write_all(m).expect("write");
+    }
+    let mut pfd = libc::pollfd {
+        fd: c.fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd we own.
+    unsafe { libc::poll(&mut pfd, 1, 2000) };
+    let changes = match c.dispatch() {
+        Ok(ch) => ch,
+        Err(e) => panic!("dispatch: {e}"),
+    };
+    assert!(changes.contains(&gh0st_wayland::Change::WindowReady(ids[3])));
+    assert_eq!(c.surface_size(ids[3]), Some((1280, 32)));
+    let pointer = changes
+        .iter()
+        .filter(|ch| matches!(ch, gh0st_wayland::Change::Pointer(..)))
+        .count();
+    assert_eq!(pointer, 4, "{changes:?}");
+}

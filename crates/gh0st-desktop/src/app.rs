@@ -66,6 +66,8 @@ pub struct App {
     mode: String,
     /// What we told the shell of the TV's use.
     in_use: bool,
+    /// The next minute, for the TV's clock, while a session runs.
+    clock: Option<Timer>,
 }
 
 impl App {
@@ -89,6 +91,7 @@ impl App {
             quitting: false,
             mode: MODES[0].0.into(),
             in_use: false,
+            clock: None,
         }
     }
 
@@ -103,8 +106,12 @@ impl App {
         self
     }
 
-    /// Watches what the TV side needs watched now, and adopts sway.
+    /// Watches what the TV side needs watched now, adopts sway, and does
+    /// what the TV asked.
     fn sync(&mut self, cx: &mut Cx) {
+        if self.tv.take_stop() {
+            self.stop_desktop(cx);
+        }
         let want = self.tv.fds();
         self.watches.retain(|&(fd, w)| {
             let keep = want.contains(&fd);
@@ -128,6 +135,30 @@ impl App {
         if use_now != self.in_use {
             self.in_use = use_now;
             cx.in_use(use_now);
+        }
+        // The TV's bar has a clock; behind or not, it moves each minute
+        // while the session runs, and never otherwise.
+        match (self.tv.phase() == Phase::On, self.clock) {
+            (true, None) => self.clock = Some(cx.after(cx.to_next_minute())),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                self.clock = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends the session, then the app.
+    fn stop_desktop(&mut self, cx: &mut Cx) {
+        match self.tv.phase() {
+            Phase::On | Phase::Starting => {
+                self.quitting = true;
+                self.let_go();
+                self.tv.stop();
+                self.kill = Some(cx.after(GRACE_MS));
+            }
+            Phase::Stopping => self.quitting = true,
+            _ => cx.quit(),
         }
     }
 
@@ -233,25 +264,6 @@ impl App {
             _ => {}
         }
     }
-}
-
-fn icon_for(app_id: &str, program: &str) -> &'static str {
-    let id = format!("{app_id} {program}").to_lowercase();
-    const ICONS: &[(&str, &str)] = &[
-        ("foot", "square-terminal"),
-        ("pcmanfm", "folder"),
-        ("netsurf", "globe"),
-        ("mousepad", "file-text"),
-        ("abiword", "file-text"),
-        ("gnumeric", "layout-grid"),
-        ("zathura", "file"),
-        ("imv", "images"),
-        ("mpv", "film"),
-    ];
-    ICONS
-        .iter()
-        .find(|(k, _)| id.contains(k))
-        .map_or("monitor", |(_, i)| i)
 }
 
 impl Page for App {
@@ -419,16 +431,7 @@ impl Page for App {
                     cx.toast("At the next start");
                 }
             }
-            QUIT => match self.tv.phase() {
-                Phase::On | Phase::Starting => {
-                    self.quitting = true;
-                    self.let_go();
-                    self.tv.stop();
-                    self.kill = Some(cx.after(GRACE_MS));
-                }
-                Phase::Stopping => self.quitting = true,
-                _ => cx.quit(),
-            },
+            QUIT => self.stop_desktop(cx),
             _ => {}
         }
         self.sync(cx);
@@ -555,6 +558,10 @@ impl Page for App {
             self.kill = None;
             self.tv.kill_rest();
         }
+        if self.clock == Some(t) {
+            self.clock = Some(cx.after(cx.to_next_minute()));
+            self.tv.tick();
+        }
         self.sync(cx);
     }
 
@@ -611,7 +618,7 @@ impl Page for App {
                 let mut rows: Vec<Row> = self
                     .installed
                     .iter()
-                    .map(|e| Row::link(e.label).icon(icon_for("", e.program)))
+                    .map(|e| Row::link(e.label).icon(crate::menu::icon_for("", e.program)))
                     .collect();
                 // The device's own apps come after, each on a panel of its own.
                 rows.extend(
@@ -658,7 +665,7 @@ impl Page for App {
                         .iter()
                         .zip(&titles)
                         .map(|(w, t)| {
-                            let row = Row::link(t).icon(icon_for(&w.app_id, ""));
+                            let row = Row::link(t).icon(crate::menu::icon_for(&w.app_id, ""));
                             if w.activated {
                                 row.value("Focused")
                             } else if w.minimized {

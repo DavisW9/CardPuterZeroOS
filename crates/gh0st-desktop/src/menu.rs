@@ -74,6 +74,27 @@ pub fn installed(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
+/// The device's icon for a desktop app or its window, by app id or
+/// program.
+pub fn icon_for(app_id: &str, program: &str) -> &'static str {
+    let id = format!("{app_id} {program}").to_lowercase();
+    const ICONS: &[(&str, &str)] = &[
+        ("foot", "square-terminal"),
+        ("pcmanfm", "folder"),
+        ("netsurf", "globe"),
+        ("mousepad", "file-text"),
+        ("abiword", "file-text"),
+        ("gnumeric", "layout-grid"),
+        ("zathura", "file"),
+        ("imv", "images"),
+        ("mpv", "film"),
+    ];
+    ICONS
+        .iter()
+        .find(|(k, _)| id.contains(k))
+        .map_or("monitor", |(_, i)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

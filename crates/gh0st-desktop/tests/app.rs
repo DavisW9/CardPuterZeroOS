@@ -134,6 +134,30 @@ fn the_selected_window_floats_and_fills_the_tv() {
 }
 
 #[test]
+fn the_tv_clock_ticks_each_minute_only_while_the_session_runs() {
+    let (mut d, log) = running();
+    take(&log);
+    d.wait(61_000);
+    assert!(take(&log).contains(&"tick".to_string()));
+    let (mut off, log) = drive(Fake::new());
+    take(&log);
+    off.wait(61_000);
+    assert!(!take(&log).contains(&"tick".to_string()));
+}
+
+#[test]
+fn stop_desktop_on_the_tv_ends_the_session() {
+    let fake = Fake::running(&[("foot", "foot")]);
+    let stop = fake.stop_asked.clone();
+    let (mut d, log) = drive(fake);
+    take(&log);
+    stop.set(true);
+    // Whatever wakes the page next: here the clock.
+    d.wait(61_000);
+    assert!(take(&log).contains(&"stop".to_string()));
+}
+
+#[test]
 fn going_behind_lets_go_of_the_keys() {
     let (mut d, log) = running();
     d.keys("7\ndown a");
@@ -168,10 +192,16 @@ fn the_tv_in_use_holds_the_lock_off() {
 }
 
 #[test]
-fn an_idle_page_wakes_for_nothing_but_the_clock() {
+fn an_idle_page_wakes_for_nothing_but_the_clocks() {
+    // The panel's clock and, while a session runs, the TV's: each once a
+    // minute.
     let (mut d, _) = running();
     d.wait(100);
-    assert!(d.idle_wakes(120_000) <= 3);
+    let n = d.idle_wakes(120_000);
+    assert!(n <= 5, "{n} wakes");
+    let (mut off, _) = drive(Fake::new());
+    off.wait(100);
+    assert!(off.idle_wakes(120_000) <= 3);
 }
 
 #[test]

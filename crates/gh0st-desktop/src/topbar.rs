@@ -1,0 +1,392 @@
+//! The bar and the app menu on the TV, live: their layer surfaces, what
+//! they show now, and what a click or a key on them asks for. `bar.rs`
+//! draws; `real.rs` does what is asked.
+//!
+//! The menu is an overlay surface that takes the keyboard while open, over
+//! a clear catcher: a click anywhere off the menu lands on the catcher and
+//! closes it, the Apps button's included.
+
+use crate::bar::{Bar, Group, Menu, Part, Pick, Status, Task};
+use crate::tv::{Window, WindowId};
+use gh0st_ui::canvas::Canvas;
+use gh0st_ui::color::Color;
+use gh0st_ui::theme::{TV, Theme};
+use gh0st_wayland::{Change, Client, Keys, Layer, LayerSpec, Pointer, SurfaceId, anchor};
+
+const BTN_LEFT: u32 = 0x110;
+const BTN_MIDDLE: u32 = 0x112;
+const KEY_ESC: u16 = 1;
+const KEY_ENTER: u16 = 28;
+const KEY_UP: u16 = 103;
+const KEY_LEFT: u16 = 105;
+const KEY_RIGHT: u16 = 106;
+const KEY_DOWN: u16 = 108;
+
+/// What the bar or menu asks the TV to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// Open the app menu, or close it.
+    Menu,
+    Focus(WindowId),
+    Close(WindowId),
+    Float(WindowId),
+    Fullscreen(WindowId),
+    Open(Pick),
+}
+
+/// A surface of ours and the picture for it.
+struct Surface {
+    id: SurfaceId,
+    canvas: Option<Canvas>,
+    /// Drawn since the surface last took a frame.
+    dirty: bool,
+}
+
+impl Surface {
+    fn new(id: SurfaceId) -> Surface {
+        Surface {
+            id,
+            canvas: None,
+            dirty: true,
+        }
+    }
+}
+
+struct Open {
+    surface: Surface,
+    catcher: Option<SurfaceId>,
+    menu: Menu,
+}
+
+pub struct TopBar {
+    theme: Theme,
+    bar: Surface,
+    model: Bar,
+    menu: Option<Open>,
+    /// The screen's height, once the bar knows it: the menu's room.
+    screen_h: i32,
+}
+
+/// RGB565 to XRGB8888, pixel for pixel.
+fn widen(src: &[Color], dst: &mut [u32]) {
+    for (d, &p) in dst.iter_mut().zip(src) {
+        let r = ((p >> 11) & 0x1f) as u32;
+        let g = ((p >> 5) & 0x3f) as u32;
+        let b = (p & 0x1f) as u32;
+        *d = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+    }
+}
+
+impl TopBar {
+    /// Opens the bar across the top of the TV, keeping its strip clear of
+    /// windows. None if the session has no layer shell.
+    pub fn open(c: &mut Client, theme: Theme, screen_h: i32) -> Option<TopBar> {
+        if !c.can_make_layers() {
+            return None;
+        }
+        let spec = LayerSpec {
+            namespace: "gh0st-bar",
+            layer: Layer::Top,
+            anchor: anchor::TOP | anchor::LEFT | anchor::RIGHT,
+            width: 0,
+            height: TV.bar_h as u32,
+            exclusive: TV.bar_h,
+            margin: [0; 4],
+            keys: Keys::None,
+        };
+        let id = c.open_layer(&spec).ok()?;
+        Some(TopBar {
+            theme,
+            bar: Surface::new(id),
+            model: Bar::new(0),
+            menu: None,
+            screen_h,
+        })
+    }
+
+    /// Whether `id` is the bar, the menu or its catcher.
+    pub fn owns(&self, id: SurfaceId) -> bool {
+        id == self.bar.id
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.surface.id == id || m.catcher == Some(id))
+    }
+
+    pub fn menu_id(&self) -> Option<SurfaceId> {
+        self.menu.as_ref().map(|m| m.surface.id)
+    }
+
+    pub fn set_windows(&mut self, windows: &[Window]) {
+        let tasks: Vec<Task> = windows
+            .iter()
+            .map(|w| Task {
+                id: w.id,
+                title: if w.title.is_empty() {
+                    w.app_id.clone()
+                } else {
+                    w.title.clone()
+                },
+                focused: w.activated,
+                fullscreen: w.fullscreen,
+            })
+            .collect();
+        if tasks != self.model.tasks {
+            self.model.tasks = tasks;
+            self.model.hover = None;
+            self.bar.dirty = true;
+        }
+    }
+
+    pub fn set_status(&mut self, s: Status) {
+        if s != self.model.status {
+            self.model.status = s;
+            self.bar.dirty = true;
+        }
+    }
+
+    /// Opens the menu, or closes it if open.
+    pub fn toggle_menu(&mut self, c: &mut Client, groups: Vec<Group>) {
+        if self.menu.is_some() {
+            self.close_menu(c);
+            return;
+        }
+        let max_h = (self.screen_h - TV.bar_h - 2 * TV.gap).max(TV.menu_row * 4);
+        let menu = Menu::new(groups, max_h);
+        let (w, h) = menu.size();
+        let catcher = if c.can_catch() {
+            c.open_catcher("gh0st-menu-catcher").ok()
+        } else {
+            None
+        };
+        let spec = LayerSpec {
+            namespace: "gh0st-menu",
+            layer: Layer::Overlay,
+            anchor: anchor::TOP | anchor::LEFT,
+            width: w as u32,
+            height: h as u32,
+            exclusive: 0,
+            margin: [TV.bar_h + TV.gap, 0, 0, TV.gap],
+            keys: Keys::Exclusive,
+        };
+        match c.open_layer(&spec) {
+            Ok(id) => {
+                self.menu = Some(Open {
+                    surface: Surface::new(id),
+                    catcher,
+                    menu,
+                });
+                self.model.menu_open = true;
+                self.bar.dirty = true;
+            }
+            Err(_) => {
+                if let Some(k) = catcher {
+                    let _ = c.close_window(k);
+                }
+            }
+        }
+    }
+
+    pub fn close_menu(&mut self, c: &mut Client) {
+        if let Some(m) = self.menu.take() {
+            let _ = c.close_window(m.surface.id);
+            if let Some(k) = m.catcher {
+                let _ = c.close_window(k);
+            }
+            self.model.menu_open = false;
+            self.bar.dirty = true;
+        }
+    }
+
+    /// One of our surfaces changed; None if it isn't ours. Draws what the
+    /// change made stale.
+    pub fn change(&mut self, c: &mut Client, ch: &Change) -> Option<Vec<Ask>> {
+        let mut asks = Vec::new();
+        match *ch {
+            Change::WindowReady(id) if id == self.bar.id => {
+                if let Some((w, _)) = c.surface_size(id) {
+                    self.model.width = w as i32;
+                    self.bar.canvas = Some(Canvas::new(w as i32, TV.bar_h));
+                    self.bar.dirty = true;
+                }
+            }
+            Change::WindowReady(id) if self.menu_id() == Some(id) => {
+                if let (Some(m), Some((w, h))) = (self.menu.as_mut(), c.surface_size(id)) {
+                    m.surface.canvas = Some(Canvas::new(w as i32, h as i32));
+                    m.surface.dirty = true;
+                }
+            }
+            Change::WindowReady(id) | Change::WindowFree(id) if self.owns(id) => {}
+            Change::WindowClosed(id) if self.menu_id() == Some(id) => self.close_menu(c),
+            Change::Pointer(id, p) if id == self.bar.id => self.bar_pointer(p, &mut asks),
+            Change::Pointer(id, p) if self.menu_id() == Some(id) => {
+                self.menu_pointer(c, p, &mut asks)
+            }
+            Change::Pointer(id, Pointer::Button { down: true, .. }) if self.owns(id) => {
+                // The catcher: a click off the menu.
+                self.close_menu(c);
+            }
+            Change::Pointer(id, _) if self.owns(id) => {}
+            Change::WindowFocus(id, _) if self.owns(id) => {}
+            _ => return None,
+        }
+        self.draw(c);
+        Some(asks)
+    }
+
+    /// A key while the menu has the keyboard. False if it hasn't.
+    pub fn key(&mut self, c: &mut Client, code: u16, down: bool, asks: &mut Vec<Ask>) -> bool {
+        let Some(m) = self.menu.as_mut() else {
+            return false;
+        };
+        if !down {
+            return true;
+        }
+        match code {
+            KEY_UP => m.menu.step(0, -1),
+            KEY_DOWN => m.menu.step(0, 1),
+            KEY_LEFT => m.menu.step(-1, 0),
+            KEY_RIGHT => m.menu.step(1, 0),
+            KEY_ENTER => {
+                if let Some(p) = m.menu.pick(m.menu.selected) {
+                    asks.push(Ask::Open(p));
+                }
+                self.close_menu(c);
+            }
+            KEY_ESC => self.close_menu(c),
+            _ => return true,
+        }
+        if let Some(m) = self.menu.as_mut() {
+            m.surface.dirty = true;
+        }
+        self.draw(c);
+        true
+    }
+
+    fn bar_pointer(&mut self, p: Pointer, asks: &mut Vec<Ask>) {
+        match p {
+            Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
+                let hover = self.model.hit(x as i32, y as i32);
+                if hover != self.model.hover {
+                    self.model.hover = hover;
+                    self.bar.dirty = true;
+                }
+            }
+            Pointer::Leave => {
+                if self.model.hover.take().is_some() {
+                    self.bar.dirty = true;
+                }
+            }
+            Pointer::Button { button, down: true } => {
+                let focused = self.model.tasks.iter().find(|t| t.focused).map(|t| t.id);
+                match (self.model.hover, button) {
+                    (Some(Part::Apps), BTN_LEFT) => asks.push(Ask::Menu),
+                    (Some(Part::Task(id)), BTN_LEFT) => asks.push(Ask::Focus(id)),
+                    (Some(Part::Task(id) | Part::CloseTask(id)), BTN_MIDDLE)
+                    | (Some(Part::CloseTask(id)), BTN_LEFT) => asks.push(Ask::Close(id)),
+                    (Some(Part::Float), BTN_LEFT) => asks.extend(focused.map(Ask::Float)),
+                    (Some(Part::Fullscreen), BTN_LEFT) => asks.extend(focused.map(Ask::Fullscreen)),
+                    (Some(Part::Close), BTN_LEFT) => asks.extend(focused.map(Ask::Close)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn menu_pointer(&mut self, c: &mut Client, p: Pointer, asks: &mut Vec<Ask>) {
+        let Some(m) = self.menu.as_mut() else {
+            return;
+        };
+        match p {
+            Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
+                let hover = m.menu.hit(x as i32, y as i32);
+                if hover != m.menu.hover {
+                    m.menu.hover = hover;
+                    if let Some(h) = hover {
+                        m.menu.selected = h;
+                    }
+                    m.surface.dirty = true;
+                }
+            }
+            Pointer::Leave => {
+                if m.menu.hover.take().is_some() {
+                    m.surface.dirty = true;
+                }
+            }
+            Pointer::Button {
+                button: BTN_LEFT,
+                down: true,
+            } => {
+                if let Some(pick) = m.menu.hover.and_then(|i| m.menu.pick(i)) {
+                    asks.push(Ask::Open(pick));
+                    self.close_menu(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Draws what is stale into the surfaces that can take a frame.
+    pub fn draw(&mut self, c: &mut Client) {
+        let theme = self.theme;
+        if self.bar.dirty
+            && let Some(canvas) = self.bar.canvas.as_mut()
+            && let Some(frame) = c.window_frame(self.bar.id)
+        {
+            self.model.draw(canvas, &theme);
+            widen(canvas.pixels(), frame);
+            if c.present(self.bar.id, 0..TV.bar_h as u32).is_ok() {
+                self.bar.dirty = false;
+            }
+        }
+        if let Some(m) = self.menu.as_mut()
+            && m.surface.dirty
+            && let Some(canvas) = m.surface.canvas.as_mut()
+            && let Some(frame) = c.window_frame(m.surface.id)
+        {
+            m.menu.draw(canvas, &theme);
+            widen(canvas.pixels(), frame);
+            let h = canvas.height() as u32;
+            if c.present(m.surface.id, 0..h).is_ok() {
+                m.surface.dirty = false;
+            }
+        }
+        let _ = c.send_now();
+    }
+}
+
+/// The bar's status from the device: the clock, the battery, the network
+/// and Bluetooth, as its own top bar shows them.
+pub fn status(h24: bool) -> Status {
+    let battery = gh0st_core::battery::find(std::path::Path::new("/sys/class/power_supply"))
+        .and_then(|d| gh0st_core::battery::sample(&d))
+        .map(|r| (r.percent, r.charging));
+    Status {
+        clock: gh0st_core::rt::clock_text(h24).0,
+        battery,
+        net: gh0st_core::status::network(
+            std::path::Path::new("/sys/class/net"),
+            std::path::Path::new("/proc/net/wireless"),
+        ),
+        bluetooth: gh0st_core::status::bluetooth(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widening_keeps_the_ends_of_each_channel() {
+        let mut out = [0u32; 3];
+        widen(&[0xffff, 0x0000, 0xf800], &mut out);
+        assert_eq!(out, [0x00ff_ffff, 0, 0x00ff_0000]);
+    }
+
+    #[test]
+    fn the_status_reads_without_a_device() {
+        let s = status(true);
+        assert_eq!(s.clock.len(), 5);
+    }
+}

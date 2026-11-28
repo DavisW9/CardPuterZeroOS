@@ -429,6 +429,10 @@ pub(crate) struct Shared {
     pub clip: crate::clipboard::Clip,
     /// Whose recent list: the home folder, or a test's own.
     pub home: PathBuf,
+    /// The loop's time at this call, and whether its minutes are the test
+    /// driver's own: for [`Cx::to_next_minute`].
+    pub now: u64,
+    pub own_minutes: bool,
 }
 
 impl Shared {
@@ -450,6 +454,8 @@ impl Shared {
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp")),
+            now: 0,
+            own_minutes: false,
         }
     }
 
@@ -543,6 +549,17 @@ impl Cx<'_> {
                 .requests
                 .iter()
                 .any(|r| matches!(r, Request::Ask(..)))
+    }
+
+    /// Milliseconds until the clock's next minute: the wall clock's on a
+    /// device, the test driver's own in tests. For a page that shows the
+    /// time: [`after`](Cx::after) this, and again from its timer.
+    pub fn to_next_minute(&self) -> u64 {
+        if self.s.own_minutes {
+            return 60_000 - self.s.now % 60_000;
+        }
+        let (_, at) = gh0st_core::rt::clock_text(true);
+        at.saturating_sub(gh0st_core::rt::now_ms()).max(1)
     }
 
     /// Fires [`Page::timer`] once, `ms` from now.

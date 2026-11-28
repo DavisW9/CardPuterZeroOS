@@ -91,14 +91,16 @@ are in `docs/hardware-facts.md`.
   with the device's look: `src/sway.rs` writes sway's config from the
   palette and speaks its IPC, `src/look.rs` the GTK, editor and foot
   colours, `src/session.rs` runs sway, `src/app.rs` is the page (windows,
-  apps, keys and mouse on the TV), `src/panel.rs` a device app on a
+  apps, keys and mouse on the TV), `src/bar.rs` the TV's top bar and app
+  menu and `src/topbar.rs` them live, `src/panel.rs` a device app on a
   `gh0st-vfb` virtual panel, `src/real.rs` its TV and `src/fake.rs` a fake
   one. `examples/mockups.rs` renders its screens into `mockups/desktop`;
   `docs/desktop.md` is its guide.
 - `crates/gh0st-wayland`: our Wayland client, as `gh0st-dbus` is for D-Bus.
   The wire format with every length checked, one poll loop, and the wlroots
-  protocols the desktop uses: windows (list, focus, close, minimize,
-  maximize), a virtual keyboard and pointer, and the display's power.
+  protocols the desktop uses: windows (list, focus, close), a virtual
+  keyboard and pointer, the display's power, the lock, idle, and surfaces
+  of our own (toplevels, layer-shell, the pointer over them).
   `tests/fuzz.rs` mutates real events; `examples/windows.rs` drives a
   running compositor.
 - `crates/gh0st`: one multi-call binary. The name it runs under picks the

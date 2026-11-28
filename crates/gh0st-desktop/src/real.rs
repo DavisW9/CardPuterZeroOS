@@ -2,10 +2,12 @@
 //! through our Wayland client, and HDMI plugging through uevents. Nothing
 //! polls: the page watches the fds `fds` names.
 
+use crate::bar::{Group, Item, Pick};
 use crate::menu::Entry;
 use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
 use crate::sway;
+use crate::topbar::{self, Ask, TopBar};
 use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
 use gh0st_core::{apps, child, config, sandbox};
@@ -51,6 +53,17 @@ pub struct Real {
     scale: u32,
     /// Device apps' cgroups made this session.
     panel_stems: Vec<String>,
+    /// The bar and app menu on the TV.
+    topbar: Option<TopBar>,
+    /// Links and addresses, for the bar's network, while a session runs.
+    #[cfg(target_os = "linux")]
+    links: Option<gh0st_core::status::Watch>,
+    /// The session's look and size, for the bar.
+    palette: gh0st_ui::theme::Palette,
+    screen_h: i32,
+    h24: bool,
+    /// Stop desktop, picked in the TV's menu.
+    stop_asked: bool,
 }
 
 /// A device app on the TV: its pair, its window, its process.
@@ -266,6 +279,89 @@ impl Real {
             focused_panel: None,
             scale: 3,
             panel_stems: Vec::new(),
+            topbar: None,
+            #[cfg(target_os = "linux")]
+            links: None,
+            palette: gh0st_ui::theme::named(None),
+            screen_h: 720,
+            h24: true,
+            stop_asked: false,
+        }
+    }
+
+    /// The bar's windows and status, now.
+    fn refresh_bar(&mut self) {
+        let h24 = self.h24;
+        if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+            t.set_windows(&c.windows());
+            t.set_status(topbar::status(h24));
+            t.draw(c);
+        }
+    }
+
+    /// The app menu's rows: the desktop's apps, then the device's.
+    fn menu_groups(&self) -> Vec<Group> {
+        let desktop = crate::menu::installed(Path::new("/"))
+            .into_iter()
+            .map(|e| Item {
+                label: e.label.into(),
+                icon: crate::menu::icon_for("", e.program).into(),
+                pick: Pick::Desktop(e.id),
+            })
+            .collect();
+        let device = self
+            .apps
+            .iter()
+            .map(|a| Item {
+                label: a.entry.name.clone(),
+                icon: match &a.icon {
+                    apps::IconRef::Symbol(s) => s.clone(),
+                    _ => "monitor".into(),
+                },
+                pick: Pick::Device(a.file.clone()),
+            })
+            .collect();
+        vec![
+            Group {
+                title: "Desktop",
+                items: desktop,
+            },
+            Group {
+                title: "Device",
+                items: device,
+            },
+        ]
+    }
+
+    /// Does what the bar or the menu asked.
+    fn ask(&mut self, a: Ask) {
+        match a {
+            Ask::Menu => {
+                let groups = self.menu_groups();
+                if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+                    t.toggle_menu(c, groups);
+                }
+            }
+            Ask::Focus(id) => self.with_client(|c| c.activate(id)),
+            Ask::Close(id) => self.with_client(|c| c.close(id)),
+            Ask::Float(id) => self.on_window(id, "floating toggle"),
+            Ask::Fullscreen(id) => self.on_window(id, "fullscreen toggle"),
+            Ask::Open(Pick::Desktop(id)) => {
+                let app = crate::menu::installed(Path::new("/"))
+                    .into_iter()
+                    .find(|e| e.id == id);
+                if let Some(app) = app
+                    && let Err(e) = self.launch(&app)
+                {
+                    self.error = Some(e);
+                }
+            }
+            Ask::Open(Pick::Device(file)) => {
+                if let Err(e) = self.launch_device(&file) {
+                    self.error = Some(e);
+                }
+            }
+            Ask::Open(Pick::Stop) => self.stop_asked = true,
         }
     }
 
@@ -343,6 +439,24 @@ impl Real {
             Ok(c) => {
                 self.client = Some(c);
                 self.ipc = ipc.and_then(|p| sway::Ipc::connect(&p).ok());
+                if let Some(i) = &mut self.ipc
+                    && i.watch_bindings().is_err()
+                {
+                    self.ipc = None;
+                }
+                let s = Settings::read(&paths.config);
+                self.palette = s.palette;
+                self.h24 = gh0st_core::config::Config::load(&paths.config).clock_24h();
+                let theme = gh0st_ui::theme::Theme::new(self.palette);
+                let screen_h = self.screen_h;
+                self.topbar = self
+                    .client
+                    .as_mut()
+                    .and_then(|c| TopBar::open(c, theme, screen_h));
+                #[cfg(target_os = "linux")]
+                {
+                    self.links = gh0st_core::status::Watch::links().ok();
+                }
                 self.display = Some(name);
                 self.dir = None;
                 // Just started: in use until idle for the panel's dark time.
@@ -380,6 +494,7 @@ impl Real {
             Some(Err(_)) => {
                 self.client = None;
                 self.ipc = None;
+                self.topbar = None;
                 self.active = false;
                 self.panels.clear();
                 self.focused_panel = None;
@@ -387,7 +502,14 @@ impl Real {
             }
         };
         let mut shown = false;
+        let mut asks = Vec::new();
         for ch in changes {
+            if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut())
+                && let Some(a) = t.change(c, &ch)
+            {
+                asks.extend(a);
+                continue;
+            }
             match ch {
                 Change::Idle(idle) => {
                     self.active = !idle;
@@ -405,8 +527,14 @@ impl Real {
                         self.focused_panel = None;
                     }
                 }
-                // A plugged-in keyboard typing into a device app's window.
+                // Keys into the menu while it is open, or into a device
+                // app's window.
                 Change::WindowKey(code, down) => {
+                    if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut())
+                        && t.key(c, code, down, &mut asks)
+                    {
+                        continue;
+                    }
                     if let Some(p) = self
                         .focused_panel
                         .and_then(|w| self.panels.iter().find(|p| p.window == w))
@@ -414,8 +542,19 @@ impl Real {
                         p.pair.key(code, down as i32);
                     }
                 }
+                Change::Windows => {
+                    if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+                        t.set_windows(&c.windows());
+                        t.draw(c);
+                    }
+                    shown = true;
+                }
                 _ => shown = true,
             }
+        }
+        for a in asks {
+            self.ask(a);
+            shown = true;
         }
         shown
     }
@@ -485,6 +624,10 @@ impl Tv for Real {
             Mode::Fixed(w, h) => panel::scale_for(w, h),
             Mode::Auto => 3,
         };
+        self.screen_h = match mode {
+            Mode::Fixed(_, h) => h as i32,
+            Mode::Auto => 1080,
+        };
         let mut s = Settings::read(&paths.config);
         s.mode = mode;
         match session::start(&paths, &s) {
@@ -515,6 +658,11 @@ impl Tv for Real {
         self.release_keys();
         self.client = None;
         self.ipc = None;
+        self.topbar = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.links = None;
+        }
         self.active = false;
         self.dir = None;
         self.stopping = true;
@@ -549,6 +697,11 @@ impl Tv for Real {
         self.running = None;
         self.client = None;
         self.ipc = None;
+        self.topbar = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.links = None;
+        }
         self.dir = None;
         self.display = None;
         self.stopping = false;
@@ -761,6 +914,14 @@ impl Tv for Real {
         }
     }
 
+    fn tick(&mut self) {
+        self.refresh_bar();
+    }
+
+    fn take_stop(&mut self) -> bool {
+        std::mem::take(&mut self.stop_asked)
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         let mut v = Vec::new();
         #[cfg(target_os = "linux")]
@@ -776,6 +937,10 @@ impl Tv for Real {
         if let Some(i) = &self.ipc {
             v.push(i.fd());
         }
+        #[cfg(target_os = "linux")]
+        if let Some(l) = &self.links {
+            v.push(l.fd());
+        }
         v.extend(self.panels.iter().map(|p| p.pair.fd()));
         v
     }
@@ -788,7 +953,17 @@ impl Tv for Real {
             u.drain();
             let was = self.connected;
             self.connected = hdmi_connected(Path::new(DRM));
+            // A charger or the battery: the bar shows it.
+            self.refresh_bar();
             return was != self.connected;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(l) = &self.links
+            && l.fd() == fd
+        {
+            l.drain();
+            self.refresh_bar();
+            return false;
         }
         if let Some(d) = &self.dir
             && d.fd() == fd
@@ -803,9 +978,20 @@ impl Tv for Real {
         if let Some(i) = &mut self.ipc
             && i.fd() == fd
         {
-            // Replies to our commands; sway gone ends with the client.
-            if i.read().and_then(|_| i.flush()).is_err() {
-                self.ipc = None;
+            // Replies to our commands, and our keys: `nop gh0st menu`.
+            // sway gone ends with the client.
+            match i.read() {
+                Ok(words) => {
+                    if i.flush().is_err() {
+                        self.ipc = None;
+                    }
+                    for w in words {
+                        if w == "menu" {
+                            self.ask(Ask::Menu);
+                        }
+                    }
+                }
+                Err(_) => self.ipc = None,
             }
             return false;
         }

@@ -5,9 +5,18 @@
 
 use gh0st_app::Options;
 use gh0st_app::testing::Driver;
+use gh0st_core::status::Net;
 use gh0st_desktop::app::App;
+use gh0st_desktop::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task};
 use gh0st_desktop::fake::Fake;
 use gh0st_desktop::menu::APPS;
+use gh0st_ui::canvas::Canvas;
+use gh0st_ui::color::rgb;
+use gh0st_ui::geom::Rect;
+use gh0st_ui::snapshot;
+use gh0st_ui::theme::{self, Palette, TV, Theme};
+use gh0st_ui::wallpaper;
+use gh0st_ui::widgets;
 use std::path::{Path, PathBuf};
 
 const WINDOWS: &[(&str, &str)] = &[
@@ -96,11 +105,133 @@ fn save(d: &mut Driver, out: &Path, name: &str) {
     d.save(&out.join(format!("{name}.png"))).expect("png");
 }
 
+/// The TV at 720p: the wallpaper, two tiled windows as sway draws them,
+/// the bar, and with `menu` the app menu open under Apps.
+fn tv(p: &Palette, menu: bool) -> Canvas {
+    let (w, h) = (1280, 720);
+    let t = Theme::new(*p);
+    let mut c = Canvas::new(w, h);
+    if let Some(pic) = wallpaper::builtin("aurora", p, w as usize, h as usize) {
+        let px: Vec<_> = pic
+            .px
+            .iter()
+            .map(|[r, g, b]| rgb(*r as u8, *g as u8, *b as u8))
+            .collect();
+        c.blit565(0, 0, w, h, w as usize, &px);
+    }
+    let title_h = 24;
+    for (i, (_, title)) in WINDOWS.iter().take(2).enumerate() {
+        let x = i as i32 * w / 2;
+        let r = Rect::new(x, TV.bar_h, w / 2, h - TV.bar_h);
+        c.fill(r, p.bg);
+        let bar = Rect::new(x, TV.bar_h, w / 2, title_h);
+        c.fill(bar, if i == 0 { p.surface } else { p.bg });
+        c.stroke_round_rect(r, 0, if i == 0 { p.accent } else { p.border });
+        let tr = Rect::new(x + 8, TV.bar_h, w / 2 - 16, title_h);
+        widgets::text_in(
+            &mut c,
+            TV.text,
+            tr,
+            title,
+            if i == 0 { p.fg } else { p.muted },
+        );
+    }
+    let mut b = Bar::new(w);
+    b.tasks = WINDOWS
+        .iter()
+        .enumerate()
+        .map(|(i, (_, title))| Task {
+            id: 0xff00_0000 + i as u32,
+            title: title.to_string(),
+            focused: i == 0,
+            fullscreen: false,
+        })
+        .collect();
+    b.status = Status {
+        clock: "18:42".into(),
+        battery: Some((81, false)),
+        net: Net::Wifi(3),
+        bluetooth: true,
+    };
+    b.menu_open = menu;
+    b.hover = (!menu).then_some(Part::Task(0xff00_0002));
+    let mut bc = Canvas::new(w, TV.bar_h);
+    b.draw(&mut bc, &t);
+    c.blit565(0, 0, w, TV.bar_h, w as usize, bc.pixels());
+    if menu {
+        let desktop = APPS
+            .iter()
+            .map(|e| Item {
+                label: e.label.into(),
+                icon: gh0st_desktop::menu::icon_for("", e.program).into(),
+                pick: Pick::Desktop(e.id),
+            })
+            .collect();
+        let device = DEVICE
+            .iter()
+            .map(|(file, name)| Item {
+                label: name.to_string(),
+                icon: "monitor".into(),
+                pick: Pick::Device(file.to_string()),
+            })
+            .collect();
+        let mut m = Menu::new(
+            vec![
+                Group {
+                    title: "Desktop",
+                    items: desktop,
+                },
+                Group {
+                    title: "Device",
+                    items: device,
+                },
+            ],
+            h - TV.bar_h - 2 * TV.gap,
+        );
+        m.selected = 2;
+        let (mw, mh) = m.size();
+        let mut mc = Canvas::new(mw, mh);
+        m.draw(&mut mc, &t);
+        c.blit565(TV.gap, TV.bar_h + TV.gap, mw, mh, mw as usize, mc.pixels());
+    }
+    c
+}
+
+const DEVICE: &[(&str, &str)] = &[
+    ("settings.desktop", "Settings"),
+    ("store.desktop", "Store"),
+    ("terminal.desktop", "Terminal"),
+    ("files.desktop", "Files"),
+    ("camera.desktop", "Camera"),
+    ("recorder.desktop", "Rec"),
+    ("pixelaces.desktop", "Pixel Aces"),
+    ("pocketfish.desktop", "PocketFish"),
+    ("keyboard.desktop", "Keyboard"),
+    ("text.desktop", "Text"),
+];
+
 fn main() {
     let out = PathBuf::from("mockups/desktop");
     std::fs::create_dir_all(&out).expect("mockups dir");
     each_scene(|name, d| save(d, &out, name));
+    let p = theme::named(None);
+    for (name, menu) in [("10-tv-bar", false), ("11-tv-menu", true)] {
+        snapshot::write_png(&tv(&p, menu), &out.join(format!("{name}.png")), 1).expect("png");
+    }
     println!("wrote {}", out.display());
+}
+
+/// The TV's bar and menu, in every palette, under the design lint.
+#[test]
+fn the_tv_keeps_the_design_rules() {
+    gh0st_ui::lint::start();
+    for p in theme::PALETTES {
+        tv(p, true);
+        tv(p, false);
+    }
+    let found = gh0st_ui::lint::take();
+    gh0st_ui::lint::stop();
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 /// The mockups are the fixtures: every scene, in every palette, under the

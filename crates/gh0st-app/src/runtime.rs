@@ -304,6 +304,7 @@ impl Runtime {
     /// The test driver's virtual time: the clock ticks on its minutes.
     pub(crate) fn own_time(&mut self) {
         self.bar.own_minutes = true;
+        self.s.own_minutes = true;
     }
 
     /// Under `--sim` and in tests: no battery, as in the shell.
@@ -430,6 +431,7 @@ impl Runtime {
         let Some(page) = self.stack.get_mut(i) else {
             return;
         };
+        self.s.now = now;
         f(page.as_mut(), &mut Cx { s: &mut self.s });
         self.apply(i, now);
     }

@@ -575,3 +575,200 @@ fn a_window_of_ours_draws_in_two_buffers_and_hears_its_keys() {
     c.close_window(id).unwrap();
     assert!(c.window_frame(id).is_none());
 }
+
+fn with_layers() -> (Client, Fake, Bound) {
+    let mut globals = ALL.to_vec();
+    globals.extend([
+        ("wl_compositor", 6),
+        ("wl_shm", 1),
+        ("xdg_wm_base", 5),
+        ("zwlr_layer_shell_v1", 4),
+        ("wp_cursor_shape_manager_v1", 1),
+        ("wp_viewporter", 1),
+        ("wp_single_pixel_buffer_manager_v1", 1),
+    ]);
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let c = Client::start(conn).unwrap();
+    let (f, b) = server.join().unwrap();
+    (c, f, b)
+}
+
+#[test]
+fn a_layer_surface_gets_buffers_at_the_size_it_is_given() {
+    let (mut c, mut f, b) = with_layers();
+    assert!(c.can_make_layers() && c.can_catch());
+    let ls = b.by_iface[window::LAYER_SHELL].0;
+    let spec = LayerSpec {
+        namespace: "gh0st-bar",
+        layer: Layer::Top,
+        anchor: anchor::TOP | anchor::LEFT | anchor::RIGHT,
+        width: 0,
+        height: 32,
+        exclusive: 32,
+        margin: [0; 4],
+        keys: Keys::None,
+    };
+    let id = c.open_layer(&spec).unwrap();
+    assert!(c.window_frame(id).is_none(), "no buffers before configure");
+    c.dispatch().unwrap();
+    f.read(); // seat.get_keyboard
+    let surface = Args::new(&f.read().body).uint().unwrap();
+    let m = f.read();
+    assert_eq!(m.object, ls);
+    let mut a = Args::new(&m.body);
+    assert_eq!(a.uint().unwrap(), id);
+    assert_eq!(a.uint().unwrap(), surface);
+    assert_eq!(a.uint().unwrap(), 0, "no output: the one in use");
+    assert_eq!(a.uint().unwrap(), Layer::Top as u32);
+    assert_eq!(a.string().unwrap().as_deref(), Some("gh0st-bar"));
+    let size = f.read();
+    let mut a = Args::new(&size.body);
+    assert_eq!((a.uint().unwrap(), a.uint().unwrap()), (0, 32));
+    for _ in 0..5 {
+        f.read(); // anchor, zone, margin, keyboard, commit
+    }
+
+    f.send(Writer::new(id, 0).uint(5).uint(1280).uint(32));
+    assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
+    let ack = f.read();
+    assert_eq!((ack.object, ack.opcode), (id, 6));
+    let pool = f.read();
+    let mut a = Args::new(&pool.body);
+    a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), 1280 * 32 * 4 * 2);
+    f.read();
+    f.read();
+    assert_eq!(c.surface_size(id), Some((1280, 32)));
+    assert_eq!(c.window_frame(id).unwrap().len(), 1280 * 32);
+
+    // The same size again: acked, nothing new.
+    f.send(Writer::new(id, 0).uint(6).uint(1280).uint(32));
+    assert_eq!(settle(&mut c), vec![]);
+    // A new size: new buffers, ready again.
+    f.send(Writer::new(id, 0).uint(7).uint(1920).uint(32));
+    assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
+    assert_eq!(c.window_frame(id).unwrap().len(), 1920 * 32);
+
+    f.send(Writer::new(id, 1));
+    assert_eq!(settle(&mut c), vec![Change::WindowClosed(id)]);
+    c.close_window(id).unwrap();
+    assert_eq!(c.surface_size(id), None);
+}
+
+#[test]
+fn the_catcher_is_one_clear_pixel_stretched_over_the_screen() {
+    let (mut c, mut f, b) = with_layers();
+    let vp = b.by_iface[window::VIEWPORTER].0;
+    let sp = b.by_iface[window::SINGLE_PIXEL].0;
+    let id = c.open_catcher("gh0st-catch").unwrap();
+    c.dispatch().unwrap();
+    let surface = Args::new(&f.read().body).uint().unwrap();
+    let m = f.read();
+    let mut a = Args::new(&m.body);
+    a.uint().unwrap();
+    a.uint().unwrap();
+    a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), Layer::Overlay as u32);
+    let mut viewport = 0;
+    let mut pixel = 0;
+    loop {
+        let m = f.read();
+        if m.object == vp {
+            viewport = Args::new(&m.body).uint().unwrap();
+        } else if m.object == sp {
+            let mut a = Args::new(&m.body);
+            pixel = a.uint().unwrap();
+            let rgba: Vec<u32> = (0..4).map(|_| a.uint().unwrap()).collect();
+            assert_eq!(rgba, [0, 0, 0, 0], "clear");
+        } else if (m.object, m.opcode) == (surface, 6) {
+            break;
+        }
+    }
+    assert!(viewport != 0 && pixel != 0);
+    f.send(Writer::new(id, 0).uint(1).uint(1280).uint(720));
+    assert_eq!(settle(&mut c), vec![]);
+    f.read(); // ack
+    let attach = f.read();
+    assert_eq!((attach.object, attach.opcode), (surface, 1));
+    assert_eq!(Args::new(&attach.body).uint().unwrap(), pixel);
+    let dest = f.read();
+    assert_eq!((dest.object, dest.opcode), (viewport, 2));
+    let mut a = Args::new(&dest.body);
+    assert_eq!((a.int().unwrap(), a.int().unwrap()), (1280, 720));
+    assert!(c.window_frame(id).is_none(), "nothing of ours to draw");
+}
+
+#[test]
+fn the_pointer_over_our_surfaces_comes_with_an_arrow() {
+    let (mut c, mut f, b) = with_layers();
+    let seat = b.by_iface["wl_seat"].0;
+    let shapes = b.by_iface[window::CURSOR_SHAPE].0;
+    let spec = LayerSpec {
+        namespace: "gh0st-bar",
+        layer: Layer::Top,
+        anchor: anchor::TOP,
+        width: 100,
+        height: 20,
+        exclusive: 0,
+        margin: [0; 4],
+        keys: Keys::OnDemand,
+    };
+    let id = c.open_layer(&spec).unwrap();
+    c.dispatch().unwrap();
+    f.read(); // get_keyboard
+    let surface = Args::new(&f.read().body).uint().unwrap();
+    // The seat gains a pointer.
+    f.send(Writer::new(seat, 0).uint(3));
+    settle(&mut c);
+    let ptr = loop {
+        let m = f.read();
+        if (m.object, m.opcode) == (seat, 0) {
+            break Args::new(&m.body).uint().unwrap();
+        }
+    };
+    let m = f.read();
+    assert_eq!(m.object, shapes);
+    let mut a = Args::new(&m.body);
+    let device = a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), ptr);
+
+    let fx = |v: f64| (v * 256.0) as i32;
+    f.send(
+        Writer::new(ptr, 0)
+            .uint(9)
+            .uint(surface)
+            .int(fx(10.5))
+            .int(fx(4.0)),
+    );
+    f.send(Writer::new(ptr, 2).uint(0).int(fx(12.0)).int(fx(5.0)));
+    f.send(Writer::new(ptr, 3).uint(10).uint(0).uint(0x110).uint(1));
+    f.send(Writer::new(ptr, 4).uint(0).uint(0).int(fx(15.0)));
+    f.send(Writer::new(ptr, 4).uint(0).uint(1).int(fx(15.0)));
+    f.send(Writer::new(ptr, 1).uint(11).uint(surface));
+    // Off our surfaces: nothing.
+    f.send(Writer::new(ptr, 2).uint(0).int(0).int(0));
+    assert_eq!(
+        settle(&mut c),
+        vec![
+            Change::Pointer(id, Pointer::Enter { x: 10.5, y: 4.0 }),
+            Change::Pointer(id, Pointer::Motion { x: 12.0, y: 5.0 }),
+            Change::Pointer(
+                id,
+                Pointer::Button {
+                    button: 0x110,
+                    down: true
+                }
+            ),
+            Change::Pointer(id, Pointer::Scroll(15.0)),
+            Change::Pointer(id, Pointer::Leave),
+        ]
+    );
+    let shape = f.read();
+    assert_eq!((shape.object, shape.opcode), (device, 1));
+    let mut a = Args::new(&shape.body);
+    assert_eq!((a.uint().unwrap(), a.uint().unwrap()), (9, 1));
+}
