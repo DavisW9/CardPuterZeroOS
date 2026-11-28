@@ -1,8 +1,9 @@
-use gh0st_desktop::{look, menu, session};
+use gh0st_desktop::{app, look, menu, real, session};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: gh0st-desktop session      run the desktop on HDMI until it ends
+const USAGE: &str = "usage: gh0st-desktop              the Desktop app
+       gh0st-desktop session      run the desktop on HDMI until it ends
        gh0st-desktop look DIR     write the look for the current palette into DIR";
 
 fn main() -> ExitCode {
@@ -13,6 +14,13 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        [] | ["--sim", _] => {
+            // Esc belongs to the TV, so the app closes from its menu.
+            gh0st_app::run_with(
+                app::App::new(Box::new(real::Real::new())),
+                gh0st_app::Options { closable: false },
+            )
+        }
         ["session"] => {
             let paths = match session::Paths::from_env() {
                 Ok(p) => p,

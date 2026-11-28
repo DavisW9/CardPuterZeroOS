@@ -61,6 +61,8 @@ impl Fake {
 struct Bound {
     by_iface: HashMap<String, (u32, u32)>,
     powers: Vec<(u32, u32)>,
+    /// Every other request before the second sync.
+    others: Vec<Message>,
 }
 
 /// The server side of connecting: globals, then the binds. Returns what the
@@ -87,10 +89,12 @@ fn serve_setup(f: &mut Fake, globals: &[(&str, u32)]) -> (u32, Bound) {
             let version = a.uint().unwrap();
             let id = a.uint().unwrap();
             b.by_iface.insert(iface, (id, version));
-        } else {
+        } else if b.by_iface.get(POWER_MANAGER).map(|x| x.0) == Some(m.object) {
             let p = a.uint().unwrap();
             let output = a.uint().unwrap();
             b.powers.push((p, output));
+        } else {
+            b.others.push(m);
         }
     }
 }
@@ -298,4 +302,77 @@ fn long_titles_are_cut_on_a_char_boundary() {
     let t = cut(s);
     assert!(t.len() <= MAX_TEXT);
     assert!(t.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn types_with_modifiers_and_lets_go_of_everything() {
+    let mut globals = ALL.to_vec();
+    globals.push(("zwp_virtual_keyboard_manager_v1", 1));
+    globals.push(("zwlr_virtual_pointer_manager_v1", 2));
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    assert!(c.can_type() && c.can_point());
+    let seat = b.by_iface[SEAT].0;
+    let vk = b.by_iface[VIRTUAL_KEYBOARD].0;
+    // create_virtual_keyboard(seat, id), then its keymap.
+    let create = b.others.iter().find(|m| m.object == vk).unwrap();
+    let mut a = Args::new(&create.body);
+    assert_eq!(a.uint().unwrap(), seat);
+    let kbd = a.uint().unwrap();
+    let keymap = b.others.iter().find(|m| m.object == kbd).unwrap();
+    assert_eq!(keymap.opcode, 0);
+    let mut a = Args::new(&keymap.body);
+    assert_eq!(a.uint().unwrap(), 1, "XKB v1 text");
+    assert_eq!(a.uint().unwrap() as usize, KEYMAP.len());
+    assert!(KEYMAP.ends_with('\0'));
+
+    // Shift, A, release Shift: modifiers follow Shift only.
+    c.key(42, true).unwrap();
+    c.key(30, true).unwrap();
+    c.key(30, true).unwrap(); // held already: nothing
+    c.key(42, false).unwrap();
+    c.release_keys().unwrap();
+    c.dispatch().unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let m = f.read();
+        assert_eq!(m.object, kbd);
+        let mut a = Args::new(&m.body);
+        match m.opcode {
+            1 => {
+                a.uint().unwrap();
+                seen.push(format!("key {} {}", a.uint().unwrap(), a.uint().unwrap()));
+            }
+            2 => seen.push(format!("mods {}", a.uint().unwrap())),
+            o => panic!("opcode {o}"),
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            "key 42 1", "mods 1", "key 30 1", "key 42 0", "mods 0", "key 30 0"
+        ]
+    );
+    assert!(c.held_keys().is_empty());
+}
+
+#[test]
+fn no_virtual_keyboard_means_no_typing() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || serve_setup(&mut f, ALL).1);
+    let mut c = Client::start(conn).unwrap();
+    server.join().unwrap();
+    assert!(!c.can_type());
+    assert!(matches!(c.key(30, true), Err(Error::Missing(_))));
+}
+
+#[test]
+fn fixed_is_24_8() {
+    assert_eq!(fixed(1.0), 256);
+    assert_eq!(fixed(-0.5), -128);
 }

@@ -293,8 +293,10 @@ dependencies = [
 name = "gh0st-desktop"
 version = "0.5.1"
 dependencies = [
+ "gh0st-app",
  "gh0st-core",
  "gh0st-ui",
+ "gh0st-wayland",
  "libc",
 ]
 

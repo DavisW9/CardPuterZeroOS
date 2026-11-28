@@ -97,9 +97,20 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// labwc's autostart: the mode, then the backdrop.
-pub fn autostart(mode: Mode, backdrop: &Backdrop) -> String {
+/// The file autostart writes the display's socket name into, for the
+/// Desktop app to connect to.
+pub const DISPLAY_FILE: &str = "display";
+
+/// labwc's autostart: where to connect, the mode, then the backdrop.
+pub fn autostart(run: &Path, mode: Mode, backdrop: &Backdrop) -> String {
     let mut s = String::from("# Written by gh0st-desktop at each start.\n");
+    let file = run.join(DISPLAY_FILE);
+    let tmp = run.join(format!("{DISPLAY_FILE}.new"));
+    s.push_str(&format!(
+        "printf '%s' \"$WAYLAND_DISPLAY\" > {tmp} && mv {tmp} {file}\n",
+        tmp = quote(&tmp.to_string_lossy()),
+        file = quote(&file.to_string_lossy()),
+    ));
     if let Mode::Fixed(w, h) = mode {
         s.push_str(&format!(
             "out=$(wlr-randr 2>/dev/null | awk '/^[^ ]/ {{print $1; exit}}')\n\
@@ -233,7 +244,10 @@ pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
         std::fs::write(p, f.body)?;
     }
     let bd = backdrop(paths, s);
-    std::fs::write(paths.run.join("labwc/autostart"), autostart(s.mode, &bd))?;
+    std::fs::write(
+        paths.run.join("labwc/autostart"),
+        autostart(&paths.run, s.mode, &bd),
+    )?;
     let keyfile = paths.home.join(".config/glib-2.0/settings/keyfile");
     let old = std::fs::read_to_string(&keyfile).unwrap_or_default();
     let new = look::merge_keyfile(
@@ -257,14 +271,20 @@ pub fn prepare(paths: &Paths, s: &Settings) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs a session until labwc exits or a signal asks it to end, then ends
-/// everything it started. Returns labwc's exit code.
-pub fn run(paths: &Paths) -> io::Result<i32> {
-    let s = Settings::read(&paths.config);
-    prepare(paths, &s)?;
-    let signals = Signals::install(&[libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGCHLD])?;
+/// A running labwc and the lock that keeps a second one from starting.
+pub struct Running {
+    pub child: std::process::Child,
+    pub pid: libc::pid_t,
+    _lock: std::fs::File,
+}
+
+/// Takes the session lock, writes the look and starts labwc in its own
+/// group. Fails if a session already runs.
+pub fn start(paths: &Paths, s: &Settings) -> io::Result<Running> {
+    let lock = lock(paths)?;
+    prepare(paths, s)?;
     // Orphans of the session (swaybg, apps labwc started) come back to us,
-    // so their exit wakes the loop and none outlives the session.
+    // so none outlives the session.
     gh0st_core::child::become_subreaper();
     let base_data = std::env::var("XDG_DATA_DIRS").ok();
     let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
@@ -287,8 +307,44 @@ pub fn run(paths: &Paths) -> io::Result<i32> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn()?;
-    let labwc = child.id() as libc::pid_t;
+    let child = cmd.spawn()?;
+    let pid = child.id() as libc::pid_t;
+    Ok(Running {
+        child,
+        pid,
+        _lock: lock,
+    })
+}
+
+/// `$XDG_RUNTIME_DIR/gh0st-desktop.lock`, held for the session's life.
+fn lock(paths: &Paths) -> io::Result<std::fs::File> {
+    let dir = paths.run.parent().unwrap_or(Path::new("/tmp"));
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("gh0st-desktop.lock"))?;
+    use std::os::fd::AsRawFd;
+    // SAFETY: flock on a file we just opened.
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = io::Error::last_os_error();
+        return Err(if e.kind() == io::ErrorKind::WouldBlock {
+            io::Error::other("a desktop session already runs")
+        } else {
+            e
+        });
+    }
+    Ok(f)
+}
+
+/// Runs a session until labwc exits or a signal asks it to end, then ends
+/// everything it started. Returns labwc's exit code.
+pub fn run(paths: &Paths) -> io::Result<i32> {
+    let s = Settings::read(&paths.config);
+    let signals = Signals::install(&[libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGCHLD])?;
+    let running = start(paths, &s)?;
+    let mut child = running.child;
+    let labwc = running.pid;
     let now = gh0st_core::rt::now_ms;
     let mut code = None;
     let mut deadline: Option<u64> = None;
@@ -343,13 +399,13 @@ pub fn run(paths: &Paths) -> io::Result<i32> {
     Ok(code.unwrap_or(1))
 }
 
-fn signal_group(pgid: libc::pid_t, sig: libc::c_int) {
+pub fn signal_group(pgid: libc::pid_t, sig: libc::c_int) {
     // SAFETY: signalling the group we started.
     unsafe { libc::kill(-pgid, sig) };
 }
 
 /// Our direct children: labwc, and once orphaned, what it started.
-fn children() -> Vec<libc::pid_t> {
+pub fn children() -> Vec<libc::pid_t> {
     let me = std::process::id();
     std::fs::read_to_string(format!("/proc/{me}/task/{me}/children"))
         .unwrap_or_default()
@@ -358,7 +414,7 @@ fn children() -> Vec<libc::pid_t> {
         .collect()
 }
 
-fn signal_all(sig: libc::c_int) {
+pub fn signal_all(sig: libc::c_int) {
     for pid in children() {
         // SAFETY: signalling our own child; SIGCONT lets a stopped one act.
         unsafe {
@@ -404,13 +460,16 @@ mod tests {
 
     #[test]
     fn autostart_sets_the_mode_and_quotes_the_picture() {
+        let run = Path::new("/run/user/1000/gh0st-desktop");
         let a = autostart(
+            run,
             Mode::Fixed(1280, 720),
             &Backdrop::Picture("/h/it's.png".into()),
         );
+        assert!(a.contains("> '/run/user/1000/gh0st-desktop/display.new' && mv"));
         assert!(a.contains("--mode 1280x720"));
         assert!(a.contains("swaybg -m fill -i '/h/it'\\''s.png'"));
-        let b = autostart(Mode::Auto, &Backdrop::Colour(0));
+        let b = autostart(run, Mode::Auto, &Backdrop::Colour(0));
         assert!(!b.contains("wlr-randr"));
         assert!(b.contains("swaybg -c '#000000'"));
     }

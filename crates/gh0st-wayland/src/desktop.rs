@@ -23,6 +23,35 @@ const TOPLEVEL_MANAGER: &str = "zwlr_foreign_toplevel_manager_v1";
 const POWER_MANAGER: &str = "zwlr_output_power_manager_v1";
 const SEAT: &str = "wl_seat";
 const OUTPUT: &str = "wl_output";
+const VIRTUAL_KEYBOARD: &str = "zwp_virtual_keyboard_manager_v1";
+const VIRTUAL_POINTER: &str = "zwlr_virtual_pointer_manager_v1";
+
+/// The keyboard the Desktop app types with: US on evdev codes. The
+/// device's own layers (Fn, Sym) are the kernel driver's, so its codes come
+/// here final. NUL-terminated, as the compositor reads it.
+pub const KEYMAP: &str = "xkb_keymap {\n\
+    xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n\
+    xkb_types { include \"complete\" };\n\
+    xkb_compat { include \"complete\" };\n\
+    xkb_symbols { include \"pc+us+inet(evdev)\" };\n\
+};\n\0";
+
+/// XKB's modifier bits in the `complete` types: Shift, Control, Mod1 (Alt),
+/// Mod4 (Super).
+fn modifier_bit(code: u32) -> u32 {
+    match code {
+        42 | 54 => 1,
+        29 | 97 => 1 << 2,
+        56 | 100 => 1 << 3,
+        125 | 126 => 1 << 6,
+        _ => 0,
+    }
+}
+
+/// Pointer buttons, as Linux names them.
+pub const BTN_LEFT: u32 = 0x110;
+pub const BTN_RIGHT: u32 = 0x111;
+pub const BTN_MIDDLE: u32 = 0x112;
 
 /// A window's handle, unique while the window is open.
 pub type WindowId = u32;
@@ -60,6 +89,9 @@ enum Kind {
     Output,
     PowerManager,
     Power,
+    Keyboard,
+    Pointer,
+    Bound,
 }
 
 struct Global {
@@ -93,6 +125,12 @@ pub struct Client {
     slots: Vec<Slot>,
     done_syncs: Vec<u32>,
     setup: bool,
+    keyboard: Option<u32>,
+    pointer: Option<u32>,
+    /// Keys the virtual keyboard holds down.
+    held: Vec<u32>,
+    mods: u32,
+    epoch: Instant,
 }
 
 impl Client {
@@ -116,6 +154,11 @@ impl Client {
             slots: Vec::new(),
             done_syncs: Vec::new(),
             setup: true,
+            keyboard: None,
+            pointer: None,
+            held: Vec::new(),
+            mods: 0,
+            epoch: Instant::now(),
         };
         let registry = c.new_id(Kind::Registry);
         c.send(Writer::new(DISPLAY, 1).uint(registry))?;
@@ -150,6 +193,26 @@ impl Client {
         for name in outputs {
             c.add_output(registry, name)?;
         }
+        if let Some(seat) = c.seat {
+            if let Some((name, _)) = wanted(&c, VIRTUAL_KEYBOARD) {
+                let m = c.bind(registry, name, VIRTUAL_KEYBOARD, 1, Kind::Bound)?;
+                let k = c.new_id(Kind::Keyboard);
+                c.send(Writer::new(m, 0).uint(seat).uint(k))?;
+                let fd = crate::conn::sealed_file(KEYMAP.as_bytes())?;
+                let msg = Writer::new(k, 0)
+                    .uint(1)
+                    .uint(KEYMAP.len() as u32)
+                    .finish()?;
+                c.conn.queue_with_fd(msg, fd);
+                c.keyboard = Some(k);
+            }
+            if let Some((name, _)) = wanted(&c, VIRTUAL_POINTER) {
+                let m = c.bind(registry, name, VIRTUAL_POINTER, 1, Kind::Bound)?;
+                let p = c.new_id(Kind::Pointer);
+                c.send(Writer::new(m, 0).uint(seat).uint(p))?;
+                c.pointer = Some(p);
+            }
+        }
         c.roundtrip()?;
         c.setup = false;
         Ok(c)
@@ -171,6 +234,96 @@ impl Client {
             .filter(|s| s.ready)
             .map(|s| s.shown.clone())
             .collect()
+    }
+
+    /// Every global the compositor offers: interface and version.
+    pub fn globals(&self) -> Vec<(String, u32)> {
+        self.globals
+            .iter()
+            .map(|g| (g.interface.clone(), g.version))
+            .collect()
+    }
+
+    /// Whether the app can type and point into the session.
+    pub fn can_type(&self) -> bool {
+        self.keyboard.is_some()
+    }
+
+    pub fn can_point(&self) -> bool {
+        self.pointer.is_some()
+    }
+
+    fn now(&self) -> u32 {
+        self.epoch.elapsed().as_millis() as u32
+    }
+
+    /// Presses or releases a key by its Linux code, as the focused window
+    /// sees it. Shift, Ctrl, Alt and Super carry over to the keys after.
+    pub fn key(&mut self, code: u16, down: bool) -> Result<()> {
+        let k = self.keyboard.ok_or(Error::Missing(VIRTUAL_KEYBOARD))?;
+        let code = code as u32;
+        let held = self.held.contains(&code);
+        if down == held {
+            return Ok(());
+        }
+        if down {
+            self.held.push(code);
+        } else {
+            self.held.retain(|&h| h != code);
+        }
+        let t = self.now();
+        self.send(Writer::new(k, 1).uint(t).uint(code).uint(down as u32))?;
+        let mods = self.held.iter().fold(0, |m, &c| m | modifier_bit(c));
+        if mods != self.mods {
+            self.mods = mods;
+            self.send(Writer::new(k, 2).uint(mods).uint(0).uint(0).uint(0))?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of every key: the app went behind, or its page was covered.
+    pub fn release_keys(&mut self) -> Result<()> {
+        for code in self.held.clone() {
+            self.key(code as u16, false)?;
+        }
+        Ok(())
+    }
+
+    /// Keys held down now, by code.
+    pub fn held_keys(&self) -> &[u32] {
+        &self.held
+    }
+
+    /// Moves the pointer by surface pixels.
+    pub fn pointer_move(&mut self, dx: f64, dy: f64) -> Result<()> {
+        let p = self.pointer.ok_or(Error::Missing(VIRTUAL_POINTER))?;
+        let t = self.now();
+        self.send(Writer::new(p, 0).uint(t).int(fixed(dx)).int(fixed(dy)))?;
+        self.send(Writer::new(p, 4))
+    }
+
+    pub fn pointer_button(&mut self, button: u32, down: bool) -> Result<()> {
+        let p = self.pointer.ok_or(Error::Missing(VIRTUAL_POINTER))?;
+        let t = self.now();
+        self.send(Writer::new(p, 2).uint(t).uint(button).uint(down as u32))?;
+        self.send(Writer::new(p, 4))
+    }
+
+    /// Scrolls by wheel notches: positive is down, or right.
+    pub fn pointer_scroll(&mut self, horizontal: bool, notches: i32) -> Result<()> {
+        let p = self.pointer.ok_or(Error::Missing(VIRTUAL_POINTER))?;
+        let t = self.now();
+        let axis = horizontal as u32;
+        // A wheel notch is 15 surface units, as libinput reports one.
+        self.send(Writer::new(p, 5).uint(0))?;
+        self.send(
+            Writer::new(p, 7)
+                .uint(t)
+                .uint(axis)
+                .int(fixed(15.0 * notches as f64))
+                .int(notches),
+        )?;
+        self.send(Writer::new(p, 4))
     }
 
     /// Whether the display can be turned off and on.
@@ -483,6 +636,11 @@ impl Client {
             _ => Ok(None),
         }
     }
+}
+
+/// wl_fixed: 24.8.
+fn fixed(v: f64) -> i32 {
+    (v * 256.0).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
 fn cut(mut s: String) -> String {

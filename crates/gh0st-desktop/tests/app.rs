@@ -1,0 +1,141 @@
+//! The Desktop app's page over a fake TV: what each key sends.
+
+use gh0st_app::Options;
+use gh0st_app::testing::Driver;
+use gh0st_desktop::app::App;
+use gh0st_desktop::fake::{Fake, Log};
+use gh0st_desktop::menu::APPS;
+
+fn drive(fake: Fake) -> (Driver, Log) {
+    let log = fake.log.clone();
+    let mut d = Driver::with(
+        App::with_apps(Box::new(fake), APPS.to_vec()),
+        Options { closable: false },
+    );
+    // A list learns its rows when drawn.
+    d.wait(50);
+    (d, log)
+}
+
+fn running() -> (Driver, Log) {
+    drive(Fake::running(&[("foot", "foot"), ("mousepad", "Notes")]))
+}
+
+/// The log since the last call.
+fn take(log: &Log) -> Vec<String> {
+    std::mem::take(&mut *log.borrow_mut())
+}
+
+#[test]
+fn enter_starts_the_desktop() {
+    let (mut d, log) = drive(Fake::new());
+    d.keys("enter");
+    assert_eq!(take(&log), ["start Fixed(1280, 720)"]);
+    assert_eq!(d.status().as_deref(), Some("TV"));
+}
+
+#[test]
+fn unplugged_says_so_and_enter_does_nothing() {
+    let (mut d, log) = drive(Fake::unplugged());
+    d.keys("enter");
+    assert!(take(&log).is_empty());
+}
+
+#[test]
+fn enter_on_a_window_focuses_it_and_sends_keys_there() {
+    let (mut d, log) = running();
+    d.keys("x\nenter");
+    assert_eq!(take(&log), ["focus ff000001"]);
+    assert_eq!(d.title(), "Keys on TV");
+}
+
+#[test]
+fn on_the_tv_every_key_goes_there_digits_and_esc_too() {
+    let (mut d, log) = running();
+    d.keys("7");
+    assert_eq!(d.title(), "Keys on TV");
+    take(&log);
+    d.keys("a\n4\n8\nesc");
+    assert_eq!(
+        take(&log),
+        [
+            "key 30 down",
+            "key 30 up",
+            "key 5 down",
+            "key 5 up",
+            "key 9 down",
+            "key 9 up",
+            "key 1 down",
+            "key 1 up",
+        ]
+    );
+    // Esc stayed on the TV; Fn+Tab comes back and lets go.
+    assert_eq!(d.title(), "Keys on TV");
+    d.keys("fn+tab");
+    assert_eq!(d.title(), "Desktop");
+    assert_eq!(take(&log), ["release"]);
+}
+
+#[test]
+fn modifiers_and_the_os_keys() {
+    let (mut d, log) = running();
+    d.keys("7");
+    take(&log);
+    d.keys("ctrl+c");
+    let got = take(&log);
+    assert_eq!(got.first().map(String::as_str), Some("key 29 down"));
+    assert!(got.contains(&"key 46 down".to_string()));
+    // Fn is the OS's: Fn+Tab took the press, and nothing else of it went.
+    d.keys("fn+tab");
+    assert!(
+        take(&log)
+            .iter()
+            .all(|l| !l.contains("464") && !l.contains("389"))
+    );
+}
+
+#[test]
+fn mouse_mode_moves_and_clicks() {
+    let (mut d, log) = running();
+    d.keys("7\nfn+space");
+    assert_eq!(d.title(), "Mouse on TV");
+    take(&log);
+    d.keys("f\nenter");
+    let got = take(&log);
+    assert_eq!(got[0], "move 0 -6");
+    assert_eq!(&got[1..], ["button 110 down", "button 110 up"]);
+    // Esc in mouse mode goes back to typing, not off the TV.
+    d.keys("esc");
+    assert_eq!(d.title(), "Keys on TV");
+}
+
+#[test]
+fn chips_open_apps_and_close_a_window() {
+    let (mut d, log) = running();
+    d.keys("6");
+    assert_eq!(take(&log), ["close ff000000"]);
+    d.keys("5");
+    d.wait(50);
+    assert_eq!(d.title(), "Apps");
+    d.keys("enter");
+    assert_eq!(take(&log), ["launch Terminal"]);
+    assert_eq!(d.title(), "Keys on TV");
+}
+
+#[test]
+fn going_behind_lets_go_of_the_keys() {
+    let (mut d, log) = running();
+    d.keys("7\ndown a");
+    take(&log);
+    d.pause();
+    assert_eq!(take(&log), ["release"]);
+    d.resume();
+    assert_eq!(d.title(), "Desktop");
+}
+
+#[test]
+fn an_idle_page_wakes_for_nothing_but_the_clock() {
+    let (mut d, _) = running();
+    d.wait(100);
+    assert!(d.idle_wakes(120_000) <= 3);
+}

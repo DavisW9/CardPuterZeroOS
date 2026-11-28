@@ -87,14 +87,19 @@ are in `docs/hardware-facts.md`.
   `src/link/fake.rs` stands in for both links. `examples/mockups.rs` renders
   its screens into `mockups/keyboard`; `docs/keyboard.md` is its guide.
 - `crates/gh0st-desktop`: the HDMI desktop, its own package outside the
-  image. labwc on card0 with the device's look: `src/look.rs` turns the
-  palette into labwc's theme, GTK, editor and foot colours, `src/session.rs`
-  runs labwc and ends what it started. `docs/desktop.md` is its guide.
+  image, and Desktop, the SDK app on the panel that runs it. labwc on card0
+  with the device's look: `src/look.rs` turns the palette into labwc's
+  theme, GTK, editor and foot colours, `src/session.rs` runs labwc,
+  `src/app.rs` is the page (windows, apps, keys and mouse on the TV),
+  `src/real.rs` its TV and `src/fake.rs` a fake one. `examples/mockups.rs`
+  renders its screens into `mockups/desktop`; `docs/desktop.md` is its
+  guide.
 - `crates/gh0st-wayland`: our Wayland client, as `gh0st-dbus` is for D-Bus.
-  The wire format with every length checked, one poll loop, and the two
-  wlroots protocols the desktop uses: windows (list, focus, close, minimize,
-  maximize) and the display's power. `tests/fuzz.rs` mutates real events;
-  `examples/windows.rs` drives a running compositor.
+  The wire format with every length checked, one poll loop, and the wlroots
+  protocols the desktop uses: windows (list, focus, close, minimize,
+  maximize), a virtual keyboard and pointer, and the display's power.
+  `tests/fuzz.rs` mutates real events; `examples/windows.rs` drives a
+  running compositor.
 - `crates/gh0st`: one multi-call binary. The name it runs under picks the
   program. `gh0st update` is the update engine and `gh0st store` the
   Store's, both run as root by systemd. `gh0st audio` parks a paused

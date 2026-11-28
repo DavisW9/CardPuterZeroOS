@@ -1,0 +1,54 @@
+//! What the Desktop app's page asks of the TV side: the session, its
+//! windows, and the keys and pointer it types with. `Real` runs labwc;
+//! `fake::Fake` stands in for tests and mockups.
+
+use crate::menu::Entry;
+use crate::session::Mode;
+pub use gh0st_wayland::{Window, WindowId};
+use std::os::fd::RawFd;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// No display on the HDMI port.
+    Unplugged,
+    /// A display, no session.
+    Off,
+    /// labwc is starting; the app connects once it says where.
+    Starting,
+    On,
+    /// Asked to end; waiting for labwc and its apps to go.
+    Stopping,
+}
+
+pub trait Tv {
+    fn phase(&self) -> Phase;
+    /// The open windows, in the order they opened.
+    fn windows(&self) -> Vec<Window>;
+    /// Why the last start or the session failed, for the page to say.
+    fn error(&self) -> Option<String>;
+    fn start(&mut self, mode: Mode);
+    /// Asks labwc and its apps to end. `exited` and `kill_rest` finish it.
+    fn stop(&mut self);
+    /// labwc's pid once started, for the page to adopt.
+    fn take_pid(&mut self) -> Option<i32>;
+    /// A child exited. True if it was labwc: the session is over.
+    fn exited(&mut self, pid: i32) -> bool;
+    /// The grace after `stop` ran out: kill what is left.
+    fn kill_rest(&mut self);
+    fn launch(&mut self, app: &Entry) -> Result<(), String>;
+    fn focus(&mut self, id: WindowId);
+    fn close(&mut self, id: WindowId);
+    fn key(&mut self, code: u16, down: bool);
+    fn release_keys(&mut self);
+    /// Whether Shift is down on the TV now.
+    fn shift_held(&self) -> bool;
+    fn pointer_move(&mut self, dx: f64, dy: f64);
+    fn pointer_button(&mut self, button: u32, down: bool);
+    fn pointer_scroll(&mut self, notches: i32);
+    /// Turns the display off or on.
+    fn set_power(&mut self, on: bool);
+    /// The fds to watch now; the page follows this after every call.
+    fn fds(&self) -> Vec<RawFd>;
+    /// `fd` is readable. True if what the page shows may have changed.
+    fn ready(&mut self, fd: RawFd) -> bool;
+}

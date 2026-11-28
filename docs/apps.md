@@ -16,7 +16,8 @@ launcher ships.
 - It reads these keys: `Name`, `Exec`, `Icon`, `Comment`, `TryExec`,
   `Terminal`, `Sysplause`, `Hidden`, `NoDisplay`, `MimeType`, `Type` (which
   must be `Application`), and our own `X-Gh0st-Background` (see Pausing)
-  and `X-Gh0st-Sandbox`, which only our own apps may use (`isolation.md`).
+  and `X-Gh0st-Sandbox` and `X-Gh0st-Closable`, which only our own apps
+  may use (`isolation.md`, Leaving).
 - `Hidden=true` drops the entry. `NoDisplay=true` keeps it off home and
   Settings > Apps, but it may still open files.
 - `Exec` follows the stock rule. It contains no `| & ; < > $ \` or backtick,
@@ -384,6 +385,9 @@ the same.
 - For an app that doesn't answer, the shell shows a banner at 1.5 s, sends
   SIGTERM to the group at 3 s, and SIGKILL 3 s later. Apps should exit
   cleanly on SIGTERM.
+- An app of ours with `X-Gh0st-Closable=false` gets neither: the Desktop
+  passes Esc on to the TV, where a long Esc is an app's. It closes from
+  the switcher.
 - The shell repaints the whole panel when the app is gone, and when it is
   paused.
 

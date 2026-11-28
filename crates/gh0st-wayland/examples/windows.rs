@@ -4,6 +4,8 @@
 //!   windows watch           print each change until the compositor goes
 //!   windows focus|close|min|max|restore ID
 //!   windows power on|off
+//!   windows type WORDS      lowercase letters, digits, space; Enter after
+//!   windows point DX DY     move the pointer
 
 use gh0st_wayland::{Change, Client, conn};
 use std::process::ExitCode;
@@ -33,6 +35,17 @@ fn main() -> ExitCode {
             Ok(())
         }
         ["watch"] => watch(&mut c),
+        ["globals"] => {
+            for (iface, v) in c.globals() {
+                println!("{iface} v{v}");
+            }
+            Ok(())
+        }
+        ["type", text] => type_text(&mut c, text),
+        ["point", dx, dy] => match (dx.parse(), dy.parse()) {
+            (Ok(x), Ok(y)) => c.pointer_move(x, y),
+            _ => Ok(()),
+        },
         ["power", "on"] => c.set_power(true),
         ["power", "off"] => c.set_power(false),
         [verb, w] if id(w).is_some() => {
@@ -105,4 +118,30 @@ fn watch(c: &mut Client) -> gh0st_wayland::Result<()> {
             }
         }
     }
+}
+
+/// Types into the focused window through the virtual keyboard.
+fn type_text(c: &mut Client, text: &str) -> gh0st_wayland::Result<()> {
+    const ROWS: [(&str, u16); 4] = [
+        ("1234567890", 2),
+        ("qwertyuiop", 16),
+        ("asdfghjkl", 30),
+        ("zxcvbnm", 44),
+    ];
+    for ch in text.chars().chain(['\n']) {
+        let code = match ch {
+            ' ' => 57,
+            '\n' => 28,
+            _ => match ROWS
+                .iter()
+                .find_map(|(row, first)| row.find(ch).map(|i| first + i as u16))
+            {
+                Some(code) => code,
+                None => continue,
+            },
+        };
+        c.key(code, true)?;
+        c.key(code, false)?;
+    }
+    Ok(())
 }

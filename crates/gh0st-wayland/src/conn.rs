@@ -18,6 +18,9 @@ pub struct Conn {
     wbuf: Vec<u8>,
     /// The peer hung up after what is in `rbuf`.
     eof: bool,
+    /// Descriptors for messages in `wbuf`, sent with its first bytes: the
+    /// compositor takes them in order as it reads the messages.
+    fds: Vec<OwnedFd>,
 }
 
 /// `$WAYLAND_DISPLAY`, under `$XDG_RUNTIME_DIR` unless it is a path.
@@ -44,6 +47,7 @@ impl Conn {
             rbuf: Vec::new(),
             wbuf: Vec::new(),
             eof: false,
+            fds: Vec::new(),
         })
     }
 
@@ -55,6 +59,12 @@ impl Conn {
         self.wbuf.extend_from_slice(&msg);
     }
 
+    /// Queues a message that carries `fd`.
+    pub fn queue_with_fd(&mut self, msg: Vec<u8>, fd: OwnedFd) {
+        self.fds.push(fd);
+        self.queue(msg);
+    }
+
     pub fn wants_write(&self) -> bool {
         !self.wbuf.is_empty()
     }
@@ -62,10 +72,13 @@ impl Conn {
     /// Writes what the socket takes now. True once the queue is empty.
     pub fn flush(&mut self) -> Result<bool> {
         while !self.wbuf.is_empty() {
-            match send(self.fd(), &self.wbuf) {
+            let fds: Vec<RawFd> = self.fds.iter().map(|f| f.as_raw_fd()).collect();
+            match send(self.fd(), &self.wbuf, &fds) {
                 Ok(0) => return Err(Error::Gone),
                 Ok(n) => {
                     self.wbuf.drain(..n);
+                    // The kernel holds its own copies now.
+                    self.fds.clear();
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -178,15 +191,77 @@ fn recv(fd: RawFd, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n as usize)
 }
 
-fn send(fd: RawFd, bytes: &[u8]) -> std::io::Result<usize> {
+fn send(fd: RawFd, bytes: &[u8], fds: &[RawFd]) -> std::io::Result<usize> {
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut _,
+        iov_len: bytes.len(),
+    };
+    // SAFETY: a zeroed msghdr is valid.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    let mut ctl: Vec<u64> = Vec::new();
+    if !fds.is_empty() {
+        let n = std::mem::size_of_val(fds);
+        // SAFETY: CMSG_SPACE is arithmetic.
+        let space = unsafe { libc::CMSG_SPACE(n as u32) } as usize;
+        ctl = vec![0u64; space.div_ceil(8)];
+        msg.msg_control = ctl.as_mut_ptr().cast();
+        msg.msg_controllen = space as _;
+        // SAFETY: the control buffer holds one header and `n` bytes.
+        unsafe {
+            let c = libc::CMSG_FIRSTHDR(&msg);
+            (*c).cmsg_level = libc::SOL_SOCKET;
+            (*c).cmsg_type = libc::SCM_RIGHTS;
+            (*c).cmsg_len = libc::CMSG_LEN(n as u32) as _;
+            std::ptr::copy_nonoverlapping(fds.as_ptr().cast::<u8>(), libc::CMSG_DATA(c), n);
+        }
+    }
     #[cfg(target_os = "linux")]
     let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
     #[cfg(not(target_os = "linux"))]
     let flags = libc::MSG_DONTWAIT;
-    // SAFETY: send from a live buffer.
-    let n = unsafe { libc::send(fd, bytes.as_ptr().cast(), bytes.len(), flags) };
+    // SAFETY: sendmsg from live buffers.
+    let n = unsafe { libc::sendmsg(fd, &msg, flags) };
+    drop(ctl);
     if n < 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(n as usize)
+}
+
+/// A file only we hold, with `bytes` in it: a memfd, or an unlinked file
+/// off Linux.
+pub fn sealed_file(bytes: &[u8]) -> std::io::Result<OwnedFd> {
+    use std::io::Write;
+    #[cfg(target_os = "linux")]
+    let file = {
+        // SAFETY: memfd_create with a NUL-terminated name.
+        let fd = unsafe { libc::memfd_create(c"gh0st-keymap".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a new descriptor we own.
+        unsafe { std::fs::File::from_raw_fd(fd) }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let file = {
+        let path = std::env::temp_dir().join(format!(
+            "gh0st-keymap-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        std::fs::remove_file(&path)?;
+        f
+    };
+    let mut file = file;
+    file.write_all(bytes)?;
+    Ok(file.into())
 }

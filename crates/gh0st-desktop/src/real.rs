@@ -1,0 +1,332 @@
+//! The TV for real: labwc through `session`, its windows, keys and pointer
+//! through our Wayland client, and HDMI plugging through uevents. Nothing
+//! polls: the page watches the fds `fds` names.
+
+use crate::menu::Entry;
+use crate::session::{self, Mode, Paths, Running, Settings};
+use crate::tv::{Phase, Tv, Window, WindowId};
+use gh0st_app::watch::DirWatch;
+use gh0st_wayland::Client;
+use std::os::fd::RawFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const DRM: &str = "/sys/class/drm";
+
+pub struct Real {
+    paths: Option<Paths>,
+    running: Option<Running>,
+    /// labwc's pid, until the page adopts it.
+    fresh: Option<i32>,
+    /// The run folder, until autostart says where to connect.
+    dir: Option<DirWatch>,
+    client: Option<Client>,
+    display: Option<String>,
+    #[cfg(target_os = "linux")]
+    uevents: Option<gh0st_core::status::Watch>,
+    connected: bool,
+    stopping: bool,
+    error: Option<String>,
+}
+
+/// Whether a display is on an HDMI connector of the HDMI card.
+pub fn hdmi_connected(drm: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(drm) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("card0-HDMI")
+            && std::fs::read_to_string(e.path().join("status"))
+                .is_ok_and(|s| s.trim() == "connected")
+    })
+}
+
+impl Real {
+    pub fn new() -> Real {
+        let paths = Paths::from_env().ok();
+        Real {
+            error: paths
+                .is_none()
+                .then(|| "No runtime folder: is the session bus up?".to_string()),
+            paths,
+            running: None,
+            fresh: None,
+            dir: None,
+            client: None,
+            display: None,
+            #[cfg(target_os = "linux")]
+            uevents: gh0st_core::status::Watch::uevents().ok(),
+            connected: hdmi_connected(Path::new(DRM)),
+            stopping: false,
+        }
+    }
+
+    /// Connects once autostart has written the display's name.
+    fn try_connect(&mut self) {
+        let (Some(paths), None) = (&self.paths, &self.client) else {
+            return;
+        };
+        let Ok(name) = std::fs::read_to_string(paths.run.join(session::DISPLAY_FILE)) else {
+            return;
+        };
+        let name = name.trim().to_string();
+        let Some(runtime) = paths.run.parent() else {
+            return;
+        };
+        match Client::connect(&runtime.join(&name)) {
+            Ok(c) => {
+                self.client = Some(c);
+                self.display = Some(name);
+                self.dir = None;
+            }
+            Err(e) => self.error = Some(format!("Can't reach the desktop: {e}")),
+        }
+    }
+
+    /// Sends what waits; a dead connection is dropped, and labwc's exit
+    /// follows.
+    fn flush(&mut self) {
+        if let Some(c) = &mut self.client
+            && c.dispatch().is_err()
+        {
+            self.client = None;
+        }
+    }
+
+    fn with_client(&mut self, f: impl FnOnce(&mut Client) -> gh0st_wayland::Result<()>) {
+        if let Some(c) = &mut self.client {
+            let _ = f(c);
+        }
+        self.flush();
+    }
+}
+
+impl Default for Real {
+    fn default() -> Real {
+        Real::new()
+    }
+}
+
+impl Tv for Real {
+    fn phase(&self) -> Phase {
+        if self.stopping {
+            Phase::Stopping
+        } else if self.client.is_some() {
+            Phase::On
+        } else if self.running.is_some() {
+            Phase::Starting
+        } else if self.connected {
+            Phase::Off
+        } else {
+            Phase::Unplugged
+        }
+    }
+
+    fn windows(&self) -> Vec<Window> {
+        self.client
+            .as_ref()
+            .map(|c| c.windows())
+            .unwrap_or_default()
+    }
+
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+
+    fn start(&mut self, mode: Mode) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        if self.running.is_some() {
+            return;
+        }
+        self.error = None;
+        let mut s = Settings::read(&paths.config);
+        s.mode = mode;
+        match session::start(&paths, &s) {
+            Ok(r) => {
+                self.fresh = Some(r.pid);
+                self.running = Some(r);
+                self.dir = DirWatch::new(&paths.run).ok();
+                self.try_connect();
+            }
+            Err(e) => self.error = Some(format!("The desktop didn't start: {e}")),
+        }
+    }
+
+    fn stop(&mut self) {
+        let Some(r) = &self.running else {
+            return;
+        };
+        let pid = r.pid;
+        self.release_keys();
+        self.client = None;
+        self.dir = None;
+        self.stopping = true;
+        session::signal_group(pid, libc::SIGTERM);
+    }
+
+    fn take_pid(&mut self) -> Option<i32> {
+        self.fresh.take()
+    }
+
+    fn exited(&mut self, pid: i32) -> bool {
+        if self.running.as_ref().is_none_or(|r| r.pid != pid) {
+            return false;
+        }
+        if !self.stopping && self.error.is_none() && self.client.is_none() {
+            self.error = Some("The desktop ended as it started.".into());
+        }
+        self.running = None;
+        self.client = None;
+        self.dir = None;
+        self.display = None;
+        self.stopping = false;
+        // labwc started each app in a session of its own; as our orphans
+        // they are ours to end.
+        session::signal_all(libc::SIGTERM);
+        true
+    }
+
+    fn kill_rest(&mut self) {
+        if let Some(r) = &self.running {
+            session::signal_group(r.pid, libc::SIGKILL);
+        }
+        session::signal_all(libc::SIGKILL);
+    }
+
+    fn launch(&mut self, app: &Entry) -> Result<(), String> {
+        let (Some(paths), Some(display)) = (&self.paths, &self.display) else {
+            return Err("The desktop isn't up.".into());
+        };
+        let base_data = std::env::var("XDG_DATA_DIRS").ok();
+        let base_config = std::env::var("XDG_CONFIG_DIRS").ok();
+        let env = session::env(paths, base_data.as_deref(), base_config.as_deref());
+        let mut cmd = Command::new(app.program);
+        cmd.args(app.args)
+            .envs(
+                env.into_iter()
+                    .filter(|(k, _)| !k.starts_with("WLR_") && !k.starts_with("LIBSEAT")),
+            )
+            .env("WAYLAND_DISPLAY", display)
+            .env_remove("DISPLAY")
+            .current_dir(&paths.home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // A session of its own, as labwc starts apps: the app's group
+            // signals never reach it.
+            .process_group(0);
+        if std::env::var_os("LANG").is_none() {
+            cmd.env("LANG", "C.UTF-8");
+        }
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("{} didn't start: {e}", app.label))
+    }
+
+    fn focus(&mut self, id: WindowId) {
+        self.with_client(|c| c.activate(id));
+    }
+
+    fn close(&mut self, id: WindowId) {
+        self.with_client(|c| c.close(id));
+    }
+
+    fn key(&mut self, code: u16, down: bool) {
+        self.with_client(|c| c.key(code, down));
+    }
+
+    fn release_keys(&mut self) {
+        self.with_client(|c| c.release_keys());
+    }
+
+    fn shift_held(&self) -> bool {
+        self.client
+            .as_ref()
+            .is_some_and(|c| c.held_keys().iter().any(|&k| k == 42 || k == 54))
+    }
+
+    fn pointer_move(&mut self, dx: f64, dy: f64) {
+        self.with_client(|c| c.pointer_move(dx, dy));
+    }
+
+    fn pointer_button(&mut self, button: u32, down: bool) {
+        self.with_client(|c| c.pointer_button(button, down));
+    }
+
+    fn pointer_scroll(&mut self, notches: i32) {
+        self.with_client(|c| c.pointer_scroll(false, notches));
+    }
+
+    fn set_power(&mut self, on: bool) {
+        self.with_client(|c| c.set_power(on));
+    }
+
+    fn fds(&self) -> Vec<RawFd> {
+        let mut v = Vec::new();
+        #[cfg(target_os = "linux")]
+        if let Some(u) = &self.uevents {
+            v.push(u.fd());
+        }
+        if let Some(d) = &self.dir {
+            v.push(d.fd());
+        }
+        if let Some(c) = &self.client {
+            v.push(c.fd());
+        }
+        v
+    }
+
+    fn ready(&mut self, fd: RawFd) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(u) = &self.uevents
+            && u.fd() == fd
+        {
+            u.drain();
+            let was = self.connected;
+            self.connected = hdmi_connected(Path::new(DRM));
+            return was != self.connected;
+        }
+        if let Some(d) = &self.dir
+            && d.fd() == fd
+        {
+            d.changes();
+            self.try_connect();
+            return true;
+        }
+        if let Some(c) = &mut self.client
+            && c.fd() == fd
+        {
+            return match c.dispatch() {
+                Ok(changes) => !changes.is_empty(),
+                Err(_) => {
+                    self.client = None;
+                    true
+                }
+            };
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hdmi_is_connected_when_a_card0_hdmi_connector_says_so() {
+        let d = std::env::temp_dir().join(format!("gh0st-desktop-drm-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("card0-HDMI-A-1")).unwrap();
+        std::fs::create_dir_all(d.join("card1-SPI-1")).unwrap();
+        std::fs::write(d.join("card1-SPI-1/status"), "connected\n").unwrap();
+        std::fs::write(d.join("card0-HDMI-A-1/status"), "disconnected\n").unwrap();
+        assert!(!hdmi_connected(&d));
+        std::fs::write(d.join("card0-HDMI-A-1/status"), "connected\n").unwrap();
+        assert!(hdmi_connected(&d));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

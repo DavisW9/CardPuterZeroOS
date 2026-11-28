@@ -2373,7 +2373,10 @@ impl Shell {
             }
             self.pending = Some(Pending::Lock);
         }
-        let d = self.esc.update(now, self.esc_down);
+        // An app that passes Esc on (the Desktop's TV) closes from the
+        // switcher instead.
+        let closable = self.tasks.front().is_none_or(|t| t.closable);
+        let d = self.esc.update(now, self.esc_down && closable);
         if d.hide_hint {
             self.hide_banner(BannerOwner::Esc);
         }
@@ -4355,6 +4358,7 @@ impl Shell {
             sound_parked: false,
             sandboxed,
             started: now,
+            closable: !(app.ours && app.entry.no_esc_close),
         });
         self.esc = EscHold::default();
         self.toast = None;

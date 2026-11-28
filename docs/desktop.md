@@ -43,9 +43,42 @@ start. Mousepad's scheme starts as `gh0st` and stays what the user picks.
 Inter and JetBrains Mono come with the package, in
 `/usr/share/fonts/truetype/gh0st/`.
 
+## The Desktop app
+
+Desktop on home runs the session and stays on the panel while it runs.
+It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
+
+| View | Shows | Keys |
+|---|---|---|
+| Windows | the open windows, the focused one marked | Enter focuses one and sends the keys there; 5 Apps, 6 Close, 7 TV |
+| Apps | the apps that come with the desktop | Enter opens one and sends the keys there |
+| Keys on TV | the focused window's title | every key goes to the TV, Esc and the digits too; Fn+Tab comes back; Fn+Space is the mouse |
+| Mouse on TV | the same | the arrows and bare F, Z, X, C move; Enter clicks, Space right-clicks, Backspace middle-clicks, PgUp and PgDn scroll; Esc goes back to typing |
+
+- The keys go through `zwp_virtual_keyboard_manager_v1`, the pointer
+  through `zwlr_virtual_pointer_manager_v1`, both on the app's own Wayland
+  connection. No root helper and no uinput: labwc offers both protocols to
+  its clients.
+- The virtual keyboard is US. The device's driver applies Fn and Sym, so
+  its codes come final; a symbol-layer key whose character differs from the
+  US key on that code goes as the US key for that character.
+- Fn, Sym, home, help, the volume, mute, brightness, SysRq and screenshot
+  keys stay with the OS. Apps repeat held keys themselves, at labwc's rate.
+- The app lets go of every key when it leaves the front or something
+  covers its page. Fn+K leaves the session running behind
+  (`X-Gh0st-Background=true`).
+- Esc belongs to the TV, so the app has no hold to close
+  (`X-Gh0st-Closable=false`, `docs/apps.md`). Stop desktop in its menu
+  ends the session, and the app with it.
+- One session at a time: `$XDG_RUNTIME_DIR/gh0st-desktop.lock`. labwc gets
+  a death signal from the app, and the app, a subreaper, ends labwc's apps
+  when labwc goes.
+- USB and Bluetooth keyboards and mice reach labwc directly, on seat0.
+
 ## Keys and pointer
 
-Alt does what Super would on a computer, since the device has no Super key.
+Inside the session, Alt does what Super would on a computer, since the
+device has no Super key.
 
 | Keys | Does |
 |---|---|

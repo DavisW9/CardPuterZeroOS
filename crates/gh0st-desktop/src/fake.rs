@@ -1,0 +1,169 @@
+//! A TV for tests and mockups: windows in memory, and a log of what the
+//! page sent.
+
+use crate::menu::Entry;
+use crate::session::Mode;
+use crate::tv::{Phase, Tv, Window, WindowId};
+use std::cell::RefCell;
+use std::os::fd::RawFd;
+use std::rc::Rc;
+
+/// What the page did, in order, for a test to read.
+pub type Log = Rc<RefCell<Vec<String>>>;
+
+pub struct Fake {
+    pub phase: Phase,
+    pub windows: Vec<Window>,
+    pub error: Option<String>,
+    pub log: Log,
+    shift: bool,
+    pid: Option<i32>,
+}
+
+impl Fake {
+    /// A display plugged in, no session yet.
+    pub fn new() -> Fake {
+        Fake {
+            phase: Phase::Off,
+            windows: Vec::new(),
+            error: None,
+            log: Rc::new(RefCell::new(Vec::new())),
+            shift: false,
+            pid: None,
+        }
+    }
+
+    pub fn unplugged() -> Fake {
+        Fake {
+            phase: Phase::Unplugged,
+            ..Fake::new()
+        }
+    }
+
+    /// A session up, with these windows: (app id, title).
+    pub fn running(windows: &[(&str, &str)]) -> Fake {
+        let mut f = Fake::new();
+        f.phase = Phase::On;
+        f.windows = windows
+            .iter()
+            .enumerate()
+            .map(|(i, (app, title))| Window {
+                id: 0xff00_0000 + i as u32,
+                app_id: app.to_string(),
+                title: title.to_string(),
+                activated: i == 0,
+                ..Window::default()
+            })
+            .collect();
+        f
+    }
+
+    fn note(&self, s: String) {
+        self.log.borrow_mut().push(s);
+    }
+}
+
+impl Default for Fake {
+    fn default() -> Fake {
+        Fake::new()
+    }
+}
+
+impl Tv for Fake {
+    fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    fn windows(&self) -> Vec<Window> {
+        self.windows.clone()
+    }
+
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+
+    fn start(&mut self, mode: Mode) {
+        self.note(format!("start {mode:?}"));
+        self.phase = Phase::On;
+        self.pid = Some(4242);
+    }
+
+    fn stop(&mut self) {
+        self.note("stop".into());
+        self.phase = Phase::Off;
+        self.windows.clear();
+    }
+
+    fn take_pid(&mut self) -> Option<i32> {
+        self.pid.take()
+    }
+
+    fn exited(&mut self, _: i32) -> bool {
+        false
+    }
+
+    fn kill_rest(&mut self) {}
+
+    fn launch(&mut self, app: &Entry) -> Result<(), String> {
+        self.note(format!("launch {}", app.label));
+        Ok(())
+    }
+
+    fn focus(&mut self, id: WindowId) {
+        self.note(format!("focus {id:x}"));
+        for w in &mut self.windows {
+            w.activated = w.id == id;
+            if w.id == id {
+                w.minimized = false;
+            }
+        }
+    }
+
+    fn close(&mut self, id: WindowId) {
+        self.note(format!("close {id:x}"));
+        self.windows.retain(|w| w.id != id);
+    }
+
+    fn key(&mut self, code: u16, down: bool) {
+        if matches!(code, 42 | 54) {
+            self.shift = down;
+        }
+        self.note(format!("key {code} {}", if down { "down" } else { "up" }));
+    }
+
+    fn release_keys(&mut self) {
+        self.shift = false;
+        self.note("release".into());
+    }
+
+    fn shift_held(&self) -> bool {
+        self.shift
+    }
+
+    fn pointer_move(&mut self, dx: f64, dy: f64) {
+        self.note(format!("move {dx} {dy}"));
+    }
+
+    fn pointer_button(&mut self, button: u32, down: bool) {
+        self.note(format!(
+            "button {button:x} {}",
+            if down { "down" } else { "up" }
+        ));
+    }
+
+    fn pointer_scroll(&mut self, notches: i32) {
+        self.note(format!("scroll {notches}"));
+    }
+
+    fn set_power(&mut self, on: bool) {
+        self.note(format!("power {on}"));
+    }
+
+    fn fds(&self) -> Vec<RawFd> {
+        Vec::new()
+    }
+
+    fn ready(&mut self, _: RawFd) -> bool {
+        false
+    }
+}

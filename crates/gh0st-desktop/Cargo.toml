@@ -11,6 +11,14 @@ name = "gh0st-desktop"
 path = "src/main.rs"
 
 [dependencies]
+gh0st-app.workspace = true
 gh0st-core.workspace = true
 gh0st-ui.workspace = true
+gh0st-wayland.workspace = true
 libc.workspace = true
+
+# The mockups double as fixtures: `cargo test` draws every scene under the
+# design lint.
+[[example]]
+name = "mockups"
+test = true

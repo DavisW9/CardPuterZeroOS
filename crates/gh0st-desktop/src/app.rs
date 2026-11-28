@@ -1,0 +1,581 @@
+//! The Desktop app on the panel: it starts and stops the session on the
+//! TV, lists its windows, opens its apps, and passes the keyboard on.
+//! One page with three modes, so the session it holds is one value:
+//!
+//! - **Windows**, the first: the TV's windows. Enter focuses one and sends
+//!   the keys there.
+//! - **Apps**: the apps that come with the desktop. Enter opens one.
+//! - **TV**: every key goes to the focused window, Esc too. Fn+Tab comes
+//!   back; Fn+Space turns the arrows into a mouse.
+
+use crate::keys::{self, Mouse, Send};
+use crate::menu::{self, Entry};
+use crate::session::{MODE_KEY, Mode};
+use crate::tv::{Phase, Tv, Window};
+use gh0st_app::prelude::*;
+use gh0st_app::{KeyState, RawKey};
+use std::collections::HashMap;
+use std::os::fd::RawFd;
+use std::path::Path;
+
+const TV: u32 = 1;
+const APPS: u32 = 2;
+const CLOSE_WINDOW: u32 = 3;
+const MOUSE: u32 = 4;
+const MODE: u32 = 5;
+const QUIT: u32 = 6;
+const START: u32 = 7;
+
+/// The modes `gh0st.desktop.mode` takes, as the menu names them.
+const MODES: &[(&str, &str)] = &[
+    ("1280x720", "720p"),
+    ("1920x1080", "1080p"),
+    ("auto", "The TV's own"),
+];
+
+/// After asking the session to end, the wait before killing what is left.
+const GRACE_MS: u64 = 3000;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum View {
+    Windows,
+    Apps,
+    Tv { mouse: bool },
+}
+
+pub struct App {
+    tv: Box<dyn Tv>,
+    view: View,
+    windows: List,
+    apps: List,
+    installed: Vec<Entry>,
+    watches: Vec<(RawFd, Watch)>,
+    /// Device keys down on the TV, and what lets each go there.
+    pressed: HashMap<u16, Vec<(u16, bool)>>,
+    /// Repeats of a mouse move key so far, for its speed.
+    repeats: u32,
+    kill: Option<Timer>,
+    /// Quit once the session has ended.
+    quitting: bool,
+    /// `gh0st.desktop.mode` as the config holds it.
+    mode: String,
+}
+
+impl App {
+    pub fn new(tv: Box<dyn Tv>) -> App {
+        App::with_apps(tv, menu::installed(Path::new("/")))
+    }
+
+    /// With a set list of apps: for tests and mockups.
+    pub fn with_apps(tv: Box<dyn Tv>, installed: Vec<Entry>) -> App {
+        App {
+            tv,
+            view: View::Windows,
+            windows: List::new(),
+            apps: List::new(),
+            installed,
+            watches: Vec::new(),
+            pressed: HashMap::new(),
+            repeats: 0,
+            kill: None,
+            quitting: false,
+            mode: MODES[0].0.into(),
+        }
+    }
+
+    /// Opens on another view: for mockups.
+    pub fn showing_apps(mut self) -> App {
+        self.view = View::Apps;
+        self
+    }
+
+    pub fn showing_tv(mut self, mouse: bool) -> App {
+        self.view = View::Tv { mouse };
+        self
+    }
+
+    /// Watches what the TV side needs watched now, and adopts labwc.
+    fn sync(&mut self, cx: &mut Cx) {
+        let want = self.tv.fds();
+        self.watches.retain(|&(fd, w)| {
+            let keep = want.contains(&fd);
+            if !keep {
+                cx.unwatch(w);
+            }
+            keep
+        });
+        for fd in want {
+            if !self.watches.iter().any(|&(f, _)| f == fd) {
+                let w = cx.watch(fd);
+                self.watches.push((fd, w));
+            }
+        }
+        if let Some(pid) = self.tv.take_pid() {
+            cx.adopt(pid);
+        }
+    }
+
+    fn mode_label(&self) -> &'static str {
+        MODES
+            .iter()
+            .find(|(k, _)| *k == self.mode)
+            .map_or(MODES[0].1, |(_, l)| *l)
+    }
+
+    fn selected_window(&self) -> Option<Window> {
+        self.tv.windows().get(self.windows.selected()).cloned()
+    }
+
+    fn send_keys_to_tv(&mut self) {
+        if self.tv.phase() == Phase::On {
+            self.view = View::Tv { mouse: false };
+        }
+    }
+
+    /// Lets go of every key the TV holds: the view changed, the app went
+    /// behind, or something covered the page.
+    fn let_go(&mut self) {
+        if !self.pressed.is_empty() || matches!(self.view, View::Tv { .. }) {
+            self.tv.release_keys();
+        }
+        self.pressed.clear();
+        self.repeats = 0;
+    }
+
+    fn start(&mut self, cx: &mut Cx) {
+        if self.tv.phase() == Phase::Off {
+            self.tv.start(Mode::parse(Some(&self.mode)));
+            if let Some(e) = self.tv.error() {
+                cx.toast_tone(Tone::Critical, &e);
+            }
+        }
+        self.sync(cx);
+    }
+
+    fn type_key(&mut self, key: &RawKey) {
+        match key.state {
+            KeyState::Press => {
+                let send = keys::translate(key.code, key.text, self.tv.shift_held());
+                let (downs, ups) = match send {
+                    Send::None => return,
+                    Send::Same(c) => (vec![(c, true)], vec![(c, false)]),
+                    Send::Translated { code, shift } => keys::presses(code, shift),
+                };
+                for (c, down) in downs {
+                    self.tv.key(c, down);
+                }
+                self.pressed.insert(key.code, ups);
+            }
+            KeyState::Release => {
+                if let Some(ups) = self.pressed.remove(&key.code) {
+                    for (c, down) in ups {
+                        self.tv.key(c, down);
+                    }
+                }
+            }
+            // Apps repeat held keys themselves, at labwc's rate.
+            KeyState::Repeat => {}
+        }
+    }
+
+    fn point(&mut self, key: &RawKey) {
+        match (keys::mouse(key.code), key.state) {
+            (Mouse::Move(x, y), KeyState::Press | KeyState::Repeat) => {
+                if key.state == KeyState::Press {
+                    self.repeats = 0;
+                }
+                let v = keys::speed(self.repeats);
+                self.repeats += 1;
+                self.tv.pointer_move(x as f64 * v, y as f64 * v);
+            }
+            (Mouse::Button(b), KeyState::Press) => self.tv.pointer_button(b, true),
+            (Mouse::Button(b), KeyState::Release) => self.tv.pointer_button(b, false),
+            (Mouse::Scroll(n), KeyState::Press | KeyState::Repeat) => self.tv.pointer_scroll(n),
+            _ => {}
+        }
+    }
+}
+
+fn icon_for(app_id: &str, program: &str) -> &'static str {
+    let id = format!("{app_id} {program}").to_lowercase();
+    const ICONS: &[(&str, &str)] = &[
+        ("foot", "square-terminal"),
+        ("pcmanfm", "folder"),
+        ("netsurf", "globe"),
+        ("mousepad", "file-text"),
+        ("abiword", "file-text"),
+        ("gnumeric", "layout-grid"),
+        ("zathura", "file"),
+        ("imv", "images"),
+        ("mpv", "film"),
+    ];
+    ICONS
+        .iter()
+        .find(|(k, _)| id.contains(k))
+        .map_or("monitor", |(_, i)| i)
+}
+
+impl Page for App {
+    fn title(&self) -> &str {
+        match self.view {
+            View::Windows => "Desktop",
+            View::Apps => "Apps",
+            View::Tv { mouse: false } => "Keys on TV",
+            View::Tv { mouse: true } => "Mouse on TV",
+        }
+    }
+
+    fn icon(&self) -> &str {
+        match self.view {
+            View::Tv { mouse: true } => "mouse-pointer-2",
+            View::Tv { .. } => "keyboard",
+            _ => "monitor",
+        }
+    }
+
+    fn status(&self) -> Option<(&str, Tone)> {
+        match self.tv.phase() {
+            Phase::On => Some(("TV", Tone::Ok)),
+            Phase::Starting | Phase::Stopping => Some(("TV", Tone::Info)),
+            _ => None,
+        }
+    }
+
+    fn about(&self) -> &str {
+        "The desktop runs on a TV or monitor on the HDMI port. Its windows are listed here. \
+         Keys on TV sends every key to the focused window, Esc too; Fn+Tab comes back. \
+         Fn+Space turns the arrows into a mouse: Enter clicks, Space right-clicks, \
+         PgUp and PgDn scroll."
+    }
+
+    fn bars(&self) -> Bars {
+        match self.view {
+            View::Tv { .. } => Bars::top_only(),
+            _ => Bars::top(),
+        }
+    }
+
+    fn raw_keys(&self) -> bool {
+        matches!(self.view, View::Tv { .. })
+    }
+
+    fn quiet(&self) -> bool {
+        matches!(self.view, View::Tv { .. })
+    }
+
+    fn commands(&self, c: &mut Commands) {
+        let on = self.tv.phase() == Phase::On;
+        let in_tv = matches!(self.view, View::Tv { .. });
+        let mouse = matches!(self.view, View::Tv { mouse: true });
+        c.group("Desktop");
+        if self.tv.phase() == Phase::Off && self.view == View::Windows {
+            c.add(Command::action(START, "Start").keys("Enter").keys_only());
+        }
+        if on {
+            let tv = Command::action(
+                TV,
+                if in_tv {
+                    "Back to the panel"
+                } else {
+                    "Keys on TV"
+                },
+            )
+            .keys("Fn+Tab");
+            c.add(if self.view == View::Windows {
+                tv.chip(7, "keyboard", "TV")
+            } else {
+                tv
+            });
+            c.add(
+                Command::toggle(MOUSE, "Mouse", mouse)
+                    .keys("Fn+Space")
+                    .mode("On the TV", in_tv),
+            );
+        }
+        // Keys here would be taken from the TV: only off it.
+        if on && self.view == View::Windows {
+            c.add(
+                Command::action(APPS, "Apps")
+                    .chip(5, "layout-grid", "Apps")
+                    .opens(),
+            );
+            c.add(
+                Command::action(CLOSE_WINDOW, "Close window")
+                    .keys("Del")
+                    .chip(6, "x", "Close")
+                    .enabled(!self.tv.windows().is_empty()),
+            );
+        }
+        c.group("Settings");
+        c.add(Command::choice(MODE, "Resolution", self.mode_label()));
+        c.group("");
+        let quit = Command::action(
+            QUIT,
+            match self.tv.phase() {
+                Phase::On | Phase::Starting => "Stop desktop",
+                _ => "Close",
+            },
+        );
+        c.add(if on { quit.confirm() } else { quit });
+    }
+
+    fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
+        match id {
+            START => self.start(cx),
+            TV => {
+                if matches!(self.view, View::Tv { .. }) {
+                    self.let_go();
+                    self.view = View::Windows;
+                } else {
+                    self.send_keys_to_tv();
+                }
+            }
+            MOUSE => {
+                self.let_go();
+                if let View::Tv { mouse } = self.view {
+                    self.view = View::Tv { mouse: !mouse };
+                }
+            }
+            APPS => {
+                if self.tv.phase() == Phase::On {
+                    self.view = View::Apps;
+                }
+            }
+            CLOSE_WINDOW => {
+                if let Some(w) = self.selected_window() {
+                    self.tv.close(w.id);
+                }
+            }
+            MODE => {
+                let i = MODES.iter().position(|(k, _)| *k == self.mode).unwrap_or(0);
+                let n = MODES.len();
+                let next = match step {
+                    Step::Prev => (i + n - 1) % n,
+                    _ => (i + 1) % n,
+                };
+                self.mode = MODES[next].0.into();
+                cx.settings().set_str(MODE_KEY, &self.mode);
+                if self.tv.phase() == Phase::On {
+                    cx.toast("At the next start");
+                }
+            }
+            QUIT => match self.tv.phase() {
+                Phase::On | Phase::Starting => {
+                    self.quitting = true;
+                    self.let_go();
+                    self.tv.stop();
+                    self.kill = Some(cx.after(GRACE_MS));
+                }
+                Phase::Stopping => self.quitting = true,
+                _ => cx.quit(),
+            },
+            _ => {}
+        }
+        self.sync(cx);
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match self.view {
+            View::Windows => {
+                if self.tv.phase() == Phase::Off && key == Key::Enter {
+                    self.start(cx);
+                    return;
+                }
+                if let Some(Action::Open(i)) = self.windows.key(key)
+                    && let Some(w) = self.tv.windows().get(i)
+                {
+                    self.tv.focus(w.id);
+                    self.send_keys_to_tv();
+                }
+            }
+            View::Apps => {
+                if let Some(Action::Open(i)) = self.apps.key(key)
+                    && let Some(app) = self.installed.get(i).cloned()
+                {
+                    match self.tv.launch(&app) {
+                        Ok(()) => self.send_keys_to_tv(),
+                        Err(e) => cx.toast_tone(Tone::Critical, &e),
+                    }
+                }
+            }
+            View::Tv { .. } => {}
+        }
+        self.sync(cx);
+    }
+
+    fn back(&mut self, _: &mut Cx) -> bool {
+        match self.view {
+            // Esc belongs to the window on the TV.
+            View::Tv { mouse: false } => {
+                self.tv.key(1, true);
+                self.tv.key(1, false);
+                false
+            }
+            View::Tv { mouse: true } => {
+                self.let_go();
+                self.view = View::Tv { mouse: false };
+                false
+            }
+            View::Apps => {
+                self.view = View::Windows;
+                false
+            }
+            View::Windows => true,
+        }
+    }
+
+    fn raw(&mut self, key: &RawKey, _: &mut Cx) {
+        match self.view {
+            View::Tv { mouse: true } => self.point(key),
+            View::Tv { mouse: false } => self.type_key(key),
+            _ => {}
+        }
+    }
+
+    fn start(&mut self, cx: &mut Cx) {
+        if let Some(m) = cx.settings().get_str(MODE_KEY) {
+            self.mode = m.to_string();
+        }
+        self.sync(cx);
+    }
+
+    fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        let Some(&(fd, _)) = self.watches.iter().find(|&&(_, x)| x == w) else {
+            return;
+        };
+        if self.tv.ready(fd) {
+            if self.tv.phase() != Phase::On && matches!(self.view, View::Tv { .. } | View::Apps) {
+                self.let_go();
+                self.view = View::Windows;
+            }
+            cx.redraw();
+        }
+        self.sync(cx);
+    }
+
+    fn exited(&mut self, pid: i32, _: Option<i32>, cx: &mut Cx) {
+        if self.tv.exited(pid) {
+            self.pressed.clear();
+            self.view = View::Windows;
+            if let Some(t) = self.kill.take() {
+                cx.cancel(t);
+            }
+            self.kill = Some(cx.after(GRACE_MS));
+            if let Some(e) = self.tv.error() {
+                cx.toast_tone(Tone::Warning, &e);
+            }
+            if self.quitting {
+                cx.quit();
+            }
+            cx.redraw();
+        }
+        self.sync(cx);
+    }
+
+    fn timer(&mut self, t: Timer, cx: &mut Cx) {
+        if self.kill == Some(t) {
+            self.kill = None;
+            self.tv.kill_rest();
+        }
+        self.sync(cx);
+    }
+
+    fn covered(&mut self, _: &mut Cx) {
+        self.let_go();
+    }
+
+    fn front(&mut self, front: bool, _: &mut Cx) {
+        if !front {
+            self.let_go();
+            self.view = View::Windows;
+        }
+    }
+
+    fn stop(&mut self, _: &mut Cx) {
+        self.let_go();
+        self.tv.stop();
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        match self.view {
+            View::Tv { mouse } => {
+                let (icon, line) = if mouse {
+                    ("mouse-pointer-2", "The arrows move the pointer")
+                } else {
+                    ("keyboard", "Keys go to the TV")
+                };
+                let keys: &[(&str, &str)] = if mouse {
+                    &[("Enter", "click"), ("Space", "right")]
+                } else {
+                    &[("Fn+Space", "mouse"), ("Fn+Tab", "panel")]
+                };
+                let note = self
+                    .tv
+                    .windows()
+                    .iter()
+                    .find(|w| w.activated)
+                    .map(|w| w.title.clone())
+                    .unwrap_or_default();
+                ui.notice(icon, None, line, &note, keys);
+            }
+            View::Apps => {
+                let rows: Vec<Row> = self
+                    .installed
+                    .iter()
+                    .map(|e| Row::link(e.label).icon(icon_for("", e.program)))
+                    .collect();
+                ui.list(&self.apps, &rows);
+            }
+            View::Windows => match self.tv.phase() {
+                Phase::Unplugged => ui.notice(
+                    "monitor",
+                    None,
+                    "Connect a TV or monitor",
+                    "to the HDMI port",
+                    &[],
+                ),
+                Phase::Off => {
+                    let note = self
+                        .tv
+                        .error()
+                        .unwrap_or_else(|| "Apps and windows on the TV".into());
+                    ui.notice("monitor", None, "Desktop", &note, &[("Enter", "start")]);
+                }
+                Phase::Starting => ui.message("monitor", "Starting the desktop…"),
+                Phase::Stopping => ui.message("monitor", "Closing the desktop…"),
+                Phase::On => {
+                    let wins = self.tv.windows();
+                    if wins.is_empty() {
+                        ui.notice("monitor", None, "No windows yet", "", &[("5", "apps")]);
+                        return;
+                    }
+                    let titles: Vec<String> = wins
+                        .iter()
+                        .map(|w| {
+                            if w.title.is_empty() {
+                                w.app_id.clone()
+                            } else {
+                                w.title.clone()
+                            }
+                        })
+                        .collect();
+                    let rows: Vec<Row> = wins
+                        .iter()
+                        .zip(&titles)
+                        .map(|(w, t)| {
+                            let row = Row::link(t).icon(icon_for(&w.app_id, ""));
+                            if w.activated {
+                                row.value("Focused")
+                            } else if w.minimized {
+                                row.value("Hidden")
+                            } else {
+                                row
+                            }
+                        })
+                        .collect();
+                    ui.list(&self.windows, &rows);
+                }
+            },
+        }
+    }
+}
