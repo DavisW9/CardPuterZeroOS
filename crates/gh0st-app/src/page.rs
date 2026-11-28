@@ -319,6 +319,7 @@ pub(crate) enum Request {
     Links,
     Notify(String),
     KeepAwake(bool),
+    InUse(bool),
     Open(String),
     /// Step back to the app that opened this one, running on behind.
     Leave,
@@ -841,6 +842,14 @@ impl Cx<'_> {
     /// clock the user watches without typing. False lets it go dark again.
     pub fn keep_awake(&mut self, on: bool) {
         self.s.requests.push(Request::KeepAwake(on));
+    }
+
+    /// The user is at this app away from the panel, as on the Desktop's
+    /// TV: the device doesn't lock while this holds, in front or behind.
+    /// The panel may still go dark. The shell honours it for our own apps
+    /// only; false lets the lock count start again.
+    pub fn in_use(&mut self, on: bool) {
+        self.s.requests.push(Request::InUse(on));
     }
 
     /// False while the shell has another app, or itself, in front.

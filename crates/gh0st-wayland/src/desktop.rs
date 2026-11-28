@@ -25,6 +25,7 @@ const SEAT: &str = "wl_seat";
 const OUTPUT: &str = "wl_output";
 const VIRTUAL_KEYBOARD: &str = "zwp_virtual_keyboard_manager_v1";
 const SESSION_LOCK: &str = "ext_session_lock_manager_v1";
+const IDLE: &str = "ext_idle_notifier_v1";
 const VIRTUAL_POINTER: &str = "zwlr_virtual_pointer_manager_v1";
 
 /// The keyboard the Desktop app types with: US on evdev codes. The
@@ -83,6 +84,10 @@ pub enum Change {
     Locked,
     /// The compositor refused the lock, or ended it.
     LockFailed,
+    /// No input reached the session for the timeout `watch_idle` set
+    /// (true), or input came again (false). An app inhibiting idle, a
+    /// playing video, holds it off.
+    Idle(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,6 +104,7 @@ enum Kind {
     Pointer,
     Bound,
     Lock,
+    Idle,
 }
 
 struct Global {
@@ -145,6 +151,8 @@ pub struct Client {
     epoch: Instant,
     lock_manager: Option<u32>,
     lock: Option<Lock>,
+    idle_notifier: Option<u32>,
+    idle: Option<u32>,
 }
 
 impl Client {
@@ -175,6 +183,8 @@ impl Client {
             epoch: Instant::now(),
             lock_manager: None,
             lock: None,
+            idle_notifier: None,
+            idle: None,
         };
         let registry = c.new_id(Kind::Registry);
         c.send(Writer::new(DISPLAY, 1).uint(registry))?;
@@ -208,6 +218,9 @@ impl Client {
             .collect();
         for name in outputs {
             c.add_output(registry, name)?;
+        }
+        if let (Some((name, _)), Some(_)) = (wanted(&c, IDLE), c.seat) {
+            c.idle_notifier = Some(c.bind(registry, name, IDLE, 1, Kind::Bound)?);
         }
         if let Some((name, _)) = wanted(&c, SESSION_LOCK) {
             c.lock_manager = Some(c.bind(registry, name, SESSION_LOCK, 1, Kind::Bound)?);
@@ -343,6 +356,27 @@ impl Client {
                 .int(notches),
         )?;
         self.send(Writer::new(p, 4))
+    }
+
+    /// Whether `watch_idle` can tell when the session is idle.
+    pub fn can_watch_idle(&self) -> bool {
+        self.idle_notifier.is_some()
+    }
+
+    /// Reports `Change::Idle(true)` once no input reached the session for
+    /// `timeout_ms`, and `Idle(false)` when it comes again. A new timeout
+    /// replaces the last.
+    pub fn watch_idle(&mut self, timeout_ms: u32) -> Result<()> {
+        let n = self.idle_notifier.ok_or(Error::Missing(IDLE))?;
+        let seat = self.seat.ok_or(Error::Missing(SEAT))?;
+        if let Some(old) = self.idle.take() {
+            self.send(Writer::new(old, 0))?;
+            self.objects.remove(&old);
+        }
+        let id = self.new_id(Kind::Idle);
+        self.send(Writer::new(n, 1).uint(id).uint(timeout_ms).uint(seat))?;
+        self.idle = Some(id);
+        Ok(())
     }
 
     /// Whether the session can be locked.
@@ -689,6 +723,9 @@ impl Client {
                     self.objects.remove(&m.object);
                 }
                 Ok(Some(Change::LockFailed))
+            }
+            (Kind::Idle, 0 | 1) if self.idle == Some(m.object) => {
+                Ok(Some(Change::Idle(m.opcode == 0)))
             }
             (Kind::Power, 0) => {
                 let mode = a.uint()?;

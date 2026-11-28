@@ -432,3 +432,34 @@ fn a_refused_lock_is_destroyed_not_unlocked() {
     c.unlock().unwrap();
     assert!(!c.wants_write());
 }
+
+#[test]
+fn idle_and_back() {
+    let mut globals = ALL.to_vec();
+    globals.push(("ext_idle_notifier_v1", 1));
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, &globals);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    assert!(c.can_watch_idle());
+    c.watch_idle(30_000).unwrap();
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (b.by_iface[IDLE].0, 1));
+    let mut a = Args::new(&m.body);
+    let id = a.uint().unwrap();
+    assert_eq!(a.uint().unwrap(), 30_000);
+    assert_eq!(a.uint().unwrap(), b.by_iface[SEAT].0);
+    f.send(Writer::new(id, 0));
+    assert_eq!(settle(&mut c), vec![Change::Idle(true)]);
+    f.send(Writer::new(id, 1));
+    assert_eq!(settle(&mut c), vec![Change::Idle(false)]);
+    // A new timeout replaces the notification.
+    c.watch_idle(60_000).unwrap();
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (id, 0), "the old one destroyed");
+}

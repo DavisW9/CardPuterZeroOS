@@ -16,6 +16,7 @@ pub struct Fake {
     pub windows: Vec<Window>,
     pub error: Option<String>,
     pub log: Log,
+    pub in_use: bool,
     shift: bool,
     pid: Option<i32>,
 }
@@ -28,6 +29,7 @@ impl Fake {
             windows: Vec::new(),
             error: None,
             log: Rc::new(RefCell::new(Vec::new())),
+            in_use: false,
             shift: false,
             pid: None,
         }
@@ -161,6 +163,10 @@ impl Tv for Fake {
 
     fn lock(&mut self, locked: bool) {
         self.note(format!("lock {locked}"));
+    }
+
+    fn in_use(&self) -> bool {
+        self.in_use
     }
 
     fn fds(&self) -> Vec<RawFd> {

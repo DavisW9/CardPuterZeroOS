@@ -146,6 +146,17 @@ fn the_device_lock_locks_the_tv_and_lets_go_of_keys() {
 }
 
 #[test]
+fn the_tv_in_use_holds_the_lock_off() {
+    let mut f = Fake::running(&[("foot", "foot")]);
+    f.in_use = true;
+    let (d, _) = drive(f);
+    // Any event syncs it; the start did.
+    assert!(d.in_use());
+    let (d2, _) = running();
+    assert!(!d2.in_use());
+}
+
+#[test]
 fn an_idle_page_wakes_for_nothing_but_the_clock() {
     let (mut d, _) = running();
     d.wait(100);

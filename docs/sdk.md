@@ -1036,6 +1036,11 @@ something past the panel hides it there: the Desktop locks its TV. A
 background app keeps running while the device is locked, so this is where
 it stops showing or taking input. `Driver::locked(on)` sends it in a test.
 
+An app the user works at away from the panel, as the Desktop's TV is,
+calls `cx.in_use(true)` while that goes on: the device doesn't lock, though
+the panel may go dark. `cx.in_use(false)` when the use stops starts the
+Lock after count again. The shell honours it for our own apps only.
+
 ### Sounds
 
 Keys sound on their own while the user has System sounds on: a tick when

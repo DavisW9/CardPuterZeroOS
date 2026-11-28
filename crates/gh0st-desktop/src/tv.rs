@@ -50,6 +50,9 @@ pub trait Tv {
     /// Locks the session while the device is locked: black on the TV, and
     /// no app gets input, a plugged-in keyboard's included.
     fn lock(&mut self, locked: bool);
+    /// The TV is in use: input reached the session within the panel's dark
+    /// time, or an app holds idle off (a video playing).
+    fn in_use(&self) -> bool;
     /// The fds to watch now; the page follows this after every call.
     fn fds(&self) -> Vec<RawFd>;
     /// `fd` is readable. True if what the page shows may have changed.

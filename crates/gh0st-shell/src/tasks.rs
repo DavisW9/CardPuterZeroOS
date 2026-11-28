@@ -78,6 +78,11 @@ pub struct Task {
     /// Esc held closes it: false for our own app with
     /// `X-Gh0st-Closable=false`, the Desktop.
     pub closable: bool,
+    /// One of ours: its `inuse` holds the lock off.
+    pub ours: bool,
+    /// It said `inuse 1`: the user is at it away from the panel, the
+    /// Desktop's TV.
+    pub in_use: bool,
 }
 
 impl Task {
@@ -294,6 +299,8 @@ mod tests {
             sandboxed: false,
             started: 0,
             closable: true,
+            ours: false,
+            in_use: false,
         }
     }
 

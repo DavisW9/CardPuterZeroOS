@@ -59,6 +59,8 @@ pub struct App {
     quitting: bool,
     /// `gh0st.desktop.mode` as the config holds it.
     mode: String,
+    /// What we told the shell of the TV's use.
+    in_use: bool,
 }
 
 impl App {
@@ -80,6 +82,7 @@ impl App {
             kill: None,
             quitting: false,
             mode: MODES[0].0.into(),
+            in_use: false,
         }
     }
 
@@ -112,6 +115,13 @@ impl App {
         }
         if let Some(pid) = self.tv.take_pid() {
             cx.adopt(pid);
+        }
+        // While the TV is used, from a plugged-in keyboard say, the device
+        // must not lock under it.
+        let use_now = self.tv.in_use();
+        if use_now != self.in_use {
+            self.in_use = use_now;
+            cx.in_use(use_now);
         }
     }
 

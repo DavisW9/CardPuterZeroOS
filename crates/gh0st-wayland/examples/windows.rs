@@ -7,6 +7,7 @@
 //!   windows type WORDS      lowercase letters, digits, space; Enter after
 //!   windows point DX DY     move the pointer
 //!   windows lock SECONDS    lock the session that long, then unlock
+//!   windows idle MS         watch for that long without input, and back
 
 use gh0st_wayland::{Change, Client, conn};
 use std::process::ExitCode;
@@ -48,6 +49,9 @@ fn main() -> ExitCode {
             _ => Ok(()),
         },
         ["lock", secs] => lock_for(&mut c, secs.parse().unwrap_or(3)),
+        ["idle", ms] => c
+            .watch_idle(ms.parse().unwrap_or(5000))
+            .and_then(|_| watch(&mut c)),
         ["power", "on"] => c.set_power(true),
         ["power", "off"] => c.set_power(false),
         [verb, w] if id(w).is_some() => {

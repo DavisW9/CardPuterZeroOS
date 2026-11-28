@@ -308,6 +308,11 @@ impl Driver {
     }
 
     /// The app asked the shell to keep the screen on.
+    /// What the app's `inuse` says now.
+    pub fn in_use(&self) -> bool {
+        self.rt.in_use
+    }
+
     pub fn awake(&self) -> bool {
         self.rt.awake
     }

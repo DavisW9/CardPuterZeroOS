@@ -240,6 +240,8 @@ pub(crate) struct Runtime {
     busy: Option<Busy>,
     /// The app asked to keep the screen on.
     pub awake: bool,
+    /// `inuse` as last sent.
+    pub in_use: bool,
     hold: Option<Hold>,
     /// A key whose hold has run: its repeats and release go nowhere, so
     /// they can't type into what the hold opened.
@@ -287,6 +289,7 @@ impl Runtime {
             toast: None,
             busy: None,
             awake: false,
+            in_use: false,
             hold: None,
             spent: None,
             pressed: None,
@@ -547,6 +550,13 @@ impl Runtime {
                     }
                 }
                 Request::KeepAwake(_) => {}
+                Request::InUse(on) if on != self.in_use => {
+                    self.in_use = on;
+                    if let Some(l) = &self.link {
+                        l.send(&["inuse", if on { "1" } else { "0" }]);
+                    }
+                }
+                Request::InUse(_) => {}
                 Request::Open(name) => {
                     if let Some(l) = &self.link {
                         l.send(&["open", &name]);

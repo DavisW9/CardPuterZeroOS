@@ -30,6 +30,15 @@ pub struct Real {
     error: Option<String>,
     /// The device is locked: the session is, as soon as we reach it.
     locked: bool,
+    /// Input reached the session lately, or idle is held off.
+    active: bool,
+}
+
+/// How long without input before the TV counts as not in use: the panel's
+/// dark time, or a minute when the panel never goes dark.
+fn idle_ms() -> u32 {
+    let c = gh0st_core::config::Config::load(&gh0st_core::config::default_path());
+    c.dark_ms().unwrap_or(60_000).clamp(10_000, 3_600_000) as u32
 }
 
 /// Whether a display is on an HDMI connector of the HDMI card.
@@ -64,6 +73,7 @@ impl Real {
             connected: hdmi_connected(Path::new(DRM)),
             stopping: false,
             locked: false,
+            active: false,
         }
     }
 
@@ -84,6 +94,10 @@ impl Real {
                 self.client = Some(c);
                 self.display = Some(name);
                 self.dir = None;
+                // Just started: in use until idle for the panel's dark time.
+                self.active = true;
+                let ms = idle_ms();
+                self.with_client(|c| c.watch_idle(ms));
                 if self.locked {
                     self.with_client(|c| c.lock());
                 }
@@ -92,13 +106,26 @@ impl Real {
         }
     }
 
-    /// Sends what waits; a dead connection is dropped, and labwc's exit
-    /// follows.
-    fn flush(&mut self) {
-        if let Some(c) = &mut self.client
-            && c.dispatch().is_err()
-        {
-            self.client = None;
+    /// Sends what waits, and reads what came; a dead connection is
+    /// dropped, and labwc's exit follows. True if anything changed.
+    fn flush(&mut self) -> bool {
+        let Some(c) = &mut self.client else {
+            return false;
+        };
+        match c.dispatch() {
+            Ok(changes) => {
+                for ch in &changes {
+                    if let gh0st_wayland::Change::Idle(idle) = ch {
+                        self.active = !idle;
+                    }
+                }
+                !changes.is_empty()
+            }
+            Err(_) => {
+                self.client = None;
+                self.active = false;
+                true
+            }
         }
     }
 
@@ -170,6 +197,7 @@ impl Tv for Real {
         let pid = r.pid;
         self.release_keys();
         self.client = None;
+        self.active = false;
         self.dir = None;
         self.stopping = true;
         session::signal_group(pid, libc::SIGTERM);
@@ -272,6 +300,10 @@ impl Tv for Real {
         self.with_client(|c| c.set_power(on));
     }
 
+    fn in_use(&self) -> bool {
+        self.client.is_some() && self.active
+    }
+
     fn lock(&mut self, locked: bool) {
         self.locked = locked;
         if locked {
@@ -313,16 +345,8 @@ impl Tv for Real {
             self.try_connect();
             return true;
         }
-        if let Some(c) = &mut self.client
-            && c.fd() == fd
-        {
-            return match c.dispatch() {
-                Ok(changes) => !changes.is_empty(),
-                Err(_) => {
-                    self.client = None;
-                    true
-                }
-            };
+        if self.client.as_ref().is_some_and(|c| c.fd() == fd) {
+            return self.flush();
         }
         false
     }

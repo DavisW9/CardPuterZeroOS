@@ -324,6 +324,9 @@ struct Shell {
     lock_password: bool,
     /// `gh0st.lock.after`, or None for only by hand.
     lock_after_ms: Option<u64>,
+    /// Apps on link version 3 were told `lock 1`: at the lock screen, or
+    /// once a dark outlasted Lock after.
+    apps_locked: bool,
     /// What `passwd -S` said; None before it answered or when it failed.
     account: Option<Account>,
     probing: bool,
@@ -586,6 +589,7 @@ impl Shell {
             wake_to: None,
             lock_password: config.lock_password(),
             lock_after_ms: config.lock_after_ms(),
+            apps_locked: false,
             account: None,
             probing: false,
             probe_retried: false,
@@ -1164,7 +1168,11 @@ impl Shell {
 
     /// The device locked or unlocked: every app on link version 3 hears it,
     /// in front or behind. The Desktop locks its TV with it.
-    fn tell_lock(&self, locked: bool) {
+    fn lock_apps(&mut self, locked: bool) {
+        if self.apps_locked == locked {
+            return;
+        }
+        self.apps_locked = locked;
         for t in self.tasks.iter() {
             if let Some(l) = t.link.as_ref().filter(|_| t.link_v >= 3) {
                 l.send(&["lock", if locked { "1" } else { "0" }]);
@@ -1984,6 +1992,7 @@ impl Shell {
                 (shell && self.lock_waiting()).then_some(now + 1000),
                 self.wifi_off_at(),
                 self.keyring_lock_at(),
+                self.apps_lock_at(),
                 (self.low.warning() == Warning::Countdown).then_some(now + 1000),
                 self.input.next_at(),
                 shell
@@ -2286,6 +2295,12 @@ impl Shell {
         }
         if self.wifi_off_at().is_some_and(|t| now >= t) {
             self.wifi_sleep();
+        }
+        if self.apps_lock_at().is_some_and(|t| now >= t) {
+            if self.debug {
+                eprintln!("gh0st shell: apps locked in the dark");
+            }
+            self.lock_apps(true);
         }
         if self.keyring_lock_at().is_some_and(|t| now >= t) {
             self.services.tell(&ToDaemon::Lock);
@@ -2707,7 +2722,27 @@ impl Shell {
         if !self.keyring_open || self.screen != Screen::Off {
             return None;
         }
-        Some(self.dark_since? + self.lock_after_ms?)
+        Some(self.lock_from()? + self.lock_after_ms?)
+    }
+
+    /// The dark has lasted Lock after: apps hear `lock 1` now, so the
+    /// Desktop's TV locks with the device, not at the wake.
+    fn apps_lock_at(&self) -> Option<u64> {
+        if self.apps_locked || self.screen != Screen::Off {
+            return None;
+        }
+        Some(self.lock_from()? + self.lock_after_ms?)
+    }
+
+    /// One of our apps says the user is at it away from the panel.
+    fn in_use(&self) -> bool {
+        self.tasks.iter().any(|t| t.ours && t.in_use)
+    }
+
+    /// When the Lock after count starts: the dark, unless an app of ours
+    /// is in use, which holds it off. Apps already locked stay so.
+    fn lock_from(&self) -> Option<u64> {
+        lock_start(self.dark_since, self.in_use(), self.apps_locked)
     }
 
     fn wifi_off_at(&self) -> Option<u64> {
@@ -2747,7 +2782,12 @@ impl Shell {
     /// A key in the dark: the lock screen at rest once Lock after has
     /// passed, else straight back to where it was. True if it locked.
     fn wake(&mut self, now: u64) -> bool {
-        let locked = lock_due(self.lock_secure, self.dark_since, self.lock_after_ms, now);
+        let locked = lock_due(
+            self.lock_secure || self.apps_locked,
+            self.lock_from(),
+            self.lock_after_ms,
+            now,
+        );
         if locked {
             self.screen_on(now);
         } else {
@@ -2827,7 +2867,7 @@ impl Shell {
         // Nothing queued before the lock may run past it.
         self.pending = None;
         self.services.tell(&ToDaemon::Lock);
-        self.tell_lock(true);
+        self.lock_apps(true);
         // What was copied may be a password: it goes with the lock, unless
         // Settings keeps it.
         if self.config.get_bool(config::key::CLIPBOARD_KEEP) != Some(true) {
@@ -2863,7 +2903,7 @@ impl Shell {
     }
 
     fn unlock(&mut self) {
-        self.tell_lock(false);
+        self.lock_apps(false);
         self.lock.rest();
         self.lock_secure = false;
         self.dark_since = None;
@@ -2922,8 +2962,8 @@ impl Shell {
 
     fn wants_password(&self, now: u64) -> bool {
         asks_password(
-            self.lock_secure,
-            self.dark_since,
+            self.lock_secure || self.apps_locked,
+            self.lock_from(),
             self.lock_after_ms,
             now,
             self.lock_password,
@@ -3003,6 +3043,7 @@ impl Shell {
         let mut sounds = Vec::new();
         let mut open_files: Vec<(Option<String>, PathBuf)> = Vec::new();
         let mut leave = false;
+        let mut released = false;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
             while let Some(m) = t.link.as_ref().and_then(|l| l.recv()) {
@@ -3031,6 +3072,12 @@ impl Shell {
                         slept |= t.awake && !on;
                         t.awake = on;
                     }
+                    // Ours only: a hold on the lock is a hold on security.
+                    Some("inuse") if t.ours => {
+                        let on = m.get(1).is_some_and(|v| v == "1");
+                        released |= t.in_use && !on;
+                        t.in_use = on;
+                    }
                     _ => {}
                 }
             }
@@ -3039,7 +3086,12 @@ impl Shell {
             if t.link.as_ref().is_some_and(|l| l.closed()) {
                 t.link = None;
                 t.awake = false;
+                released |= std::mem::take(&mut t.in_use);
             }
+        }
+        // In use until now: the Lock after count starts again from here.
+        if released && self.dark_since.is_some() && !self.apps_locked {
+            self.dark_since = Some(rt::now_ms());
         }
         // The full timeout again from here, not at once.
         if slept {
@@ -4371,6 +4423,8 @@ impl Shell {
             sandboxed,
             started: now,
             closable: !(app.ours && app.entry.no_esc_close),
+            ours: app.ours,
+            in_use: false,
         });
         self.esc = EscHold::default();
         self.toast = None;
@@ -5218,6 +5272,16 @@ fn wifi_marker() -> PathBuf {
         .join("gh0st-wifi-slept")
 }
 
+/// When Lock after starts counting: at the dark, unless an app of ours is
+/// in use away from the panel. Once apps are locked, use changes nothing.
+fn lock_start(dark_since: Option<u64>, in_use: bool, apps_locked: bool) -> Option<u64> {
+    if in_use && !apps_locked {
+        None
+    } else {
+        dark_since
+    }
+}
+
 /// Whether a wake finds the device locked: by hand or at start, or dark at
 /// least `after`. None for `after` locks only by hand.
 fn lock_due(secure: bool, dark_since: Option<u64>, after: Option<u64>, now: u64) -> bool {
@@ -5329,6 +5393,20 @@ fn parse_volume(s: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_in_use_holds_the_lock_off_until_apps_are_locked() {
+        assert_eq!(lock_start(Some(100), false, false), Some(100));
+        assert_eq!(lock_start(Some(100), true, false), None);
+        assert!(!lock_due(
+            false,
+            lock_start(Some(0), true, false),
+            Some(1000),
+            99_999
+        ));
+        // Already locked in the dark: in use again can't undo it.
+        assert_eq!(lock_start(Some(100), true, true), Some(100));
+    }
 
     #[test]
     fn a_wake_locks_past_lock_after_only() {
