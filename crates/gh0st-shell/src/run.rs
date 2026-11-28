@@ -3044,6 +3044,7 @@ impl Shell {
         let mut open_files: Vec<(Option<String>, PathBuf)> = Vec::new();
         let mut leave = false;
         let mut released = false;
+        let mut lock = false;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
             while let Some(m) = t.link.as_ref().and_then(|l| l.recv()) {
@@ -3073,6 +3074,8 @@ impl Shell {
                         t.awake = on;
                     }
                     // Ours only: a hold on the lock is a hold on security.
+                    // Ours only, as inuse: the Desktop's Lock on the TV.
+                    Some("lock") if t.ours => lock = true,
                     Some("inuse") if t.ours => {
                         let on = m.get(1).is_some_and(|v| v == "1");
                         released |= t.in_use && !on;
@@ -3112,6 +3115,11 @@ impl Shell {
         }
         if leave && self.pending.is_none() {
             self.pending = Some(Pending::Leave);
+        }
+        match lock_asked(lock, self.lock_holds(), self.app_front()) {
+            LockAsk::OverApp if self.pending.is_none() => self.pending = Some(Pending::Lock),
+            LockAsk::Now => self.lock_now(rt::now_ms()),
+            _ => {}
         }
         // What an app says stays private while the device is locked.
         if self.locked() {
@@ -5275,6 +5283,24 @@ fn wifi_marker() -> PathBuf {
 
 /// When Lock after starts counting: at the dark, unless an app of ours is
 /// in use away from the panel. Once apps are locked, use changes nothing.
+/// What an app's `lock` asks of the shell.
+#[derive(Debug, PartialEq)]
+enum LockAsk {
+    None,
+    /// An app is in front: it parks first, once the keys are up, as a
+    /// long Tab does.
+    OverApp,
+    Now,
+}
+
+fn lock_asked(asked: bool, holds: bool, app_front: bool) -> LockAsk {
+    match (asked, holds, app_front) {
+        (false, _, _) | (true, true, _) => LockAsk::None,
+        (true, false, true) => LockAsk::OverApp,
+        (true, false, false) => LockAsk::Now,
+    }
+}
+
 fn lock_start(dark_since: Option<u64>, in_use: bool, apps_locked: bool) -> Option<u64> {
     if in_use && !apps_locked {
         None
@@ -5394,6 +5420,18 @@ fn parse_volume(s: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_apps_lock_locks_once_over_the_app_or_at_once() {
+        assert_eq!(lock_asked(false, false, true), LockAsk::None);
+        assert_eq!(
+            lock_asked(true, true, true),
+            LockAsk::None,
+            "already locked"
+        );
+        assert_eq!(lock_asked(true, false, true), LockAsk::OverApp);
+        assert_eq!(lock_asked(true, false, false), LockAsk::Now);
+    }
 
     #[test]
     fn an_app_in_use_holds_the_lock_off_until_apps_are_locked() {

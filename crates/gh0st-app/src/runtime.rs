@@ -242,6 +242,8 @@ pub(crate) struct Runtime {
     pub awake: bool,
     /// `inuse` as last sent.
     pub in_use: bool,
+    /// How many times the page asked the device to lock: for tests.
+    pub lock_asks: u32,
     hold: Option<Hold>,
     /// A key whose hold has run: its repeats and release go nowhere, so
     /// they can't type into what the hold opened.
@@ -290,6 +292,7 @@ impl Runtime {
             busy: None,
             awake: false,
             in_use: false,
+            lock_asks: 0,
             hold: None,
             spent: None,
             pressed: None,
@@ -559,6 +562,12 @@ impl Runtime {
                     }
                 }
                 Request::InUse(_) => {}
+                Request::LockDevice => {
+                    self.lock_asks += 1;
+                    if let Some(l) = &self.link {
+                        l.send(&["lock"]);
+                    }
+                }
                 Request::Open(name) => {
                     if let Some(l) = &self.link {
                         l.send(&["open", &name]);

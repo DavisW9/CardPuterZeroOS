@@ -309,6 +309,11 @@ impl Driver {
 
     /// The app asked the shell to keep the screen on.
     /// What the app's `inuse` says now.
+    /// How many times the page asked the device to lock.
+    pub fn lock_asks(&self) -> u32 {
+        self.rt.lock_asks
+    }
+
     pub fn in_use(&self) -> bool {
         self.rt.in_use
     }

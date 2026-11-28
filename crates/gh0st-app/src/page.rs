@@ -320,6 +320,7 @@ pub(crate) enum Request {
     Notify(String),
     KeepAwake(bool),
     InUse(bool),
+    LockDevice,
     Open(String),
     /// Step back to the app that opened this one, running on behind.
     Leave,
@@ -867,6 +868,13 @@ impl Cx<'_> {
     /// only; false lets the lock count start again.
     pub fn in_use(&mut self, on: bool) {
         self.s.requests.push(Request::InUse(on));
+    }
+
+    /// Locks the device, as a long Tab does: the lock screen asks for the
+    /// password, and every linked app hears `lock`. The shell honours it
+    /// for our own apps only, as the Desktop's power menu on the TV.
+    pub fn lock_device(&mut self) {
+        self.s.requests.push(Request::LockDevice);
     }
 
     /// False while the shell has another app, or itself, in front.
