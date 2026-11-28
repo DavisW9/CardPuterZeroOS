@@ -124,9 +124,16 @@ static void vfb_destroy(struct fb_info *info)
 	atomic_dec(&vfb_count);
 }
 
+/* Apps blank and unblank the panel as they start; a window has no backlight. */
+static int vfb_blank(int blank, struct fb_info *info)
+{
+	return 0;
+}
+
 static const struct fb_ops vfb_ops = {
 	.owner = THIS_MODULE,
 	FB_DEFAULT_DEFERRED_OPS(vfb),
+	.fb_blank = vfb_blank,
 	.fb_destroy = vfb_destroy,
 };
 
