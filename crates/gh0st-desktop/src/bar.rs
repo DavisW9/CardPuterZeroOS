@@ -13,7 +13,7 @@
 //! find an app, the arrows and Enter to open it, and a Windows column to
 //! switch windows and float, fill or close the focused one.
 
-use crate::tree::ConId;
+use crate::tree::{ConId, Layout};
 use crate::tv::WindowId;
 use gh0st_core::status::Net;
 use gh0st_ui::canvas::Canvas;
@@ -81,6 +81,10 @@ impl Default for Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Apps,
+    /// A workspace by number.
+    Ws(i32),
+    /// The layout the focused window sits in.
+    Layout,
     Task(Win),
     /// The close mark on a window's button.
     CloseTask(Win),
@@ -88,7 +92,20 @@ pub enum Part {
     Float,
     Fullscreen,
     Close,
+    Clock,
+    Power,
 }
+
+/// A workspace button: 1 to 4, and the one shown if past them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WsButton {
+    pub num: i32,
+    pub windows: bool,
+    pub urgent: bool,
+}
+
+/// The workspaces the bar always offers.
+pub const WORKSPACES: i32 = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bar {
@@ -97,9 +114,19 @@ pub struct Bar {
     /// Apps asked to open whose window hasn't come yet.
     pub opening: Vec<String>,
     pub status: Status,
+    /// From sway's tree; none without its IPC, and then no workspaces or
+    /// layout show.
+    pub workspaces: Vec<WsButton>,
+    pub current: i32,
+    pub layout: Option<Layout>,
+    /// Where the device's keys go: the TV (true) or the panel. None hides
+    /// the marker.
+    pub keys_on_tv: Option<bool>,
     /// Under the pointer.
     pub hover: Option<Part>,
     pub menu_open: bool,
+    /// The part whose small menu is open.
+    pub popup: Option<Part>,
 }
 
 /// A button's box on the bar: the bar's height less a margin above and
@@ -118,6 +145,11 @@ fn icon_w() -> i32 {
     TV.icon + 2 * TV.pad
 }
 
+/// A workspace's button: square to the button's height.
+fn ws_w() -> i32 {
+    TV.bar_h * 3 / 4
+}
+
 /// A key's name in a pill, as the device draws keys: its width.
 fn pill_w(key: &str) -> i32 {
     TEXT.measure(key) + 2 * TV.pad
@@ -129,7 +161,7 @@ fn pill(c: &mut Canvas, t: &Theme, x: i32, r: Rect, key: &str) -> i32 {
     let w = pill_w(key);
     let h = TV.bar_h * 5 / 8;
     let pr = Rect::new(x, r.y + (r.h - h) / 2, w, h);
-    c.stroke_round_rect(pr, TV.radius / 2, t.c.border);
+    c.stroke_round_rect(pr, TV.radius, t.c.border);
     widgets::text_in(
         c,
         TEXT,
@@ -140,6 +172,16 @@ fn pill(c: &mut Canvas, t: &Theme, x: i32, r: Rect, key: &str) -> i32 {
     x + w
 }
 
+/// The layout's picture.
+pub fn layout_icon(l: Layout) -> &'static str {
+    match l {
+        Layout::SplitH => "columns-2",
+        Layout::SplitV => "rows-2",
+        Layout::Stacked => "rows-3",
+        Layout::Tabbed => "panel-top",
+    }
+}
+
 impl Bar {
     pub fn new(width: i32) -> Bar {
         Bar {
@@ -147,35 +189,77 @@ impl Bar {
             tasks: Vec::new(),
             opening: Vec::new(),
             status: Status::default(),
+            workspaces: Vec::new(),
+            current: 1,
+            layout: None,
+            keys_on_tv: None,
             hover: None,
             menu_open: false,
+            popup: None,
         }
     }
 
-    fn focused(&self) -> Option<&Task> {
+    pub fn focused(&self) -> Option<&Task> {
         self.tasks.iter().find(|t| t.focused)
     }
 
+    /// The workspaces to offer: 1 to 4, and the one shown if past them.
+    pub fn ws_buttons(&self) -> Vec<WsButton> {
+        if self.layout.is_none() {
+            return Vec::new();
+        }
+        let mut nums: Vec<i32> = (1..=WORKSPACES).collect();
+        if self.current > WORKSPACES {
+            nums.push(self.current);
+        }
+        nums.iter()
+            .map(|&n| {
+                self.workspaces
+                    .iter()
+                    .find(|w| w.num == n)
+                    .copied()
+                    .unwrap_or(WsButton {
+                        num: n,
+                        windows: false,
+                        urgent: false,
+                    })
+            })
+            .collect()
+    }
+
+    fn clock_w(&self) -> i32 {
+        TEXT_BOLD.measure(&self.status.clock) + 2 * TV.pad
+    }
+
+    /// The clock and power buttons at the right end, and the status
+    /// before them: their width together.
     fn status_w(&self) -> i32 {
         let s = &self.status;
-        let mut w = TEXT_BOLD.measure(&s.clock);
+        let mut w = icon_w() + TV.gap + self.clock_w();
         if let Some((p, _)) = s.battery {
             w += STATUS_GAP + BATTERY_W + 2 + 4 + TEXT.measure(&format!("{p}%"));
         }
-        w += STATUS_GAP + TV.icon;
-        if s.bluetooth {
+        // The network, and Bluetooth on or off.
+        w += 2 * (STATUS_GAP + TV.icon);
+        if self.keys_on_tv.is_some() {
             w += STATUS_GAP + TV.icon;
         }
         w
     }
 
-    /// Where windows' buttons go: after Apps, before the controls.
+    /// Where windows' buttons go: after Apps, the workspaces and the
+    /// layout; before the controls.
     fn task_area(&self) -> (i32, i32) {
-        let mut right = self.width - TV.pad - self.status_w() - 2 * STATUS_GAP;
+        let mut right = self.width - TV.gap - self.status_w() - 2 * STATUS_GAP;
         if self.focused().is_some() {
             right -= 3 * icon_w() + 3 * (TV.gap / 2) + TV.gap * 2;
         }
-        (TV.gap + apps_w() + TV.gap * 3, right)
+        let mut left = TV.gap + apps_w() + TV.gap * 2;
+        let n = self.ws_buttons().len() as i32;
+        if n > 0 {
+            left += n * (ws_w() + TV.gap / 2) + TV.gap + icon_w() + TV.gap * 2;
+        }
+        (left, right)
     }
 
     /// The width each window's button takes, and how many fit.
@@ -193,12 +277,26 @@ impl Bar {
     /// Every part's box, the close marks before the buttons they sit on.
     pub fn parts(&self) -> Vec<(Rect, Part)> {
         let mut out = vec![(button(TV.gap, apps_w()), Part::Apps)];
+        let mut x = TV.gap + apps_w() + TV.gap * 2;
+        let ws = self.ws_buttons();
+        if !ws.is_empty() {
+            for w in &ws {
+                out.push((button(x, ws_w()), Part::Ws(w.num)));
+                x += ws_w() + TV.gap / 2;
+            }
+            x += TV.gap;
+            out.push((button(x, icon_w()), Part::Layout));
+        }
+        let right = self.width - TV.gap;
+        out.push((button(right - icon_w(), icon_w()), Part::Power));
+        let clock_x = right - icon_w() - TV.gap - self.clock_w();
+        out.push((button(clock_x, self.clock_w()), Part::Clock));
         if self.focused().is_some() {
-            let mut right = self.width - TV.pad - self.status_w() - 2 * STATUS_GAP;
+            let mut r = self.width - TV.gap - self.status_w() - 2 * STATUS_GAP;
             for p in [Part::Close, Part::Fullscreen, Part::Float] {
-                right -= icon_w();
-                out.push((button(right, icon_w()), p));
-                right -= TV.gap / 2;
+                r -= icon_w();
+                out.push((button(r, icon_w()), p));
+                r -= TV.gap / 2;
             }
         }
         let (w, fit) = self.task_slots();
@@ -220,32 +318,76 @@ impl Bar {
             .map(|(_, p)| p)
     }
 
+    /// Where a part sits: for a small menu to open under it.
+    pub fn rect_of(&self, part: Part) -> Option<Rect> {
+        self.parts()
+            .into_iter()
+            .find(|(_, p)| *p == part)
+            .map(|(r, _)| r)
+    }
+
+    /// The window after or before the focused one on this workspace.
+    pub fn next_task(&self, step: i32) -> Option<Win> {
+        let n = self.tasks.len() as i32;
+        if n == 0 {
+            return None;
+        }
+        let at = self
+            .tasks
+            .iter()
+            .position(|t| t.focused)
+            .map_or(-1, |i| i as i32);
+        let i = (at + step).rem_euclid(n);
+        Some(self.tasks[i as usize].id)
+    }
+
     pub fn draw(&self, c: &mut Canvas, t: &Theme) {
         let full = Rect::new(0, 0, self.width, TV.bar_h);
         c.clear(full, t.c.bg);
         c.hline(0, self.width, TV.bar_h - 1, t.c.border);
         let parts = self.parts();
-        let hovered = |p: Part| self.hover == Some(p);
+        let hovered = |p: Part| self.hover == Some(p) || self.popup == Some(p);
+        let ws = self.ws_buttons();
         let mut shown = 0;
         for (r, part) in &parts {
             match *part {
                 Part::Apps => self.draw_apps(c, t, *r),
+                Part::Ws(n) => {
+                    if let Some(w) = ws.iter().find(|w| w.num == n) {
+                        draw_ws(c, t, *r, w, n == self.current, hovered(*part));
+                    }
+                }
+                Part::Layout => {
+                    if let Some(l) = self.layout {
+                        icon_button(c, t, *r, layout_icon(l), hovered(*part), t.c.fg, false);
+                    }
+                }
                 Part::Task(id) => {
                     let Some(task) = self.tasks.iter().find(|x| x.id == id) else {
                         continue;
                     };
-                    let close = hovered(Part::CloseTask(id));
+                    let close = self.hover == Some(Part::CloseTask(id));
                     draw_task(c, t, *r, task, hovered(*part) || close, close);
                     shown += 1;
                 }
                 Part::CloseTask(_) => {}
-                Part::Float => icon_button(c, t, *r, "copy", hovered(*part), t.c.fg),
+                Part::Float => {
+                    let on = self.focused().is_some_and(|f| f.floating);
+                    icon_button(c, t, *r, "copy", hovered(*part), t.c.fg, on);
+                }
                 Part::Fullscreen => {
                     let full = self.focused().is_some_and(|f| f.fullscreen);
                     let name = if full { "minimize" } else { "maximize" };
-                    icon_button(c, t, *r, name, hovered(*part), t.c.fg);
+                    icon_button(c, t, *r, name, hovered(*part), t.c.fg, full);
                 }
-                Part::Close => icon_button(c, t, *r, "x", hovered(*part), t.c.critical),
+                Part::Close => icon_button(c, t, *r, "x", hovered(*part), t.c.critical, false),
+                Part::Clock => {
+                    if hovered(*part) {
+                        c.round_rect(*r, TV.radius, t.c.surface);
+                    }
+                    widgets::text_centre(c, TEXT_BOLD, *r, &self.status.clock, t.c.fg);
+                }
+                Part::Power => icon_button(c, t, *r, "power", hovered(*part), t.c.critical, false),
             }
         }
         let (w, fit) = self.task_slots();
@@ -290,10 +432,12 @@ impl Bar {
         widgets::text_in(c, TEXT_BOLD, tr, "Apps", ink);
     }
 
+    /// Bluetooth, the network and the battery, right to left before the
+    /// clock; then where the keys go.
     fn draw_status(&self, c: &mut Canvas, t: &Theme) {
         let s = &self.status;
         let r = Rect::new(0, 0, self.width, TV.bar_h - 1);
-        let mut x = widgets::text_right(c, TEXT_BOLD, self.width - TV.pad, r, &s.clock, t.c.fg);
+        let mut x = self.width - TV.gap - icon_w() - TV.gap - self.clock_w();
         if let Some((p, charging)) = s.battery {
             x = battery(c, t, x - STATUS_GAP, r, p, charging);
         }
@@ -313,11 +457,36 @@ impl Bar {
                 icon::draw(c, "wifi-off", ICON, x, iy, t.c.muted);
             }
         }
-        if s.bluetooth {
+        x -= STATUS_GAP + TV.icon;
+        let bt = if s.bluetooth { t.c.fg } else { t.c.border };
+        icon::draw(c, "bluetooth", ICON, x, iy, bt);
+        if let Some(tv) = self.keys_on_tv {
             x -= STATUS_GAP + TV.icon;
-            icon::draw(c, "bluetooth", ICON, x, iy, t.c.fg);
+            let ink = if tv { t.c.accent } else { t.c.muted };
+            icon::draw(c, "keyboard", ICON, x, iy, ink);
         }
     }
+}
+
+/// A workspace: its number, filled when it has windows, accent when shown.
+fn draw_ws(c: &mut Canvas, t: &Theme, r: Rect, w: &WsButton, current: bool, hover: bool) {
+    let label = w.num.to_string();
+    let (fill, ink) = if current {
+        (Some(t.c.accent), t.c.accent_fg)
+    } else if w.windows || hover {
+        (Some(t.c.surface), t.c.fg)
+    } else {
+        (None, t.c.muted)
+    };
+    if let Some(f) = fill {
+        c.round_rect(r, TV.radius, f);
+    }
+    let ink = if w.urgent && !current {
+        t.c.critical
+    } else {
+        ink
+    };
+    widgets::text_centre(c, TEXT_BOLD, r, &label, ink);
 }
 
 fn draw_task(c: &mut Canvas, t: &Theme, r: Rect, task: &Task, hover: bool, on_close: bool) {
@@ -364,13 +533,21 @@ fn draw_opening(c: &mut Canvas, t: &Theme, r: Rect, label: &str) {
     widgets::text_in(c, TEXT, tr, label, t.c.muted);
 }
 
-/// `hot` is the icon's colour under the pointer.
-fn icon_button(c: &mut Canvas, t: &Theme, r: Rect, name: &str, hover: bool, hot: Color) {
-    if hover {
+/// `hot` is the icon's colour under the pointer; `on` marks a state that
+/// holds, as a floating window.
+fn icon_button(c: &mut Canvas, t: &Theme, r: Rect, name: &str, hover: bool, hot: Color, on: bool) {
+    if hover || on {
         c.round_rect(r, TV.radius, t.c.surface);
     }
+    let ink = if hover {
+        hot
+    } else if on {
+        t.c.accent
+    } else {
+        t.c.soft()
+    };
     let (x, y) = r.centre(TV.icon, TV.icon);
-    icon::draw(c, name, ICON, x, y, if hover { hot } else { t.c.soft() });
+    icon::draw(c, name, ICON, x, y, ink);
 }
 
 /// Draws the battery right-aligned at `right`; returns its left edge.
@@ -485,7 +662,7 @@ pub struct Menu {
 }
 
 /// Where each row of the menu sits.
-struct Layout {
+struct Rows {
     w: i32,
     h: i32,
     search: Rect,
@@ -541,7 +718,7 @@ impl Menu {
         (room / TV.menu_row).max(1) as usize
     }
 
-    fn layout_of(&self, groups: &[(&'static str, Vec<&Item>)]) -> Layout {
+    fn layout_of(&self, groups: &[(&'static str, Vec<&Item>)]) -> Rows {
         let p = TV.menu_pad;
         let search = Rect::new(p, p, 0, TV.menu_row);
         let top = search.bottom() + p;
@@ -575,7 +752,7 @@ impl Menu {
         let w = 2 * p + cols * TV.menu_col_w;
         let foot_y = top + TV.menu_head + tallest.max(1) as i32 * TV.menu_row + p;
         rows.push(Rect::new(p, foot_y, w - 2 * p, TV.menu_row));
-        Layout {
+        Rows {
             w,
             h: foot_y + TV.menu_row + p,
             search: Rect::new(p, p, w - 2 * p, TV.menu_row),
@@ -586,7 +763,7 @@ impl Menu {
 
     /// The rows as they show now, in a box the size of the whole menu:
     /// typing narrows the rows, never the surface.
-    fn layout(&self) -> Layout {
+    fn layout(&self) -> Rows {
         let all: Vec<(&'static str, Vec<&Item>)> = self
             .groups
             .iter()
@@ -803,6 +980,213 @@ fn draw_row(c: &mut Canvas, t: &Theme, r: Rect, label: &str, icon: &Icon, on: bo
     widgets::text_in(c, TEXT, tr, label, t.c.fg);
 }
 
+/// What a row of a small menu does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Act {
+    Float(Win),
+    Fullscreen(Win),
+    MoveTo(Win, i32),
+    Close(Win),
+    Layout(Layout),
+    Lock,
+    Stop,
+}
+
+/// A row of a small menu. One with no act only says something: the date.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub label: String,
+    pub icon: &'static str,
+    pub act: Option<Act>,
+    /// A state that holds: a floating window's Float, the layout in use.
+    pub on: bool,
+    /// Ends something: drawn in `critical`.
+    pub danger: bool,
+}
+
+/// A small menu under a bar button: a window's actions, the layouts, the
+/// date, or power. The arrows, Enter and Esc work in it, as the mouse does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct List {
+    pub rows: Vec<Row>,
+    pub selected: usize,
+    pub hover: Option<usize>,
+}
+
+impl List {
+    pub fn new(rows: Vec<Row>) -> List {
+        let selected = rows.iter().position(|r| r.act.is_some()).unwrap_or(0);
+        List {
+            rows,
+            selected,
+            hover: None,
+        }
+    }
+
+    pub fn size(&self) -> (i32, i32) {
+        let text = self
+            .rows
+            .iter()
+            .map(|r| TEXT.measure(&r.label))
+            .max()
+            .unwrap_or(0);
+        let w =
+            (TV.menu_pad * 2 + TV.pad * 3 + TV.icon * 2 + text + TV.pad).max(TV.menu_col_w * 3 / 4);
+        let h = TV.menu_pad * 2 + self.rows.len() as i32 * TV.menu_row;
+        (w, h)
+    }
+
+    fn row_rect(&self, i: usize) -> Rect {
+        let (w, _) = self.size();
+        Rect::new(
+            TV.menu_pad,
+            TV.menu_pad + i as i32 * TV.menu_row,
+            w - 2 * TV.menu_pad,
+            TV.menu_row,
+        )
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        (0..self.rows.len()).find(|&i| self.row_rect(i).contains(x, y))
+    }
+
+    /// Up or down to the next row that does something.
+    pub fn step(&mut self, dy: i32) {
+        let n = self.rows.len() as i32;
+        let mut i = self.selected as i32;
+        for _ in 0..n {
+            i = (i + dy).rem_euclid(n.max(1));
+            if self.rows.get(i as usize).is_some_and(|r| r.act.is_some()) {
+                self.selected = i as usize;
+                return;
+            }
+        }
+    }
+
+    pub fn act(&self, i: usize) -> Option<Act> {
+        self.rows.get(i).and_then(|r| r.act)
+    }
+
+    pub fn draw(&self, c: &mut Canvas, t: &Theme) {
+        let (w, h) = self.size();
+        let full = Rect::new(0, 0, w, h);
+        c.clear(full, t.c.bg);
+        c.stroke_round_rect(full, TV.radius, t.c.border);
+        for (i, row) in self.rows.iter().enumerate() {
+            let r = self.row_rect(i);
+            let live = row.act.is_some();
+            let sel = live && (i == self.selected || self.hover == Some(i));
+            if sel {
+                c.round_rect(r.inset(2), TV.radius, t.c.surface);
+                let m = Rect::new(r.x + 2, r.y + r.h / 4, TV.mark_h, r.h / 2);
+                c.fill(m, t.c.accent);
+            }
+            let (_, iy) = r.centre(TV.icon, TV.icon);
+            let tint = if row.danger {
+                t.c.critical
+            } else if sel || row.on {
+                t.c.accent
+            } else {
+                t.c.soft()
+            };
+            icon::draw(c, row.icon, ICON, r.x + TV.pad + 2, iy, tint);
+            let tx = r.x + TV.pad * 2 + 2 + TV.icon;
+            let right = if row.on { TV.icon + TV.pad } else { 0 };
+            let tr = Rect::new(tx, r.y, r.right() - tx - TV.pad - right, r.h);
+            let ink = if live { t.c.fg } else { t.c.soft() };
+            widgets::text_in(c, TEXT, tr, &row.label, ink);
+            if row.on {
+                icon::draw(
+                    c,
+                    "check",
+                    ICON,
+                    r.right() - TV.pad - TV.icon,
+                    iy,
+                    t.c.accent,
+                );
+            }
+        }
+    }
+}
+
+/// A row's maker, for the menus below.
+fn row(label: impl Into<String>, icon: &'static str, act: Act) -> Row {
+    Row {
+        label: label.into(),
+        icon,
+        act: Some(act),
+        on: false,
+        danger: false,
+    }
+}
+
+/// A window's own menu: float or tile, full screen, move it, close it.
+pub fn window_menu(task: &Task, current: i32, workspaces: bool) -> List {
+    let mut rows = vec![
+        Row {
+            on: task.floating,
+            ..row("Float", "copy", Act::Float(task.id))
+        },
+        Row {
+            on: task.fullscreen,
+            ..row("Full screen", "maximize", Act::Fullscreen(task.id))
+        },
+    ];
+    if workspaces {
+        for n in (1..=WORKSPACES).filter(|&n| n != current) {
+            rows.push(row(
+                format!("Move to workspace {n}"),
+                "arrow-right",
+                Act::MoveTo(task.id, n),
+            ));
+        }
+    }
+    rows.push(Row {
+        danger: true,
+        ..row("Close", "x", Act::Close(task.id))
+    });
+    List::new(rows)
+}
+
+/// The layouts the focused window can sit in, the one in use marked.
+pub fn layout_menu(now: Layout) -> List {
+    let rows = [
+        (Layout::SplitH, "Side by side"),
+        (Layout::SplitV, "Above and below"),
+        (Layout::Stacked, "Stacked"),
+        (Layout::Tabbed, "Tabbed"),
+    ]
+    .into_iter()
+    .map(|(l, label)| Row {
+        on: l == now,
+        ..row(label, layout_icon(l), Act::Layout(l))
+    })
+    .collect();
+    List::new(rows)
+}
+
+/// The date, under the clock.
+pub fn date_menu(date: &str) -> List {
+    List::new(vec![Row {
+        label: date.into(),
+        icon: "calendar",
+        act: None,
+        on: false,
+        danger: false,
+    }])
+}
+
+/// Lock and Stop desktop, under the power button.
+pub fn power_menu() -> List {
+    List::new(vec![
+        row("Lock", "lock", Act::Lock),
+        Row {
+            danger: true,
+            ..row("Stop desktop", "power", Act::Stop)
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -993,5 +1377,117 @@ mod tests {
             m.pick(m.hit(stop.x + 3, stop.y + 3).unwrap()),
             Some(Pick::Stop)
         );
+    }
+
+    fn with_sway(mut b: Bar) -> Bar {
+        b.layout = Some(Layout::Tabbed);
+        b.current = 2;
+        b.workspaces = vec![
+            WsButton {
+                num: 1,
+                windows: true,
+                urgent: true,
+            },
+            WsButton {
+                num: 2,
+                windows: true,
+                urgent: false,
+            },
+        ];
+        b
+    }
+
+    #[test]
+    fn workspaces_and_layout_show_only_with_sways_tree() {
+        let b = bar(&[("foot", true)]);
+        assert!(b.ws_buttons().is_empty());
+        assert!(!b.parts().iter().any(|(_, p)| *p == Part::Layout));
+        let b = with_sway(b);
+        let nums: Vec<(i32, bool)> = b.ws_buttons().iter().map(|w| (w.num, w.windows)).collect();
+        assert_eq!(nums, [(1, true), (2, true), (3, false), (4, false)]);
+        let r = b.rect_of(Part::Ws(3)).unwrap();
+        assert_eq!(b.hit(r.x + 2, r.y + 2), Some(Part::Ws(3)));
+        assert!(b.rect_of(Part::Layout).is_some());
+        // Past 4, the one shown joins them.
+        let mut far = b.clone();
+        far.current = 7;
+        assert_eq!(far.ws_buttons().last().map(|w| w.num), Some(7));
+    }
+
+    #[test]
+    fn the_clock_and_power_sit_at_the_right_end() {
+        let b = bar(&[("foot", true)]);
+        let power = b.rect_of(Part::Power).unwrap();
+        let clock = b.rect_of(Part::Clock).unwrap();
+        assert!(power.right() <= b.width && power.right() > b.width - 2 * TV.gap);
+        assert!(clock.right() < power.x);
+        let close = b.rect_of(Part::Close).unwrap();
+        assert!(close.right() < clock.x, "controls before the status");
+    }
+
+    #[test]
+    fn scroll_steps_focus_round_the_windows() {
+        let b = bar(&[("a", false), ("b", true), ("c", false)]);
+        assert_eq!(b.next_task(1), Some(b.tasks[2].id));
+        assert_eq!(b.next_task(-1), Some(b.tasks[0].id));
+        let end = bar(&[("a", false), ("b", true)]);
+        assert_eq!(
+            end.next_task(1),
+            Some(end.tasks[0].id),
+            "round to the first"
+        );
+    }
+
+    #[test]
+    fn a_windows_menu_moves_it_elsewhere_and_marks_its_state() {
+        let mut t = bar(&[("foot", true)]).tasks[0].clone();
+        t.floating = true;
+        let m = window_menu(&t, 2, true);
+        let labels: Vec<&str> = m.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Float",
+                "Full screen",
+                "Move to workspace 1",
+                "Move to workspace 3",
+                "Move to workspace 4",
+                "Close"
+            ]
+        );
+        assert!(m.rows[0].on && !m.rows[1].on);
+        assert_eq!(m.act(2), Some(Act::MoveTo(t.id, 1)));
+        // Without sway's tree, no workspaces to move to.
+        assert_eq!(window_menu(&t, 1, false).rows.len(), 3);
+    }
+
+    #[test]
+    fn lists_step_past_rows_that_only_say_something() {
+        let mut m = List::new(vec![
+            Row {
+                label: "Saturday".into(),
+                icon: "calendar",
+                act: None,
+                on: false,
+                danger: false,
+            },
+            row("Lock", "lock", Act::Lock),
+            row("Stop", "power", Act::Stop),
+        ]);
+        assert_eq!(m.selected, 1, "the first that does something");
+        m.step(1);
+        assert_eq!(m.selected, 2);
+        m.step(1);
+        assert_eq!(m.selected, 1, "round, past the date");
+        assert_eq!(
+            layout_menu(Layout::Stacked)
+                .rows
+                .iter()
+                .filter(|r| r.on)
+                .count(),
+            1
+        );
+        let (w, h) = power_menu().size();
+        assert!(w > 0 && h == 2 * TV.menu_pad + 2 * TV.menu_row);
     }
 }

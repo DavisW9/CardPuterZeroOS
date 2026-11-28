@@ -68,6 +68,11 @@ pub trait Tv {
     fn tick(&mut self);
     /// Stop desktop was picked on the TV. Asking clears it.
     fn take_stop(&mut self) -> bool;
+    /// Where the device's keys go now: the TV (true) or the panel. The
+    /// bar's marker shows it.
+    fn keys_on_tv(&mut self, on: bool);
+    /// Lock was picked on the TV: the device locks. Asking clears it.
+    fn take_lock(&mut self) -> bool;
     /// The fds to watch now; the page follows this after every call.
     fn fds(&self) -> Vec<RawFd>;
     /// `fd` is readable. True if what the page shows may have changed.

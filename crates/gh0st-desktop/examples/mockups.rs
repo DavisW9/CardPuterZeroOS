@@ -7,16 +7,18 @@ use gh0st_app::Options;
 use gh0st_app::testing::Driver;
 use gh0st_core::status::Net;
 use gh0st_desktop::app::App;
-use gh0st_desktop::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task, Win};
+use gh0st_desktop::bar::{
+    Bar, Group, Item, Menu, Part, Pick, Status, Task, Win, WsButton, power_menu, window_menu,
+};
 use gh0st_desktop::fake::Fake;
 use gh0st_desktop::menu::APPS;
+use gh0st_desktop::tree::Layout;
 use gh0st_ui::canvas::Canvas;
 use gh0st_ui::color::rgb;
 use gh0st_ui::geom::Rect;
 use gh0st_ui::snapshot;
 use gh0st_ui::theme::{self, Palette, TV, Theme};
 use gh0st_ui::wallpaper;
-use gh0st_ui::widgets;
 use std::path::{Path, PathBuf};
 
 const WINDOWS: &[(&str, &str)] = &[
@@ -116,6 +118,10 @@ enum Tv {
     Menu,
     /// The menu narrowed by typing.
     Search,
+    /// A window's own menu, from a right click on its button.
+    WindowMenu,
+    /// Power: Lock and Stop desktop.
+    Power,
 }
 
 /// The TV at 720p: the wallpaper, two tiled windows as sway draws them,
@@ -133,22 +139,20 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
         c.blit565(0, 0, w, h, w as usize, &px);
     }
     let windows: &[(&str, &str)] = if scene == Tv::Empty { &[] } else { WINDOWS };
-    let title_h = 24;
-    for (i, (_, title)) in windows.iter().take(2).enumerate() {
-        let x = i as i32 * w / 2;
-        let r = Rect::new(x, TV.bar_h, w / 2, h - TV.bar_h);
-        c.fill(r, p.bg);
-        let bar = Rect::new(x, TV.bar_h, w / 2, title_h);
-        c.fill(bar, if i == 0 { p.surface } else { p.bg });
-        c.stroke_round_rect(r, 0, if i == 0 { p.accent } else { p.border });
-        let tr = Rect::new(x + 8, TV.bar_h, w / 2 - 16, title_h);
-        widgets::text_in(
-            &mut c,
-            TV.text,
-            tr,
-            title,
-            if i == 0 { p.fg } else { p.muted },
+    // Windows as sway draws them: cards in 6 px gaps, 1 px borders, the
+    // focused one in accent, no title bars.
+    let gap = 6;
+    let n = windows.len().min(2) as i32;
+    for i in 0..n {
+        let cw = (w - gap * (n + 1)) / n.max(1);
+        let r = Rect::new(
+            gap + i * (cw + gap),
+            TV.bar_h + gap,
+            cw,
+            h - TV.bar_h - 2 * gap,
         );
+        c.fill(r, p.bg);
+        c.stroke_round_rect(r, 0, if i == 0 { p.accent } else { p.border });
     }
     let mut b = Bar::new(w);
     b.tasks = windows
@@ -170,8 +174,34 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
         net: Net::Wifi(3),
         bluetooth: true,
     };
+    // sway's tree: four workspaces, the first two with windows, tiled
+    // side by side; the keys on the TV.
+    b.layout = Some(Layout::SplitH);
+    b.current = 1;
+    b.workspaces = vec![
+        WsButton {
+            num: 1,
+            windows: true,
+            urgent: false,
+        },
+        WsButton {
+            num: 2,
+            windows: true,
+            urgent: false,
+        },
+    ];
+    b.keys_on_tv = Some(true);
     let menu = matches!(scene, Tv::Menu | Tv::Search);
     b.menu_open = menu;
+    let popup = match scene {
+        Tv::WindowMenu => Some((
+            Part::Task(b.tasks[0].id),
+            window_menu(&b.tasks[0], b.current, true),
+        )),
+        Tv::Power => Some((Part::Power, power_menu())),
+        _ => None,
+    };
+    b.popup = popup.as_ref().map(|(p, _)| *p);
     if scene == Tv::Bar {
         b.hover = Some(Part::Task(Win::Handle(0xff00_0002)));
         b.opening = vec!["Spreadsheet".into()];
@@ -179,6 +209,19 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
     let mut bc = Canvas::new(w, TV.bar_h);
     b.draw(&mut bc, &t);
     c.blit565(0, 0, w, TV.bar_h, w as usize, bc.pixels());
+    if let Some((part, mut list)) = popup {
+        list.selected = 1;
+        let at = b.rect_of(part).unwrap_or_default();
+        let (lw, lh) = list.size();
+        let x = if at.x + lw <= w - TV.gap {
+            at.x
+        } else {
+            at.right() - lw
+        };
+        let mut lc = Canvas::new(lw, lh);
+        list.draw(&mut lc, &t);
+        c.blit565(x, TV.bar_h + TV.gap, lw, lh, lw as usize, lc.pixels());
+    }
     if menu {
         let desktop = APPS
             .iter()
@@ -253,6 +296,8 @@ const SCENES_TV: &[(&str, Tv)] = &[
     ("11-tv-menu", Tv::Menu),
     ("12-tv-search", Tv::Search),
     ("13-tv-empty", Tv::Empty),
+    ("14-tv-window-menu", Tv::WindowMenu),
+    ("15-tv-power", Tv::Power),
 ];
 
 const DEVICE: &[(&str, &str)] = &[

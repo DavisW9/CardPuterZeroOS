@@ -14,8 +14,10 @@
 //! one pixel high lies along the top edge: the pointer touching it lifts
 //! the bar over the window, and leaving the bar lets it sink again.
 
-use crate::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task, Win};
-use crate::tree::Tree;
+use crate::bar::{
+    self, Act, Bar, Group, Item, List, Menu, Part, Pick, Status, Task, Win, WsButton,
+};
+use crate::tree::{Layout as Tiling, Tree};
 use crate::tv::Window;
 use gh0st_ui::canvas::Canvas;
 use gh0st_ui::color::Color;
@@ -23,6 +25,7 @@ use gh0st_ui::theme::{TV, Theme};
 use gh0st_wayland::{Change, Client, Keys, Layer, LayerSpec, Pointer, SurfaceId, anchor};
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 const KEY_ESC: u16 = 1;
 const KEY_BACKSPACE: u16 = 14;
@@ -42,7 +45,28 @@ pub enum Ask {
     Close(Win),
     Float(Win),
     Fullscreen(Win),
+    MoveTo(Win, i32),
+    Workspace(i32),
+    /// The next layout: side by side, stacked, tabbed.
+    LayoutNext,
+    Layout(Tiling),
+    /// Lock the device, and with it the TV.
+    Lock,
     Open(Pick),
+}
+
+impl From<Act> for Ask {
+    fn from(a: Act) -> Ask {
+        match a {
+            Act::Float(w) => Ask::Float(w),
+            Act::Fullscreen(w) => Ask::Fullscreen(w),
+            Act::MoveTo(w, n) => Ask::MoveTo(w, n),
+            Act::Close(w) => Ask::Close(w),
+            Act::Layout(l) => Ask::Layout(l),
+            Act::Lock => Ask::Lock,
+            Act::Stop => Ask::Open(Pick::Stop),
+        }
+    }
 }
 
 /// How long an app may take to show its window before the bar stops
@@ -91,6 +115,13 @@ struct Open {
     menu: Menu,
 }
 
+/// A small menu open under a bar button.
+struct Popup {
+    surface: Surface,
+    catcher: Option<SurfaceId>,
+    list: List,
+}
+
 pub struct TopBar {
     theme: Theme,
     bar: Surface,
@@ -106,6 +137,7 @@ pub struct TopBar {
     opening: Vec<(String, u64)>,
     /// Every window there was at the last count, for telling new ones.
     known: Vec<Win>,
+    popup: Option<Popup>,
 }
 
 fn open_bar(c: &mut Client) -> Option<SurfaceId> {
@@ -150,6 +182,7 @@ impl TopBar {
             raised: false,
             opening: Vec::new(),
             known: Vec::new(),
+            popup: None,
         })
     }
 
@@ -157,6 +190,10 @@ impl TopBar {
     pub fn owns(&self, id: SurfaceId) -> bool {
         id == self.bar.id
             || self.edge == Some(id)
+            || self
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.surface.id == id || p.catcher == Some(id))
             || self
                 .menu
                 .as_ref()
@@ -187,6 +224,9 @@ impl TopBar {
             })
             .collect();
         let all: Vec<Win> = tasks.iter().map(|t| t.id).collect();
+        // No IPC: no workspaces or layout to offer.
+        self.model.layout = None;
+        self.model.workspaces.clear();
         self.take_tasks(c, tasks, all);
     }
 
@@ -209,7 +249,110 @@ impl TopBar {
             })
             .collect();
         let all: Vec<Win> = tree.windows.iter().map(|w| Win::Con(w.id)).collect();
+        let ws: Vec<WsButton> = tree
+            .workspaces
+            .iter()
+            .map(|w| WsButton {
+                num: w.num,
+                windows: w.windows > 0,
+                urgent: w.urgent,
+            })
+            .collect();
+        if ws != self.model.workspaces
+            || self.model.current != tree.current
+            || self.model.layout != Some(tree.layout)
+        {
+            self.model.workspaces = ws;
+            self.model.current = tree.current;
+            self.model.layout = Some(tree.layout);
+            self.bar.dirty = true;
+        }
         self.take_tasks(c, tasks, all);
+    }
+
+    /// Where the device's keys go now, for the bar's marker.
+    pub fn set_keys_on_tv(&mut self, on: Option<bool>) {
+        if self.model.keys_on_tv != on {
+            self.model.keys_on_tv = on;
+            self.bar.dirty = true;
+        }
+    }
+
+    /// Opens a small menu under `from`, closing any other.
+    fn open_popup(&mut self, c: &mut Client, from: Part, list: List) {
+        self.close_menu(c);
+        self.close_popup(c);
+        let (w, h) = list.size();
+        let at = self.model.rect_of(from).unwrap_or_default();
+        // Under the button, held to the TV's right edge when it would pass.
+        let (anchor, margin) = if at.x + w <= self.model.width - TV.gap {
+            (anchor::TOP | anchor::LEFT, [TV.gap, 0, 0, at.x])
+        } else {
+            let right = (self.model.width - at.right()).max(TV.gap);
+            (anchor::TOP | anchor::RIGHT, [TV.gap, right, 0, 0])
+        };
+        let catcher = if c.can_catch() {
+            c.open_catcher("gh0st-popup-catcher").ok()
+        } else {
+            None
+        };
+        let spec = LayerSpec {
+            namespace: "gh0st-popup",
+            layer: Layer::Overlay,
+            anchor,
+            width: w as u32,
+            height: h as u32,
+            exclusive: 0,
+            margin,
+            keys: Keys::Exclusive,
+        };
+        match c.open_layer(&spec) {
+            Ok(id) => {
+                self.popup = Some(Popup {
+                    surface: Surface::new(id),
+                    catcher,
+                    list,
+                });
+                self.model.popup = Some(from);
+                self.bar.dirty = true;
+            }
+            Err(_) => {
+                if let Some(k) = catcher {
+                    let _ = c.close_window(k);
+                }
+            }
+        }
+        self.draw(c);
+    }
+
+    pub fn close_popup(&mut self, c: &mut Client) {
+        if let Some(p) = self.popup.take() {
+            let _ = c.close_window(p.surface.id);
+            if let Some(k) = p.catcher {
+                let _ = c.close_window(k);
+            }
+            self.model.popup = None;
+            self.bar.dirty = true;
+        }
+    }
+
+    /// The focused window's menu, from the keyboard: under its button, or
+    /// under Apps when the button isn't shown.
+    pub fn window_menu(&mut self, c: &mut Client) {
+        let Some(task) = self.model.focused().cloned() else {
+            return;
+        };
+        let from = if self.model.rect_of(Part::Task(task.id)).is_some() {
+            Part::Task(task.id)
+        } else {
+            Part::Apps
+        };
+        let list = bar::window_menu(&task, self.model.current, self.model.layout.is_some());
+        self.open_popup(c, from, list);
+    }
+
+    fn popup_id(&self) -> Option<SurfaceId> {
+        self.popup.as_ref().map(|p| p.surface.id)
     }
 
     /// `all` is every window, on any workspace.
@@ -359,6 +502,7 @@ impl TopBar {
             self.close_menu(c);
             return;
         }
+        self.close_popup(c);
         groups.extend(self.windows_group());
         let max_h = (self.screen_h - TV.bar_h - 2 * TV.gap).max(TV.menu_row * 4);
         let menu = Menu::new(groups, max_h);
@@ -426,7 +570,14 @@ impl TopBar {
                     m.surface.dirty = true;
                 }
             }
+            Change::WindowReady(id) if self.popup_id() == Some(id) => {
+                if let (Some(p), Some((w, h))) = (self.popup.as_mut(), c.surface_size(id)) {
+                    p.surface.canvas = Some(Canvas::new(w as i32, h as i32));
+                    p.surface.dirty = true;
+                }
+            }
             Change::WindowReady(id) | Change::WindowFree(id) if self.owns(id) => {}
+            Change::WindowClosed(id) if self.popup_id() == Some(id) => self.close_popup(c),
             Change::WindowClosed(id) if self.menu_id() == Some(id) => self.close_menu(c),
             // The output went, an HDMI replug: the bar comes back.
             Change::WindowClosed(id) if id == self.bar.id => {
@@ -436,17 +587,23 @@ impl TopBar {
                 }
             }
             Change::Pointer(id, Pointer::Enter { .. }) if self.edge == Some(id) => self.lift(c),
-            Change::Pointer(id, Pointer::Leave) if id == self.bar.id && self.menu.is_none() => {
-                self.bar_pointer(Pointer::Leave, &mut asks);
+            Change::Pointer(id, Pointer::Leave)
+                if id == self.bar.id && self.menu.is_none() && self.popup.is_none() =>
+            {
+                self.bar_pointer(c, Pointer::Leave, &mut asks);
                 self.sink(c);
             }
-            Change::Pointer(id, p) if id == self.bar.id => self.bar_pointer(p, &mut asks),
+            Change::Pointer(id, p) if id == self.bar.id => self.bar_pointer(c, p, &mut asks),
+            Change::Pointer(id, p) if self.popup_id() == Some(id) => {
+                self.popup_pointer(c, p, &mut asks)
+            }
             Change::Pointer(id, p) if self.menu_id() == Some(id) => {
                 self.menu_pointer(c, p, &mut asks)
             }
             Change::Pointer(id, Pointer::Button { down: true, .. }) if self.owns(id) => {
-                // The catcher: a click off the menu.
+                // A catcher: a click off the menu.
                 self.close_menu(c);
+                self.close_popup(c);
             }
             Change::Pointer(id, _) if self.owns(id) => {}
             Change::WindowFocus(id, _) if self.owns(id) => {}
@@ -458,6 +615,25 @@ impl TopBar {
 
     /// A key while the menu has the keyboard. False if it hasn't.
     pub fn key(&mut self, c: &mut Client, code: u16, down: bool, asks: &mut Vec<Ask>) -> bool {
+        if let Some(p) = self.popup.as_mut() {
+            if down {
+                match code {
+                    KEY_UP => p.list.step(-1),
+                    KEY_DOWN => p.list.step(1),
+                    KEY_ENTER => {
+                        asks.extend(p.list.act(p.list.selected).map(Ask::from));
+                        self.close_popup(c);
+                    }
+                    KEY_ESC => self.close_popup(c),
+                    _ => {}
+                }
+                if let Some(p) = self.popup.as_mut() {
+                    p.surface.dirty = true;
+                }
+                self.draw(c);
+            }
+            return true;
+        }
         let Some(m) = self.menu.as_mut() else {
             return false;
         };
@@ -497,7 +673,7 @@ impl TopBar {
         true
     }
 
-    fn bar_pointer(&mut self, p: Pointer, asks: &mut Vec<Ask>) {
+    fn bar_pointer(&mut self, c: &mut Client, p: Pointer, asks: &mut Vec<Ask>) {
         match p {
             Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
                 let hover = self.model.hit(x as i32, y as i32);
@@ -511,10 +687,37 @@ impl TopBar {
                     self.bar.dirty = true;
                 }
             }
+            Pointer::Scroll(v) => {
+                if matches!(self.model.hover, Some(Part::Task(_) | Part::CloseTask(_))) {
+                    let step = if v > 0.0 { 1 } else { -1 };
+                    asks.extend(self.model.next_task(step).map(Ask::Focus));
+                }
+            }
             Pointer::Button { button, down: true } => {
                 let focused = self.model.tasks.iter().find(|t| t.focused).map(|t| t.id);
                 match (self.model.hover, button) {
                     (Some(Part::Apps), BTN_LEFT) => asks.push(Ask::Menu),
+                    (Some(Part::Ws(n)), BTN_LEFT) => asks.push(Ask::Workspace(n)),
+                    (Some(Part::Layout), BTN_LEFT) => asks.push(Ask::LayoutNext),
+                    (Some(Part::Layout), BTN_RIGHT) => {
+                        if let Some(l) = self.model.layout {
+                            self.open_popup(c, Part::Layout, bar::layout_menu(l));
+                        }
+                    }
+                    (Some(Part::Task(id)), BTN_RIGHT) => {
+                        if let Some(t) = self.model.tasks.iter().find(|t| t.id == id).cloned() {
+                            let ws = self.model.layout.is_some();
+                            let list = bar::window_menu(&t, self.model.current, ws);
+                            self.open_popup(c, Part::Task(id), list);
+                        }
+                    }
+                    (Some(Part::Clock), BTN_LEFT) => {
+                        let list = bar::date_menu(&gh0st_core::rt::date_text());
+                        self.open_popup(c, Part::Clock, list);
+                    }
+                    (Some(Part::Power), BTN_LEFT) => {
+                        self.open_popup(c, Part::Power, bar::power_menu());
+                    }
                     (Some(Part::Task(id)), BTN_LEFT) => asks.push(Ask::Focus(id)),
                     (Some(Part::Task(id) | Part::CloseTask(id)), BTN_MIDDLE)
                     | (Some(Part::CloseTask(id)), BTN_LEFT) => asks.push(Ask::Close(id)),
@@ -522,6 +725,39 @@ impl TopBar {
                     (Some(Part::Fullscreen), BTN_LEFT) => asks.extend(focused.map(Ask::Fullscreen)),
                     (Some(Part::Close), BTN_LEFT) => asks.extend(focused.map(Ask::Close)),
                     _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn popup_pointer(&mut self, c: &mut Client, p: Pointer, asks: &mut Vec<Ask>) {
+        let Some(m) = self.popup.as_mut() else {
+            return;
+        };
+        match p {
+            Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
+                let hover = m.list.hit(x as i32, y as i32);
+                if hover != m.list.hover {
+                    m.list.hover = hover;
+                    if let Some(h) = hover.filter(|&h| m.list.act(h).is_some()) {
+                        m.list.selected = h;
+                    }
+                    m.surface.dirty = true;
+                }
+            }
+            Pointer::Leave => {
+                if m.list.hover.take().is_some() {
+                    m.surface.dirty = true;
+                }
+            }
+            Pointer::Button {
+                button: BTN_LEFT,
+                down: true,
+            } => {
+                if let Some(a) = m.list.hover.and_then(|i| m.list.act(i)) {
+                    asks.push(a.into());
+                    self.close_popup(c);
                 }
             }
             _ => {}
@@ -572,6 +808,18 @@ impl TopBar {
             widen(canvas.pixels(), frame);
             if c.present(self.bar.id, 0..TV.bar_h as u32).is_ok() {
                 self.bar.dirty = false;
+            }
+        }
+        if let Some(p) = self.popup.as_mut()
+            && p.surface.dirty
+            && let Some(canvas) = p.surface.canvas.as_mut()
+            && let Some(frame) = c.window_frame(p.surface.id)
+        {
+            p.list.draw(canvas, &theme);
+            widen(canvas.pixels(), frame);
+            let h = canvas.height() as u32;
+            if c.present(p.surface.id, 0..h).is_ok() {
+                p.surface.dirty = false;
             }
         }
         if let Some(m) = self.menu.as_mut()

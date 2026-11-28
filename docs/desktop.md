@@ -93,6 +93,9 @@ device has no Super key.
 |---|---|
 | Alt+Tab, Alt+Shift+Tab | next and previous window |
 | Alt+Space | the app menu |
+| Alt+Shift+Space | the focused window's menu |
+| Alt+1 to 4 | that workspace |
+| Alt+Shift+1 to 4 | move the focused window there |
 | Alt+Return | a terminal |
 | Alt+F4 | close the window |
 | Alt+arrows | focus the window that way |
@@ -118,17 +121,35 @@ device's fonts, icons and palette (`src/bar.rs`, geometry in
 window filling the TV covers it; the pointer at the top edge brings it
 back over the window until the pointer leaves it.
 
+Left to right:
+
 - **Apps** opens the app menu, as Alt+Space does (Super+D on a plugged-in
   keyboard).
-- **A button for each window**, the focused one marked in `accent`. A
-  click focuses; the middle button, or the cross that shows under the
-  pointer, closes. An app asked to open shows as an outlined button with
-  a timer until its window comes (20 s at most).
+- **Workspaces 1 to 4**: filled when one has windows, `accent` for the
+  one on the TV, the number in `critical` when a window there wants
+  attention. A click goes there; Alt+1 to 4 do too, and Alt+Shift+1 to 4
+  move the focused window.
+- **The layout** the focused window sits in: side by side, above and
+  below, stacked or tabbed, as an icon. A click steps side by side,
+  stacked, tabbed; a right click lists them.
+- **A button for each window on this workspace**, the focused one marked
+  in `accent`. A click focuses; the middle button, or the cross that
+  shows under the pointer, closes; scrolling over them steps the focus. A
+  right click opens the window's menu: float, full screen, move to
+  another workspace, close. Alt+Shift+Space opens it for the focused
+  window. An app asked to open shows as an outlined button with a timer
+  until its window comes (20 s at most).
 - **The focused window's controls**: float or tile, fill the TV or give
-  it back, close.
-- **Status**: Bluetooth, the network, the battery and the clock, as the
-  device's own top bar shows them.
+  it back, close. Float and full screen show when they hold.
+- **Status**: where the device's keys go (the keyboard in `accent` while
+  they type on the TV), Bluetooth (dim when off), the network and the
+  battery, as the device's own top bar shows them.
+- **The clock**: a click shows the date.
+- **Power**: Lock, which locks the device and with it the TV, and Stop
+  desktop.
 - With no window open, the bar says **Alt+Space opens the apps**.
+
+There is no volume yet: nothing on the device keeps one to show.
 
 The menu is the keyboard's way to everything the bar does, so the
 device's keyboard needs no pointer:
@@ -148,6 +169,12 @@ for the focused one. Stop desktop is across the foot, beside the keys
 that work. The pointer over a row selects it, so mouse and keys always
 agree on which row is current. A click off the menu closes it. Typing
 narrows the rows; the menu keeps its size.
+
+The bar reads sway's tree over its IPC: `get_tree` after each window or
+workspace event, one asked for at a time however many come, parsed by a
+small JSON reader of ours (`src/json.rs`, `src/tree.rs`). It acts on
+windows by container id. Without the IPC it falls back to Wayland's list
+of windows, with no workspaces or layout to offer.
 
 The bar is a `zwlr_layer_shell_v1` surface in the top layer. The menu is
 one in the overlay layer that takes the keyboard while open, over a clear

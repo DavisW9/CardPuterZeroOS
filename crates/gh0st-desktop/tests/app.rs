@@ -158,6 +158,29 @@ fn stop_desktop_on_the_tv_ends_the_session() {
 }
 
 #[test]
+fn the_tv_hears_where_the_keys_go() {
+    let fake = Fake::running(&[("foot", "foot")]);
+    let keys = fake.keys_tv.clone();
+    let (mut d, _) = drive(fake);
+    assert_eq!(keys.get(), Some(false));
+    d.keys("7");
+    assert_eq!(keys.get(), Some(true));
+    d.keys("fn+tab");
+    assert_eq!(keys.get(), Some(false));
+    assert_eq!(d.lock_asks(), 0);
+}
+
+#[test]
+fn lock_on_the_tv_locks_the_device() {
+    let fake = Fake::running(&[("foot", "foot")]);
+    let lock = fake.lock_asked.clone();
+    let (mut d, _) = drive(fake);
+    lock.set(true);
+    d.wait(61_000);
+    assert_eq!(d.lock_asks(), 1);
+}
+
+#[test]
 fn going_behind_lets_go_of_the_keys() {
     let (mut d, log) = running();
     d.keys("7\ndown a");

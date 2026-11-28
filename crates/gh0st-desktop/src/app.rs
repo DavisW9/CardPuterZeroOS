@@ -68,6 +68,8 @@ pub struct App {
     in_use: bool,
     /// The next minute, for the TV's clock, while a session runs.
     clock: Option<Timer>,
+    /// What we told the TV of where the keys go.
+    keys_told: Option<bool>,
 }
 
 impl App {
@@ -92,6 +94,7 @@ impl App {
             mode: MODES[0].0.into(),
             in_use: false,
             clock: None,
+            keys_told: None,
         }
     }
 
@@ -111,6 +114,14 @@ impl App {
     fn sync(&mut self, cx: &mut Cx) {
         if self.tv.take_stop() {
             self.stop_desktop(cx);
+        }
+        if self.tv.take_lock() {
+            cx.lock_device();
+        }
+        let on_tv = matches!(self.view, View::Tv { .. });
+        if self.keys_told != Some(on_tv) {
+            self.keys_told = Some(on_tv);
+            self.tv.keys_on_tv(on_tv);
         }
         let want = self.tv.fds();
         self.watches.retain(|&(fd, w)| {

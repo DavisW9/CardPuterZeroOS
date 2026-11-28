@@ -65,6 +65,10 @@ pub struct Real {
     h24: bool,
     /// Stop desktop, picked in the TV's menu.
     stop_asked: bool,
+    /// Lock, picked under the TV's power button.
+    lock_asked: bool,
+    /// The device's keys go to the TV, for the bar's marker.
+    keys_tv: bool,
     /// Device apps' own icons, read once, by desktop file.
     icons: Vec<(String, std::rc::Rc<gh0st_ui::image::Image>)>,
 }
@@ -289,6 +293,8 @@ impl Real {
             screen_h: 720,
             h24: true,
             stop_asked: false,
+            lock_asked: false,
+            keys_tv: false,
             icons: Vec::new(),
         }
     }
@@ -388,6 +394,15 @@ impl Real {
             Ask::Close(Win::Handle(id)) => self.with_client(|c| c.close(id)),
             Ask::Float(Win::Handle(id)) => self.on_window(id, "floating toggle"),
             Ask::Fullscreen(Win::Handle(id)) => self.on_window(id, "fullscreen toggle"),
+            Ask::MoveTo(Win::Con(id), n) => {
+                self.on_con(id, &format!("move container to workspace number {n}"))
+            }
+            // Wayland's list knows no workspaces.
+            Ask::MoveTo(Win::Handle(_), _) => {}
+            Ask::Workspace(n) => self.sway(&format!("workspace number {n}")),
+            Ask::LayoutNext => self.sway("layout toggle splith stacking tabbed"),
+            Ask::Layout(l) => self.sway(&format!("layout {}", l.sway())),
+            Ask::Lock => self.lock_asked = true,
             Ask::Open(Pick::Desktop(id)) => {
                 let app = crate::menu::installed(Path::new("/"))
                     .into_iter()
@@ -452,6 +467,15 @@ impl Real {
     /// Runs a sway command on window `id`. Wayland names windows by
     /// handle and sway by its own id, so the window takes focus first, and
     /// a round trip makes sure sway has it before the command arrives.
+    /// Runs a sway command.
+    fn sway(&mut self, cmd: &str) {
+        if let Some(i) = &mut self.ipc
+            && i.command(cmd).is_err()
+        {
+            self.ipc = None;
+        }
+    }
+
     /// Runs a sway command on container `id`.
     fn on_con(&mut self, id: crate::tree::ConId, cmd: &str) {
         if let Some(i) = &mut self.ipc
@@ -506,6 +530,9 @@ impl Real {
                     .client
                     .as_mut()
                     .and_then(|c| TopBar::open(c, theme, screen_h));
+                if let Some(t) = self.topbar.as_mut() {
+                    t.set_keys_on_tv(Some(self.keys_tv));
+                }
                 #[cfg(target_os = "linux")]
                 {
                     self.links = gh0st_core::status::Watch::links().ok();
@@ -987,6 +1014,18 @@ impl Tv for Real {
         std::mem::take(&mut self.stop_asked)
     }
 
+    fn keys_on_tv(&mut self, on: bool) {
+        self.keys_tv = on;
+        if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+            t.set_keys_on_tv(Some(on));
+            t.draw(c);
+        }
+    }
+
+    fn take_lock(&mut self) -> bool {
+        std::mem::take(&mut self.lock_asked)
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         let mut v = Vec::new();
         #[cfg(target_os = "linux")]
@@ -1050,6 +1089,13 @@ impl Tv for Real {
                     for e in events {
                         match e {
                             sway::Event::Binding(w) if w == "menu" => self.ask(Ask::Menu),
+                            sway::Event::Binding(w) if w == "window" => {
+                                if let (Some(t), Some(c)) =
+                                    (self.topbar.as_mut(), self.client.as_mut())
+                                {
+                                    t.window_menu(c);
+                                }
+                            }
                             sway::Event::Binding(_) => {}
                             sway::Event::Tree(tree) => {
                                 if let (Some(t), Some(c)) =

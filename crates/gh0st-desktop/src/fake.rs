@@ -21,6 +21,10 @@ pub struct Fake {
     pub device: Vec<(String, String)>,
     /// A device app's window has the keyboard.
     pub panel: bool,
+    /// Lock, as if picked on the TV: set it from a test.
+    pub lock_asked: Rc<std::cell::Cell<bool>>,
+    /// Where the page last said the keys go.
+    pub keys_tv: Rc<std::cell::Cell<Option<bool>>>,
     /// Stop desktop, as if picked on the TV: set it from a test.
     pub stop_asked: Rc<std::cell::Cell<bool>>,
     shift: bool,
@@ -39,6 +43,8 @@ impl Fake {
             device: Vec::new(),
             panel: false,
             stop_asked: Rc::new(std::cell::Cell::new(false)),
+            keys_tv: Rc::new(std::cell::Cell::new(None)),
+            lock_asked: Rc::new(std::cell::Cell::new(false)),
             shift: false,
             pid: None,
         }
@@ -155,6 +161,14 @@ impl Tv for Fake {
 
     fn tick(&mut self) {
         self.note("tick".into());
+    }
+
+    fn keys_on_tv(&mut self, on: bool) {
+        self.keys_tv.set(Some(on));
+    }
+
+    fn take_lock(&mut self) -> bool {
+        self.lock_asked.replace(false)
     }
 
     fn take_stop(&mut self) -> bool {
