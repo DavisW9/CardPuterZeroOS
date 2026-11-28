@@ -14,8 +14,9 @@
 //! one pixel high lies along the top edge: the pointer touching it lifts
 //! the bar over the window, and leaving the bar lets it sink again.
 
-use crate::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task};
-use crate::tv::{Window, WindowId};
+use crate::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task, Win};
+use crate::tree::Tree;
+use crate::tv::Window;
 use gh0st_ui::canvas::Canvas;
 use gh0st_ui::color::Color;
 use gh0st_ui::theme::{TV, Theme};
@@ -37,10 +38,10 @@ const KEY_DOWN: u16 = 108;
 pub enum Ask {
     /// Open the app menu, or close it.
     Menu,
-    Focus(WindowId),
-    Close(WindowId),
-    Float(WindowId),
-    Fullscreen(WindowId),
+    Focus(Win),
+    Close(Win),
+    Float(Win),
+    Fullscreen(Win),
     Open(Pick),
 }
 
@@ -103,6 +104,8 @@ pub struct TopBar {
     raised: bool,
     /// Apps asked to open, and when, until a window comes for each.
     opening: Vec<(String, u64)>,
+    /// Every window there was at the last count, for telling new ones.
+    known: Vec<Win>,
 }
 
 fn open_bar(c: &mut Client) -> Option<SurfaceId> {
@@ -146,6 +149,7 @@ impl TopBar {
             edge: None,
             raised: false,
             opening: Vec::new(),
+            known: Vec::new(),
         })
     }
 
@@ -163,11 +167,13 @@ impl TopBar {
         self.menu.as_ref().map(|m| m.surface.id)
     }
 
+    /// The windows from Wayland's list, while sway's IPC is down: all of
+    /// them, by handle.
     pub fn set_windows(&mut self, c: &mut Client, windows: &[Window]) {
         let tasks: Vec<Task> = windows
             .iter()
             .map(|w| Task {
-                id: w.id,
+                id: Win::Handle(w.id),
                 title: if w.title.is_empty() {
                     w.app_id.clone()
                 } else {
@@ -176,13 +182,41 @@ impl TopBar {
                 app_id: w.app_id.clone(),
                 focused: w.activated,
                 fullscreen: w.fullscreen,
+                floating: false,
+                urgent: false,
             })
             .collect();
+        let all: Vec<Win> = tasks.iter().map(|t| t.id).collect();
+        self.take_tasks(c, tasks, all);
+    }
+
+    /// The windows from sway's tree: those on the workspace shown.
+    pub fn set_tree(&mut self, c: &mut Client, tree: &Tree) {
+        let tasks: Vec<Task> = tree
+            .here()
+            .map(|w| Task {
+                id: Win::Con(w.id),
+                title: if w.title.is_empty() {
+                    w.app_id.clone()
+                } else {
+                    w.title.clone()
+                },
+                app_id: w.app_id.clone(),
+                focused: w.focused,
+                fullscreen: w.fullscreen,
+                floating: w.floating,
+                urgent: w.urgent,
+            })
+            .collect();
+        let all: Vec<Win> = tree.windows.iter().map(|w| Win::Con(w.id)).collect();
+        self.take_tasks(c, tasks, all);
+    }
+
+    /// `all` is every window, on any workspace.
+    fn take_tasks(&mut self, c: &mut Client, tasks: Vec<Task>, all: Vec<Win>) {
         // Each new window answers the oldest app still opening.
-        let new = tasks
-            .iter()
-            .filter(|t| !self.model.tasks.iter().any(|o| o.id == t.id))
-            .count();
+        let new = all.iter().filter(|id| !self.known.contains(id)).count();
+        self.known = all;
         let done = new.min(self.opening.len());
         if done > 0 {
             self.opening.drain(..done);

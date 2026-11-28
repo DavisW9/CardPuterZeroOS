@@ -6,6 +6,7 @@
 pub mod app;
 pub mod bar;
 pub mod fake;
+pub mod json;
 pub mod keys;
 pub mod look;
 pub mod menu;
@@ -14,4 +15,5 @@ pub mod real;
 pub mod session;
 pub mod sway;
 pub mod topbar;
+pub mod tree;
 pub mod tv;

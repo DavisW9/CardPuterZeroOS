@@ -13,6 +13,7 @@
 //! find an app, the arrows and Enter to open it, and a Windows column to
 //! switch windows and float, fill or close the focused one.
 
+use crate::tree::ConId;
 use crate::tv::WindowId;
 use gh0st_core::status::Net;
 use gh0st_ui::canvas::Canvas;
@@ -35,14 +36,24 @@ const BATTERY_H: i32 = 11;
 /// The keys that open the menu, as the bar's hint names them.
 pub const MENU_KEYS: &str = "Alt+Space";
 
+/// A window as the bar knows it: by sway's container id while the IPC is
+/// up, by its Wayland handle when it isn't. The two never mix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win {
+    Con(ConId),
+    Handle(WindowId),
+}
+
 /// A window, as its button shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {
-    pub id: WindowId,
+    pub id: Win,
     pub title: String,
     pub app_id: String,
     pub focused: bool,
     pub fullscreen: bool,
+    pub floating: bool,
+    pub urgent: bool,
 }
 
 /// The device's state, as its own top bar has it.
@@ -70,9 +81,9 @@ impl Default for Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Apps,
-    Task(WindowId),
+    Task(Win),
     /// The close mark on a window's button.
-    CloseTask(WindowId),
+    CloseTask(Win),
     /// The focused window's controls.
     Float,
     Fullscreen,
@@ -404,7 +415,7 @@ pub enum Pick {
     /// A device app, by its desktop file.
     Device(String),
     /// Focus this window.
-    Window(WindowId),
+    Window(Win),
     /// The focused window's float or tile, fullscreen, close.
     Float,
     Fullscreen,
@@ -802,11 +813,13 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, (title, focused))| Task {
-                id: 0xff00_0000 + i as u32,
+                id: Win::Handle(0xff00_0000 + i as u32),
                 title: title.to_string(),
                 app_id: String::new(),
                 focused: *focused,
                 fullscreen: false,
+                floating: false,
+                urgent: false,
             })
             .collect();
         b.status = Status {
@@ -825,12 +838,15 @@ mod tests {
         let parts = b.parts();
         let (r, _) = parts
             .iter()
-            .find(|(_, p)| *p == Part::Task(0xff00_0001))
+            .find(|(_, p)| *p == Part::Task(Win::Handle(0xff00_0001)))
             .unwrap();
-        assert_eq!(b.hit(r.x + 4, r.y + 4), Some(Part::Task(0xff00_0001)));
+        assert_eq!(
+            b.hit(r.x + 4, r.y + 4),
+            Some(Part::Task(Win::Handle(0xff00_0001)))
+        );
         assert_eq!(
             b.hit(r.right() - 4, r.y + 4),
-            Some(Part::CloseTask(0xff00_0001)),
+            Some(Part::CloseTask(Win::Handle(0xff00_0001))),
             "the close mark wins over its button"
         );
         assert!(parts.iter().any(|(_, p)| *p == Part::Float));

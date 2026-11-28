@@ -7,7 +7,7 @@ use gh0st_app::Options;
 use gh0st_app::testing::Driver;
 use gh0st_core::status::Net;
 use gh0st_desktop::app::App;
-use gh0st_desktop::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task};
+use gh0st_desktop::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task, Win};
 use gh0st_desktop::fake::Fake;
 use gh0st_desktop::menu::APPS;
 use gh0st_ui::canvas::Canvas;
@@ -155,11 +155,13 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
         .iter()
         .enumerate()
         .map(|(i, (app, title))| Task {
-            id: 0xff00_0000 + i as u32,
+            id: Win::Handle(0xff00_0000 + i as u32),
             title: title.to_string(),
             app_id: app.to_string(),
             focused: i == 0,
             fullscreen: false,
+            floating: false,
+            urgent: false,
         })
         .collect();
     b.status = Status {
@@ -171,7 +173,7 @@ fn tv(p: &Palette, scene: Tv) -> Canvas {
     let menu = matches!(scene, Tv::Menu | Tv::Search);
     b.menu_open = menu;
     if scene == Tv::Bar {
-        b.hover = Some(Part::Task(0xff00_0002));
+        b.hover = Some(Part::Task(Win::Handle(0xff00_0002)));
         b.opening = vec!["Spreadsheet".into()];
     }
     let mut bc = Canvas::new(w, TV.bar_h);

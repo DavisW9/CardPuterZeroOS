@@ -2,7 +2,7 @@
 //! through our Wayland client, and HDMI plugging through uevents. Nothing
 //! polls: the page watches the fds `fds` names.
 
-use crate::bar::{Group, Icon, Item, Pick};
+use crate::bar::{Group, Icon, Item, Pick, Win};
 use crate::menu::Entry;
 use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
@@ -305,8 +305,11 @@ impl Real {
     fn refresh_bar(&mut self) {
         let h24 = self.h24;
         if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
-            let ws = c.windows();
-            t.set_windows(c, &ws);
+            // sway's tree when its IPC is up; Wayland's list when not.
+            if self.ipc.is_none() {
+                let ws = c.windows();
+                t.set_windows(c, &ws);
+            }
             t.set_status(topbar::status(h24));
             t.draw(c);
         }
@@ -377,10 +380,14 @@ impl Real {
                     t.draw(c);
                 }
             }
-            Ask::Focus(id) => self.with_client(|c| c.activate(id)),
-            Ask::Close(id) => self.with_client(|c| c.close(id)),
-            Ask::Float(id) => self.on_window(id, "floating toggle"),
-            Ask::Fullscreen(id) => self.on_window(id, "fullscreen toggle"),
+            Ask::Focus(Win::Con(id)) => self.on_con(id, "focus"),
+            Ask::Close(Win::Con(id)) => self.on_con(id, "kill"),
+            Ask::Float(Win::Con(id)) => self.on_con(id, "floating toggle"),
+            Ask::Fullscreen(Win::Con(id)) => self.on_con(id, "fullscreen toggle"),
+            Ask::Focus(Win::Handle(id)) => self.with_client(|c| c.activate(id)),
+            Ask::Close(Win::Handle(id)) => self.with_client(|c| c.close(id)),
+            Ask::Float(Win::Handle(id)) => self.on_window(id, "floating toggle"),
+            Ask::Fullscreen(Win::Handle(id)) => self.on_window(id, "fullscreen toggle"),
             Ask::Open(Pick::Desktop(id)) => {
                 let app = crate::menu::installed(Path::new("/"))
                     .into_iter()
@@ -445,6 +452,15 @@ impl Real {
     /// Runs a sway command on window `id`. Wayland names windows by
     /// handle and sway by its own id, so the window takes focus first, and
     /// a round trip makes sure sway has it before the command arrives.
+    /// Runs a sway command on container `id`.
+    fn on_con(&mut self, id: crate::tree::ConId, cmd: &str) {
+        if let Some(i) = &mut self.ipc
+            && i.command(&format!("[con_id={}] {cmd}", id.0)).is_err()
+        {
+            self.ipc = None;
+        }
+    }
+
     fn on_window(&mut self, id: WindowId, cmd: &str) {
         self.with_client(|c| {
             c.activate(id)?;
@@ -477,7 +493,7 @@ impl Real {
                 self.client = Some(c);
                 self.ipc = ipc.and_then(|p| sway::Ipc::connect(&p).ok());
                 if let Some(i) = &mut self.ipc
-                    && i.watch_bindings().is_err()
+                    && i.watch().is_err()
                 {
                     self.ipc = None;
                 }
@@ -581,7 +597,9 @@ impl Real {
                     }
                 }
                 Change::Windows => {
-                    if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+                    if self.ipc.is_none()
+                        && let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut())
+                    {
                         let ws = c.windows();
                         t.set_windows(c, &ws);
                         t.draw(c);
@@ -1028,17 +1046,27 @@ impl Tv for Real {
             // Replies to our commands, and our keys: `nop gh0st menu`.
             // sway gone ends with the client.
             match i.read() {
-                Ok(words) => {
-                    if i.flush().is_err() {
-                        self.ipc = None;
-                    }
-                    for w in words {
-                        if w == "menu" {
-                            self.ask(Ask::Menu);
+                Ok(events) => {
+                    for e in events {
+                        match e {
+                            sway::Event::Binding(w) if w == "menu" => self.ask(Ask::Menu),
+                            sway::Event::Binding(_) => {}
+                            sway::Event::Tree(tree) => {
+                                if let (Some(t), Some(c)) =
+                                    (self.topbar.as_mut(), self.client.as_mut())
+                                {
+                                    t.set_tree(c, &tree);
+                                    t.draw(c);
+                                }
+                            }
                         }
                     }
                 }
-                Err(_) => self.ipc = None,
+                // Back to Wayland's list of windows.
+                Err(_) => {
+                    self.ipc = None;
+                    self.refresh_bar();
+                }
             }
             return false;
         }

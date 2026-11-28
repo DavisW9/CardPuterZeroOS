@@ -7,6 +7,7 @@
 
 use crate::look::{self, hex};
 use crate::session::{Backdrop, Mode};
+use crate::tree::Tree;
 use gh0st_ui::theme::Palette;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -138,21 +139,38 @@ pub fn config(p: &Palette, run: &Path, mode: Mode, backdrop: &Backdrop) -> Strin
     s
 }
 
-/// i3-ipc's message types we send.
+/// i3-ipc's message types we send, and their replies'.
 const RUN_COMMAND: u32 = 0;
 const SUBSCRIBE: u32 = 2;
-/// Events have the top bit set; binding is event 5.
+const GET_TREE: u32 = 4;
+/// Events have the top bit set.
+const EVENT_WORKSPACE: u32 = 0x8000_0000;
+const EVENT_WINDOW: u32 = 0x8000_0003;
 const EVENT_BINDING: u32 = 0x8000_0005;
 const MAGIC: &[u8; 6] = b"i3-ipc";
-/// No reply or event of ours comes near this: a longer one is a fault.
-const MAX_PAYLOAD: usize = 64 * 1024;
+/// A busy session's tree is tens of kilobytes: past this is a fault.
+const MAX_PAYLOAD: usize = 4 << 20;
+
+/// What came over the IPC.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// A `nop gh0st WORD` key: `menu` for `nop gh0st menu`.
+    Binding(String),
+    /// The tree, asked for after windows or workspaces changed.
+    Tree(Tree),
+}
 
 /// One IPC connection in the page's poll loop: commands go out as the
-/// socket takes them, and only binding events come back as anything.
+/// socket takes them; window and workspace events bring a fresh tree, one
+/// asked for at a time however many events come.
 pub struct Ipc {
     sock: UnixStream,
     out: Vec<u8>,
     inbuf: Vec<u8>,
+    /// A tree is on its way.
+    asked: bool,
+    /// Something changed since it was asked for: ask again when it comes.
+    stale: bool,
 }
 
 impl Ipc {
@@ -163,6 +181,8 @@ impl Ipc {
             sock,
             out: Vec::new(),
             inbuf: Vec::new(),
+            asked: false,
+            stale: false,
         })
     }
 
@@ -188,10 +208,21 @@ impl Ipc {
         self.flush()
     }
 
-    /// Asks for binding events: our `nop gh0st ...` keys.
-    pub fn watch_bindings(&mut self) -> io::Result<()> {
-        self.queue(SUBSCRIBE, "[\"binding\"]");
+    /// Hears our `nop gh0st ...` keys and every window and workspace
+    /// change, and asks for the tree now.
+    pub fn watch(&mut self) -> io::Result<()> {
+        self.queue(SUBSCRIBE, "[\"binding\", \"window\", \"workspace\"]");
+        self.ask_tree();
         self.flush()
+    }
+
+    fn ask_tree(&mut self) {
+        if self.asked {
+            self.stale = true;
+        } else {
+            self.queue(GET_TREE, "");
+            self.asked = true;
+        }
     }
 
     /// Writes what the socket takes now.
@@ -210,10 +241,9 @@ impl Ipc {
         Ok(())
     }
 
-    /// Reads what came. Returns the `nop gh0st ...` words of the bindings
-    /// pressed, `menu` for `nop gh0st menu`. Err once sway has gone.
-    pub fn read(&mut self) -> io::Result<Vec<String>> {
-        let mut buf = [0u8; 4096];
+    /// Reads what came. Err once sway has gone, or broke the protocol.
+    pub fn read(&mut self) -> io::Result<Vec<Event>> {
+        let mut buf = [0u8; 16 * 1024];
         loop {
             match self.sock.read(&mut buf) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -222,49 +252,63 @@ impl Ipc {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
+            // The rest waits for the next wake.
             if self.inbuf.len() > MAX_PAYLOAD + 14 {
                 break;
             }
         }
-        parse(&mut self.inbuf)
+        let mut out = Vec::new();
+        for (kind, body) in split(&mut self.inbuf)? {
+            match kind {
+                EVENT_BINDING => out.extend(binding_word(&body).map(Event::Binding)),
+                EVENT_WINDOW | EVENT_WORKSPACE => self.ask_tree(),
+                GET_TREE => {
+                    self.asked = false;
+                    if std::mem::take(&mut self.stale) {
+                        self.ask_tree();
+                    }
+                    let tree = crate::json::parse(&body).and_then(|v| crate::tree::read(&v));
+                    out.extend(tree.map(Event::Tree));
+                }
+                _ => {}
+            }
+        }
+        self.flush()?;
+        Ok(out)
     }
 }
 
 /// Takes whole messages off the front of `buf`, leaving a partial one.
-fn parse(buf: &mut Vec<u8>) -> io::Result<Vec<String>> {
+fn split(buf: &mut Vec<u8>) -> io::Result<Vec<(u32, Vec<u8>)>> {
     let mut out = Vec::new();
+    let mut at = 0;
     loop {
-        if buf.len() < 14 {
-            return Ok(out);
+        let rest = &buf[at..];
+        if rest.len() < 14 {
+            break;
         }
-        if &buf[..6] != MAGIC {
+        if &rest[..6] != MAGIC {
             return Err(io::Error::other("sway IPC: bad magic"));
         }
-        let len = u32::from_ne_bytes([buf[6], buf[7], buf[8], buf[9]]) as usize;
-        let kind = u32::from_ne_bytes([buf[10], buf[11], buf[12], buf[13]]);
+        let len = u32::from_ne_bytes([rest[6], rest[7], rest[8], rest[9]]) as usize;
+        let kind = u32::from_ne_bytes([rest[10], rest[11], rest[12], rest[13]]);
         if len > MAX_PAYLOAD {
             return Err(io::Error::other("sway IPC: message too long"));
         }
-        if buf.len() < 14 + len {
-            return Ok(out);
+        if rest.len() < 14 + len {
+            break;
         }
-        if kind == EVENT_BINDING {
-            let body = String::from_utf8_lossy(&buf[14..14 + len]);
-            if let Some(word) = nop_word(&body) {
-                out.push(word);
-            }
-        }
-        buf.drain(..14 + len);
+        out.push((kind, rest[14..14 + len].to_vec()));
+        at += 14 + len;
     }
+    buf.drain(..at);
+    Ok(out)
 }
 
-/// `menu` from a binding event whose command is `nop gh0st menu`. Sway
-/// writes the command as a JSON string; ours hold no escapes.
-fn nop_word(body: &str) -> Option<String> {
-    let key = "\"command\":";
-    let at = body.find(key)? + key.len();
-    let rest = body[at..].trim_start().strip_prefix('"')?;
-    let cmd = &rest[..rest.find('"')?];
+/// `menu` from a binding event whose command is `nop gh0st menu`.
+fn binding_word(body: &[u8]) -> Option<String> {
+    let v = crate::json::parse(body)?;
+    let cmd = v.get("binding")?.str("command")?;
     let word = cmd.strip_prefix("nop ")?.trim().strip_prefix(NOP_PREFIX)?;
     let ok = !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     ok.then(|| word.to_string())
@@ -314,6 +358,15 @@ mod tests {
         assert_eq!(keys.len(), n);
     }
 
+    fn words(buf: &mut Vec<u8>) -> Vec<String> {
+        split(buf)
+            .unwrap()
+            .into_iter()
+            .filter(|(k, _)| *k == EVENT_BINDING)
+            .filter_map(|(_, b)| binding_word(&b))
+            .collect()
+    }
+
     #[test]
     fn binding_events_give_our_words_and_nothing_else() {
         let mut buf = frame(RUN_COMMAND, "[{\"success\":true}]");
@@ -334,10 +387,10 @@ mod tests {
             "{\"binding\":{\"command\":\"nop gh0st menu\"}}",
         );
         buf.extend_from_slice(&half[..20]);
-        assert_eq!(parse(&mut buf).unwrap(), ["menu"]);
+        assert_eq!(words(&mut buf), ["menu"]);
         assert_eq!(buf.len(), 20, "a partial message waits");
         buf.extend_from_slice(&half[20..]);
-        assert_eq!(parse(&mut buf).unwrap(), ["menu"]);
+        assert_eq!(words(&mut buf), ["menu"]);
         assert!(buf.is_empty());
     }
 
@@ -345,10 +398,50 @@ mod tests {
     fn a_bad_or_huge_message_is_a_fault() {
         let mut bad = frame(EVENT_BINDING, "{}");
         bad[0] = b'x';
-        assert!(parse(&mut bad).is_err());
+        assert!(split(&mut bad).is_err());
         let mut huge = MAGIC.to_vec();
         huge.extend_from_slice(&((MAX_PAYLOAD + 1) as u32).to_ne_bytes());
         huge.extend_from_slice(&0u32.to_ne_bytes());
-        assert!(parse(&mut huge).is_err());
+        assert!(split(&mut huge).is_err());
+    }
+
+    #[test]
+    fn changes_ask_for_one_tree_at_a_time() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        a.set_nonblocking(true).unwrap();
+        let mut ipc = Ipc {
+            sock: a,
+            out: Vec::new(),
+            inbuf: Vec::new(),
+            asked: false,
+            stale: false,
+        };
+        ipc.watch().unwrap();
+        // Three window events while the tree is out: one more ask, later.
+        for _ in 0..3 {
+            b.write_all(&frame(EVENT_WINDOW, "{}")).unwrap();
+        }
+        assert!(ipc.read().unwrap().is_empty());
+        // Bigger than a socket's buffer: written as it is read.
+        let mut w = b.try_clone().unwrap();
+        let writer = std::thread::spawn(move || {
+            let tree = include_str!("../tests/fixtures/tree.json");
+            w.write_all(&frame(GET_TREE, tree)).unwrap();
+        });
+        let mut ev = Vec::new();
+        while ev.is_empty() {
+            ev = ipc.read().unwrap();
+        }
+        writer.join().unwrap();
+        assert!(matches!(ev.as_slice(), [Event::Tree(t)] if t.current == 1));
+        b.set_nonblocking(true).unwrap();
+        let mut sent = vec![0u8; 4096];
+        let n = b.read(&mut sent).unwrap();
+        let asks = split(&mut sent[..n].to_vec())
+            .unwrap()
+            .into_iter()
+            .filter(|(k, _)| *k == GET_TREE)
+            .count();
+        assert_eq!(asks, 2, "the first, and one for all three changes");
     }
 }
