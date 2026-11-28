@@ -922,7 +922,7 @@ impl Menu {
             stop_on,
             true,
         );
-        self.draw_keys(c, t, stop);
+        self.draw_keys(c, t, stop, stop.x + stop_w + TV.section);
     }
 
     fn draw_search(&self, c: &mut Canvas, t: &Theme, r: Rect) {
@@ -941,14 +941,18 @@ impl Menu {
     }
 
     /// The keys that work here, right-aligned in the foot.
-    fn draw_keys(&self, c: &mut Canvas, t: &Theme, r: Rect) {
-        let keys: [(&str, &str); 3] = [("Enter", "open"), ("Esc", "close"), ("Tab", "next column")];
-        let w: i32 = keys
-            .iter()
-            .map(|(k, l)| pill_w(k) + TV.pad / 2 + TEXT.measure(l) + TV.pad * 2)
-            .sum();
+    /// The keys that work here, right-aligned on the foot, as many as fit
+    /// right of `left`: the last go first when the menu is narrow.
+    fn draw_keys(&self, c: &mut Canvas, t: &Theme, r: Rect, left: i32) {
+        let all: [(&str, &str); 3] = [("Enter", "open"), ("Esc", "close"), ("Tab", "next column")];
+        let width = |k: &str, l: &str| pill_w(k) + TV.pad / 2 + TEXT.measure(l) + TV.pad * 2;
+        let mut n = all.len();
+        while n > 0 && all[..n].iter().map(|(k, l)| width(k, l)).sum::<i32>() > r.right() - left {
+            n -= 1;
+        }
+        let w: i32 = all[..n].iter().map(|(k, l)| width(k, l)).sum();
         let mut x = r.right() - w;
-        for (k, label) in keys {
+        for (k, label) in &all[..n] {
             x = pill(c, t, x, r, k) + TV.pad / 2;
             let lw = TEXT.measure(label);
             widgets::text_in(c, TEXT, Rect::new(x, r.y, lw, r.h), label, t.c.muted);
