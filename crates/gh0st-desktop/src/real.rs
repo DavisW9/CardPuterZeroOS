@@ -136,7 +136,9 @@ pub fn grants_for(c: &gh0st_core::config::Config, id: &str) -> sandbox::Grants {
 }
 
 /// The framebuffers and DRM cards: a window on the TV draws through
-/// Wayland, and must not take a display.
+/// Wayland, and must not take a display. Symlinks (`fb_lcd`,
+/// `cardputer-zero-internal`) are left: bwrap can't mount over one, and
+/// the node each names is masked.
 pub fn hidden_nodes(dev: &Path) -> Vec<PathBuf> {
     let mut v = Vec::new();
     for (dir, prefix) in [(dev.to_path_buf(), "fb"), (dev.join("dri"), "card")] {
@@ -144,7 +146,8 @@ pub fn hidden_nodes(dev: &Path) -> Vec<PathBuf> {
             for e in rd.flatten() {
                 let name = e.file_name();
                 let name = name.to_string_lossy();
-                if name.starts_with(prefix) {
+                let link = e.file_type().is_ok_and(|t| t.is_symlink());
+                if name.starts_with(prefix) && !link {
                     v.push(dir.join(&*name));
                 }
             }
@@ -249,6 +252,17 @@ impl Real {
         }
     }
 
+    /// Drops the TV apps' cgroups that are empty: after a session, and
+    /// before the next in case one was left. The kernel refuses one that
+    /// still holds a process.
+    fn sweep_cgroups(&self) {
+        if let Some(c) = &self.cgroups {
+            for a in crate::menu::APPS {
+                c.remove(a.id);
+            }
+        }
+    }
+
     /// Sends what waits, and reads what came; a dead connection is
     /// dropped, and labwc's exit follows. True if anything changed.
     fn flush(&mut self) -> bool {
@@ -319,6 +333,7 @@ impl Tv for Real {
         if self.running.is_some() {
             return;
         }
+        self.sweep_cgroups();
         self.error = None;
         let mut s = Settings::read(&paths.config);
         s.mode = mode;
@@ -373,6 +388,7 @@ impl Tv for Real {
             session::signal_group(r.pid, libc::SIGKILL);
         }
         session::signal_all(libc::SIGKILL);
+        self.sweep_cgroups();
     }
 
     fn launch(&mut self, app: &Entry) -> Result<(), String> {
@@ -486,7 +502,6 @@ mod tests {
         for f in [
             "fb0",
             "fb1",
-            "fb_lcd",
             "null",
             "dri/card0",
             "dri/card1",
@@ -494,14 +509,14 @@ mod tests {
         ] {
             std::fs::write(d.join(f), "").unwrap();
         }
+        // As on the device: names that point at nodes already masked.
+        std::os::unix::fs::symlink("fb1", d.join("fb_lcd")).unwrap();
+        std::os::unix::fs::symlink("card1", d.join("dri/cardputer-zero-internal")).unwrap();
         let got: Vec<String> = hidden_nodes(&d)
             .iter()
             .map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            got,
-            ["dri/card0", "dri/card1", "fb0", "fb1", "fb_lcd", "uinput"]
-        );
+        assert_eq!(got, ["dri/card0", "dri/card1", "fb0", "fb1", "uinput"]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
