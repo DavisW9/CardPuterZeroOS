@@ -1,0 +1,500 @@
+//! What the Desktop app asks of labwc: the windows, with their titles and
+//! states, focus, close, minimize and maximize for each, and the display's
+//! power. Connecting takes two round trips; after that `dispatch` reads
+//! whatever came and never blocks.
+
+use crate::conn::Conn;
+use crate::wire::{Args, Message, Writer};
+use crate::{Error, Result};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const DISPLAY: u32 = 1;
+/// Ids the server makes start here; ours stay below.
+const SERVER_IDS: u32 = 0xff00_0000;
+/// A title or app id longer than this is cut: the panel shows a line.
+const MAX_TEXT: usize = 256;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// More windows than this is a compositor gone wrong, not a desktop.
+const MAX_WINDOWS: usize = 512;
+
+const TOPLEVEL_MANAGER: &str = "zwlr_foreign_toplevel_manager_v1";
+const POWER_MANAGER: &str = "zwlr_output_power_manager_v1";
+const SEAT: &str = "wl_seat";
+const OUTPUT: &str = "wl_output";
+
+/// A window's handle, unique while the window is open.
+pub type WindowId = u32;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Window {
+    pub id: WindowId,
+    pub title: String,
+    pub app_id: String,
+    pub maximized: bool,
+    pub minimized: bool,
+    /// Focused.
+    pub activated: bool,
+    pub fullscreen: bool,
+}
+
+/// What `dispatch` saw change.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    /// A window opened, closed, or changed title or state.
+    Windows,
+    /// The display went on or off.
+    Power { on: bool },
+    /// The compositor refused a power change.
+    PowerFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Registry,
+    Callback,
+    Manager,
+    Handle,
+    Seat,
+    Output,
+    PowerManager,
+    Power,
+}
+
+struct Global {
+    name: u32,
+    interface: String,
+    version: u32,
+}
+
+struct Output {
+    global: u32,
+    power: Option<u32>,
+}
+
+struct Slot {
+    shown: Window,
+    next: Window,
+    /// After its first `done`: a window with no title yet isn't listed.
+    ready: bool,
+}
+
+pub struct Client {
+    conn: Conn,
+    next_id: u32,
+    objects: HashMap<u32, Kind>,
+    globals: Vec<Global>,
+    manager: Option<u32>,
+    seat: Option<u32>,
+    power_manager: Option<u32>,
+    outputs: Vec<Output>,
+    /// In the order the windows opened.
+    slots: Vec<Slot>,
+    done_syncs: Vec<u32>,
+    setup: bool,
+}
+
+impl Client {
+    /// Connects to the compositor at `path` and reads what it has.
+    pub fn connect(path: &Path) -> Result<Client> {
+        Client::start(Conn::connect(path)?)
+    }
+
+    /// Takes an open connection: binds what we need and reads the windows
+    /// open now. Blocks for at most a few seconds.
+    pub fn start(conn: Conn) -> Result<Client> {
+        let mut c = Client {
+            conn,
+            next_id: 2,
+            objects: HashMap::new(),
+            globals: Vec::new(),
+            manager: None,
+            seat: None,
+            power_manager: None,
+            outputs: Vec::new(),
+            slots: Vec::new(),
+            done_syncs: Vec::new(),
+            setup: true,
+        };
+        let registry = c.new_id(Kind::Registry);
+        c.send(Writer::new(DISPLAY, 1).uint(registry))?;
+        c.roundtrip()?;
+        let wanted = |c: &Client, iface: &str| {
+            c.globals
+                .iter()
+                .find(|g| g.interface == iface)
+                .map(|g| (g.name, g.version))
+        };
+        let (name, version) =
+            wanted(&c, TOPLEVEL_MANAGER).ok_or(Error::Missing(TOPLEVEL_MANAGER))?;
+        c.manager = Some(c.bind(
+            registry,
+            name,
+            TOPLEVEL_MANAGER,
+            version.min(3),
+            Kind::Manager,
+        )?);
+        if let Some((name, _)) = wanted(&c, SEAT) {
+            c.seat = Some(c.bind(registry, name, SEAT, 1, Kind::Seat)?);
+        }
+        if let Some((name, _)) = wanted(&c, POWER_MANAGER) {
+            c.power_manager = Some(c.bind(registry, name, POWER_MANAGER, 1, Kind::PowerManager)?);
+        }
+        let outputs: Vec<u32> = c
+            .globals
+            .iter()
+            .filter(|g| g.interface == OUTPUT)
+            .map(|g| g.name)
+            .collect();
+        for name in outputs {
+            c.add_output(registry, name)?;
+        }
+        c.roundtrip()?;
+        c.setup = false;
+        Ok(c)
+    }
+
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.conn.fd()
+    }
+
+    /// Poll for writing too while this holds.
+    pub fn wants_write(&self) -> bool {
+        self.conn.wants_write()
+    }
+
+    /// The open windows, in the order they opened.
+    pub fn windows(&self) -> Vec<Window> {
+        self.slots
+            .iter()
+            .filter(|s| s.ready)
+            .map(|s| s.shown.clone())
+            .collect()
+    }
+
+    /// Whether the display can be turned off and on.
+    pub fn has_power(&self) -> bool {
+        self.outputs.iter().any(|o| o.power.is_some())
+    }
+
+    /// Reads what came, writes what waits. Never blocks.
+    pub fn dispatch(&mut self) -> Result<Vec<Change>> {
+        self.conn.flush()?;
+        self.conn.fill()?;
+        let mut changes = Vec::new();
+        while let Some(m) = self.conn.pop()? {
+            if let Some(c) = self.handle(m)?
+                && !changes.contains(&c)
+            {
+                changes.push(c);
+            }
+        }
+        self.conn.flush()?;
+        Ok(changes)
+    }
+
+    /// Focuses a window, bringing it back if minimized.
+    pub fn activate(&mut self, id: WindowId) -> Result<()> {
+        let seat = self.seat.ok_or(Error::Missing(SEAT))?;
+        if !self.is_window(id) {
+            return Ok(());
+        }
+        self.send(Writer::new(id, 3))?;
+        self.send(Writer::new(id, 4).uint(seat))
+    }
+
+    pub fn close(&mut self, id: WindowId) -> Result<()> {
+        if self.is_window(id) {
+            self.send(Writer::new(id, 5))?;
+        }
+        Ok(())
+    }
+
+    pub fn set_minimized(&mut self, id: WindowId, on: bool) -> Result<()> {
+        if self.is_window(id) {
+            self.send(Writer::new(id, if on { 2 } else { 3 }))?;
+        }
+        Ok(())
+    }
+
+    pub fn set_maximized(&mut self, id: WindowId, on: bool) -> Result<()> {
+        if self.is_window(id) {
+            self.send(Writer::new(id, if on { 0 } else { 1 }))?;
+        }
+        Ok(())
+    }
+
+    /// Turns every output off or on. A `Change::Power` confirms it.
+    pub fn set_power(&mut self, on: bool) -> Result<()> {
+        let powers: Vec<u32> = self.outputs.iter().filter_map(|o| o.power).collect();
+        if powers.is_empty() {
+            return Err(Error::Missing(POWER_MANAGER));
+        }
+        for p in powers {
+            self.send(Writer::new(p, 0).uint(on as u32))?;
+        }
+        Ok(())
+    }
+
+    fn is_window(&self, id: WindowId) -> bool {
+        self.objects.get(&id) == Some(&Kind::Handle)
+    }
+
+    fn new_id(&mut self, kind: Kind) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.objects.insert(id, kind);
+        id
+    }
+
+    fn send(&mut self, w: Writer) -> Result<()> {
+        let m = w.finish()?;
+        self.conn.queue(m);
+        Ok(())
+    }
+
+    fn bind(
+        &mut self,
+        registry: u32,
+        name: u32,
+        iface: &str,
+        version: u32,
+        kind: Kind,
+    ) -> Result<u32> {
+        let id = self.new_id(kind);
+        self.send(
+            Writer::new(registry, 0)
+                .uint(name)
+                .string(iface)
+                .uint(version)
+                .uint(id),
+        )?;
+        Ok(id)
+    }
+
+    fn add_output(&mut self, registry: u32, name: u32) -> Result<()> {
+        let id = self.bind(registry, name, OUTPUT, 1, Kind::Output)?;
+        let power = match self.power_manager {
+            Some(pm) => {
+                let p = self.new_id(Kind::Power);
+                self.send(Writer::new(pm, 0).uint(p).uint(id))?;
+                Some(p)
+            }
+            None => None,
+        };
+        self.outputs.push(Output {
+            global: name,
+            power,
+        });
+        Ok(())
+    }
+
+    /// Asks for a callback and waits for it, reading everything before it.
+    /// Blocks up to a few seconds. A client about to hang up calls it first:
+    /// libwayland drops a client on hang-up without reading what it sent.
+    pub fn roundtrip(&mut self) -> Result<()> {
+        let cb = self.new_id(Kind::Callback);
+        self.send(Writer::new(DISPLAY, 0).uint(cb))?;
+        let end = Instant::now() + CONNECT_TIMEOUT;
+        loop {
+            self.conn.flush()?;
+            while let Some(m) = self.conn.pop()? {
+                self.handle(m)?;
+            }
+            if let Some(i) = self.done_syncs.iter().position(|&d| d == cb) {
+                self.done_syncs.remove(i);
+                return Ok(());
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::Timeout);
+            }
+            let mut pfd = libc::pollfd {
+                fd: self.conn.fd(),
+                events: libc::POLLIN
+                    | if self.conn.wants_write() {
+                        libc::POLLOUT
+                    } else {
+                        0
+                    },
+                revents: 0,
+            };
+            // SAFETY: one pollfd we own.
+            unsafe { libc::poll(&mut pfd, 1, left.as_millis() as i32) };
+            self.conn.fill()?;
+        }
+    }
+
+    fn slot(&mut self, id: u32) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.shown.id == id)
+    }
+
+    fn handle(&mut self, m: Message) -> Result<Option<Change>> {
+        let mut a = Args::new(&m.body);
+        if m.object == DISPLAY {
+            return match m.opcode {
+                0 => {
+                    let object = a.uint()?;
+                    let code = a.uint()?;
+                    let message = a.string()?.unwrap_or_default();
+                    Err(Error::Protocol {
+                        object,
+                        code,
+                        message,
+                    })
+                }
+                1 => {
+                    let id = a.uint()?;
+                    self.objects.remove(&id);
+                    Ok(None)
+                }
+                _ => Ok(None),
+            };
+        }
+        // Events for an object we no longer know crossed our destroy.
+        let Some(&kind) = self.objects.get(&m.object) else {
+            return Ok(None);
+        };
+        match (kind, m.opcode) {
+            (Kind::Registry, 0) => {
+                let name = a.uint()?;
+                let interface = a
+                    .string()?
+                    .ok_or(Error::Invalid("global without an interface"))?;
+                let version = a.uint()?;
+                let output = interface == OUTPUT;
+                self.globals.push(Global {
+                    name,
+                    interface,
+                    version,
+                });
+                if output && !self.setup {
+                    self.add_output(m.object, name)?;
+                }
+                Ok(None)
+            }
+            (Kind::Registry, 1) => {
+                let name = a.uint()?;
+                self.globals.retain(|g| g.name != name);
+                if let Some(i) = self.outputs.iter().position(|o| o.global == name) {
+                    let o = self.outputs.remove(i);
+                    if let Some(p) = o.power {
+                        self.send(Writer::new(p, 1))?;
+                        self.objects.remove(&p);
+                    }
+                }
+                Ok(None)
+            }
+            (Kind::Callback, 0) => {
+                self.done_syncs.push(m.object);
+                Ok(None)
+            }
+            (Kind::Manager, 0) => {
+                let id = a.uint()?;
+                if id < SERVER_IDS || self.objects.contains_key(&id) {
+                    return Err(Error::Invalid("bad window handle id"));
+                }
+                if self.slots.len() >= MAX_WINDOWS {
+                    return Err(Error::Invalid("too many windows"));
+                }
+                self.objects.insert(id, Kind::Handle);
+                let w = Window {
+                    id,
+                    ..Window::default()
+                };
+                self.slots.push(Slot {
+                    shown: w.clone(),
+                    next: w,
+                    ready: false,
+                });
+                Ok(None)
+            }
+            (Kind::Manager, 1) => {
+                self.manager = None;
+                Ok(None)
+            }
+            (Kind::Handle, 0 | 1) => {
+                let text = cut(a.string()?.unwrap_or_default());
+                if let Some(s) = self.slot(m.object) {
+                    if m.opcode == 0 {
+                        s.next.title = text;
+                    } else {
+                        s.next.app_id = text;
+                    }
+                }
+                Ok(None)
+            }
+            (Kind::Handle, 4) => {
+                let raw = a.array()?;
+                let mut w = Window::default();
+                for word in raw.chunks_exact(4) {
+                    match u32::from_ne_bytes([word[0], word[1], word[2], word[3]]) {
+                        0 => w.maximized = true,
+                        1 => w.minimized = true,
+                        2 => w.activated = true,
+                        3 => w.fullscreen = true,
+                        _ => {}
+                    }
+                }
+                if let Some(s) = self.slot(m.object) {
+                    s.next.maximized = w.maximized;
+                    s.next.minimized = w.minimized;
+                    s.next.activated = w.activated;
+                    s.next.fullscreen = w.fullscreen;
+                }
+                Ok(None)
+            }
+            (Kind::Handle, 5) => {
+                let Some(s) = self.slot(m.object) else {
+                    return Ok(None);
+                };
+                let changed = !s.ready || s.shown != s.next;
+                s.shown = s.next.clone();
+                s.ready = true;
+                Ok(changed.then_some(Change::Windows))
+            }
+            (Kind::Handle, 6) => {
+                // The window is gone; the handle goes with it.
+                self.send(Writer::new(m.object, 7))?;
+                self.objects.remove(&m.object);
+                let was_shown = self
+                    .slots
+                    .iter()
+                    .position(|s| s.shown.id == m.object)
+                    .map(|i| self.slots.remove(i).ready);
+                Ok(was_shown.unwrap_or(false).then_some(Change::Windows))
+            }
+            (Kind::Power, 0) => {
+                let mode = a.uint()?;
+                Ok(Some(Change::Power { on: mode != 0 }))
+            }
+            (Kind::Power, 1) => {
+                self.send(Writer::new(m.object, 1))?;
+                self.objects.remove(&m.object);
+                for o in &mut self.outputs {
+                    if o.power == Some(m.object) {
+                        o.power = None;
+                    }
+                }
+                Ok(Some(Change::PowerFailed))
+            }
+            // Seats, outputs, and window events we don't use.
+            _ => Ok(None),
+        }
+    }
+}
+
+fn cut(mut s: String) -> String {
+    if s.len() > MAX_TEXT {
+        let mut end = MAX_TEXT;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests;

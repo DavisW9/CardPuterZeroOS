@@ -1,0 +1,52 @@
+use gh0st_desktop::{look, menu, session};
+use std::path::Path;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: gh0st-desktop session      run the desktop on HDMI until it ends
+       gh0st-desktop look DIR     write the look for the current palette into DIR";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["session"] => {
+            let paths = match session::Paths::from_env() {
+                Ok(p) => p,
+                Err(e) => return fail(&e),
+            };
+            match session::run(&paths) {
+                Ok(0) => ExitCode::SUCCESS,
+                Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
+                Err(e) => fail(&e),
+            }
+        }
+        ["look", dir] => {
+            let s = session::Settings::read(&gh0st_core::config::default_path());
+            let apps = menu::installed(Path::new("/"));
+            for f in look::files(&s.palette, &apps) {
+                let p = Path::new(dir).join(&f.path);
+                let wrote = p
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|_| std::fs::write(&p, f.body));
+                if let Err(e) = wrote {
+                    return fail(&e);
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn fail(e: &std::io::Error) -> ExitCode {
+    eprintln!("gh0st-desktop: {e}");
+    ExitCode::FAILURE
+}

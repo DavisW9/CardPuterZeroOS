@@ -1,0 +1,301 @@
+//! A fake compositor on the other end of a socket pair, in a thread, plays
+//! the server's side of each test.
+
+use super::*;
+use crate::wire;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::thread;
+
+struct Fake {
+    s: UnixStream,
+    buf: Vec<u8>,
+}
+
+impl Fake {
+    fn read(&mut self) -> Message {
+        loop {
+            if let Some((m, n)) = wire::split(&self.buf).unwrap() {
+                self.buf.drain(..n);
+                return m;
+            }
+            let mut chunk = [0u8; 4096];
+            let n = self.s.read(&mut chunk).unwrap();
+            assert!(n > 0, "client hung up");
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    fn send(&mut self, w: Writer) {
+        self.s.write_all(&w.finish().unwrap()).unwrap();
+    }
+
+    /// Answers a sync the client sent as `m`.
+    fn done(&mut self, m: &Message) {
+        assert_eq!((m.object, m.opcode), (DISPLAY, 0), "expected a sync");
+        let cb = Args::new(&m.body).uint().unwrap();
+        self.send(Writer::new(cb, 0).uint(0));
+        self.send(Writer::new(DISPLAY, 1).uint(cb));
+    }
+
+    fn global(&mut self, registry: u32, name: u32, iface: &str, version: u32) {
+        self.send(
+            Writer::new(registry, 0)
+                .uint(name)
+                .string(iface)
+                .uint(version),
+        );
+    }
+
+    fn window(&mut self, manager: u32, id: u32, title: &str, states: &[u32]) {
+        self.send(Writer::new(manager, 0).uint(id));
+        self.send(Writer::new(id, 0).string(title));
+        self.send(Writer::new(id, 1).string(&title.to_lowercase()));
+        let bytes: Vec<u8> = states.iter().flat_map(|s| s.to_ne_bytes()).collect();
+        self.send(Writer::new(id, 4).array(&bytes));
+        self.send(Writer::new(id, 5));
+    }
+}
+
+#[derive(Debug, Default)]
+struct Bound {
+    by_iface: HashMap<String, (u32, u32)>,
+    powers: Vec<(u32, u32)>,
+}
+
+/// The server side of connecting: globals, then the binds. Returns what the
+/// client bound, by interface: (id, version).
+fn serve_setup(f: &mut Fake, globals: &[(&str, u32)]) -> (u32, Bound) {
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (DISPLAY, 1), "get_registry first");
+    let registry = Args::new(&m.body).uint().unwrap();
+    let sync = f.read();
+    for (i, (iface, v)) in globals.iter().enumerate() {
+        f.global(registry, i as u32 + 1, iface, *v);
+    }
+    f.done(&sync);
+    let mut b = Bound::default();
+    loop {
+        let m = f.read();
+        if m.object == DISPLAY {
+            return (registry, b).also(|_| f.done(&m));
+        }
+        let mut a = Args::new(&m.body);
+        if m.object == registry {
+            let _name = a.uint().unwrap();
+            let iface = a.string().unwrap().unwrap();
+            let version = a.uint().unwrap();
+            let id = a.uint().unwrap();
+            b.by_iface.insert(iface, (id, version));
+        } else {
+            let p = a.uint().unwrap();
+            let output = a.uint().unwrap();
+            b.powers.push((p, output));
+        }
+    }
+}
+
+trait Also: Sized {
+    fn also(self, f: impl FnOnce(&Self)) -> Self {
+        f(&self);
+        self
+    }
+}
+impl<T> Also for T {}
+
+fn pair() -> (Conn, Fake) {
+    let (a, b) = UnixStream::pair().unwrap();
+    (
+        Conn::from_fd(a.into()).unwrap(),
+        Fake {
+            s: b,
+            buf: Vec::new(),
+        },
+    )
+}
+
+/// Waits for the fake to send something, then reads it.
+fn settle(c: &mut Client) -> Vec<Change> {
+    let mut pfd = libc::pollfd {
+        fd: c.fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd we own.
+    unsafe { libc::poll(&mut pfd, 1, 2000) };
+    c.dispatch().unwrap()
+}
+
+const ALL: &[(&str, u32)] = &[
+    ("wl_seat", 7),
+    ("zwlr_foreign_toplevel_manager_v1", 3),
+    ("wl_output", 4),
+    ("zwlr_output_power_manager_v1", 1),
+];
+
+#[test]
+fn lists_the_windows_open_at_connect() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let m = f.read();
+        let registry = Args::new(&m.body).uint().unwrap();
+        let sync = f.read();
+        for (i, (iface, v)) in ALL.iter().enumerate() {
+            f.global(registry, i as u32 + 1, iface, *v);
+        }
+        f.done(&sync);
+        // The binds, then the second sync: answer with two windows first.
+        let mut manager = 0;
+        loop {
+            let m = f.read();
+            if m.object == DISPLAY {
+                f.window(manager, 0xff00_0001, "Foot", &[2]);
+                f.window(manager, 0xff00_0002, "Mousepad", &[0]);
+                f.done(&m);
+                break;
+            }
+            if m.object == registry {
+                let mut a = Args::new(&m.body);
+                a.uint().unwrap();
+                let iface = a.string().unwrap().unwrap();
+                a.uint().unwrap();
+                let id = a.uint().unwrap();
+                if iface == TOPLEVEL_MANAGER {
+                    manager = id;
+                }
+            }
+        }
+        f
+    });
+    let c = Client::start(conn).unwrap();
+    let _f = server.join().unwrap();
+    let w = c.windows();
+    assert_eq!(w.len(), 2);
+    assert_eq!(w[0].title, "Foot");
+    assert_eq!(w[0].app_id, "foot");
+    assert!(w[0].activated && !w[0].maximized);
+    assert!(w[1].maximized && !w[1].activated);
+    assert!(c.has_power());
+}
+
+#[test]
+fn binds_known_versions_and_one_power_per_output() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || serve_setup(&mut f, ALL).1);
+    let _c = Client::start(conn).unwrap();
+    let b = server.join().unwrap();
+    assert_eq!(b.by_iface[TOPLEVEL_MANAGER].1, 3);
+    assert_eq!(b.by_iface[SEAT].1, 1);
+    assert_eq!(b.by_iface[OUTPUT].1, 1);
+    assert_eq!(b.powers.len(), 1);
+    assert_eq!(b.powers[0].1, b.by_iface[OUTPUT].0);
+}
+
+#[test]
+fn no_toplevel_manager_is_an_error() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let m = f.read();
+        let registry = Args::new(&m.body).uint().unwrap();
+        let sync = f.read();
+        f.global(registry, 1, "wl_seat", 7);
+        f.done(&sync);
+    });
+    assert!(matches!(
+        Client::start(conn),
+        Err(Error::Missing(TOPLEVEL_MANAGER))
+    ));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_protocol_error_ends_the_connection() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        f.read();
+        f.read();
+        f.send(Writer::new(DISPLAY, 0).uint(2).uint(1).string("bad"));
+    });
+    match Client::start(conn) {
+        Err(Error::Protocol { code, message, .. }) => {
+            assert_eq!((code, message.as_str()), (1, "bad"));
+        }
+        other => panic!("{:?}", other.err()),
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn windows_change_close_and_get_destroyed() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, ALL);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    let manager = b.by_iface[TOPLEVEL_MANAGER].0;
+    let seat = b.by_iface[SEAT].0;
+
+    // A window appears; it shows only once `done` comes.
+    f.send(Writer::new(manager, 0).uint(0xff00_0005));
+    f.send(Writer::new(0xff00_0005, 0).string("Files"));
+    assert_eq!(settle(&mut c), vec![]);
+    assert!(c.windows().is_empty());
+    f.send(Writer::new(0xff00_0005, 5));
+    assert_eq!(settle(&mut c), vec![Change::Windows]);
+    assert_eq!(c.windows()[0].title, "Files");
+
+    // Focus asks to unminimize, then activate with our seat.
+    c.activate(0xff00_0005).unwrap();
+    c.close(0xff00_0005).unwrap();
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (0xff00_0005, 3));
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (0xff00_0005, 4));
+    assert_eq!(Args::new(&m.body).uint().unwrap(), seat);
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (0xff00_0005, 5));
+
+    // Closed: the client destroys the handle and forgets the window.
+    f.send(Writer::new(0xff00_0005, 6));
+    assert_eq!(settle(&mut c), vec![Change::Windows]);
+    assert!(c.windows().is_empty());
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (0xff00_0005, 7));
+    // Requests for a closed window send nothing.
+    c.close(0xff00_0005).unwrap();
+    assert!(!c.wants_write());
+}
+
+#[test]
+fn power_off_and_its_answer() {
+    let (conn, mut f) = pair();
+    let server = thread::spawn(move || {
+        let (_, b) = serve_setup(&mut f, ALL);
+        (f, b)
+    });
+    let mut c = Client::start(conn).unwrap();
+    let (mut f, b) = server.join().unwrap();
+    let power = b.powers[0].0;
+    c.set_power(false).unwrap();
+    c.dispatch().unwrap();
+    let m = f.read();
+    assert_eq!((m.object, m.opcode), (power, 0));
+    assert_eq!(Args::new(&m.body).uint().unwrap(), 0);
+    f.send(Writer::new(power, 0).uint(0));
+    assert_eq!(settle(&mut c), vec![Change::Power { on: false }]);
+    f.send(Writer::new(power, 1));
+    assert_eq!(settle(&mut c), vec![Change::PowerFailed]);
+    assert!(!c.has_power());
+    assert!(c.set_power(true).is_err());
+}
+
+#[test]
+fn long_titles_are_cut_on_a_char_boundary() {
+    let s = "é".repeat(200);
+    let t = cut(s);
+    assert!(t.len() <= MAX_TEXT);
+    assert!(t.chars().all(|c| c == 'é'));
+}

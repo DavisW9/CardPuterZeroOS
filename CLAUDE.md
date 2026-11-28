@@ -86,6 +86,15 @@ are in `docs/hardware-facts.md`.
   hold`, `src/link/usb.rs`). `src/engine.rs` turns keys into HID reports,
   `src/link/fake.rs` stands in for both links. `examples/mockups.rs` renders
   its screens into `mockups/keyboard`; `docs/keyboard.md` is its guide.
+- `crates/gh0st-desktop`: the HDMI desktop, its own package outside the
+  image. labwc on card0 with the device's look: `src/look.rs` turns the
+  palette into labwc's theme, GTK, editor and foot colours, `src/session.rs`
+  runs labwc and ends what it started. `docs/desktop.md` is its guide.
+- `crates/gh0st-wayland`: our Wayland client, as `gh0st-dbus` is for D-Bus.
+  The wire format with every length checked, one poll loop, and the two
+  wlroots protocols the desktop uses: windows (list, focus, close, minimize,
+  maximize) and the display's power. `tests/fuzz.rs` mutates real events;
+  `examples/windows.rs` drives a running compositor.
 - `crates/gh0st`: one multi-call binary. The name it runs under picks the
   program. `gh0st update` is the update engine and `gh0st store` the
   Store's, both run as root by systemd. `gh0st audio` parks a paused
@@ -126,6 +135,8 @@ are in `docs/hardware-facts.md`.
   saving, colour, budgets and limits.
 - `docs/media.md`: Media, its views and keys, the formats, the helper and
   its messages, and the limits.
+- `docs/desktop.md`: the HDMI desktop, what runs, the look, keys, the apps
+  and their size.
 - `docs/panel-driver.md`: how a frame reaches the panel, how the driver times
   sends against the scan, the present ioctl that paces animations, and the
   overlays it lays over an app.
@@ -175,6 +186,8 @@ are in `docs/hardware-facts.md`.
   preview), libwebpdemux (animated WebP) and libass (subtitles); all but
   libwebpdemux, and libavfilter, load only when a file needs them. Its
   picture, player and link code is the camera helper's, in `native/av`.
+  The desktop package, outside the image, brings labwc, swaybg, wlr-randr
+  and Xwayland, and light apps that share GTK 3: no daemons behind them.
 
 ## Build and test
 
