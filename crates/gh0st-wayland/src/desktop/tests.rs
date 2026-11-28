@@ -653,6 +653,20 @@ fn a_layer_surface_gets_buffers_at_the_size_it_is_given() {
     assert_eq!(settle(&mut c), vec![Change::WindowReady(id)]);
     assert_eq!(c.window_frame(id).unwrap().len(), 1920 * 32);
 
+    // Over a window that fills the screen, and back.
+    c.set_layer(id, Layer::Overlay).unwrap();
+    c.dispatch().unwrap();
+    // Past the acks and the new buffers.
+    let m = loop {
+        let m = f.read();
+        if (m.object, m.opcode) == (id, 8) {
+            break m;
+        }
+    };
+    assert_eq!(Args::new(&m.body).uint().unwrap(), Layer::Overlay as u32);
+    let commit = f.read();
+    assert_eq!((commit.object, commit.opcode), (surface, 6));
+
     f.send(Writer::new(id, 1));
     assert_eq!(settle(&mut c), vec![Change::WindowClosed(id)]);
     c.close_window(id).unwrap();

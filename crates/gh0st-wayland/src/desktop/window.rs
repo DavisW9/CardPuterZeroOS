@@ -296,16 +296,9 @@ impl Client {
 
     /// A clear surface over the whole screen, in the overlay layer, that
     /// takes every click not on a surface opened after it: the way to hear
-    /// a click outside a menu. Costs no buffer of ours.
+    /// a click outside a menu.
     pub fn open_catcher(&mut self, namespace: &str) -> Result<SurfaceId> {
-        let sh = self.shell()?;
-        let compositor = sh.compositor;
-        let ls = sh.layer_shell.ok_or(Error::Missing(LAYER_SHELL))?;
-        let vp = sh.viewporter.ok_or(Error::Missing(VIEWPORTER))?;
-        let sp = sh.single_pixel.ok_or(Error::Missing(SINGLE_PIXEL))?;
-        let surface = self.new_id(Kind::Plain);
-        self.send(Writer::new(compositor, 0).uint(surface))?;
-        let spec = LayerSpec {
+        self.open_clear(&LayerSpec {
             namespace,
             layer: Layer::Overlay,
             anchor: anchor::TOP | anchor::BOTTOM | anchor::LEFT | anchor::RIGHT,
@@ -314,8 +307,20 @@ impl Client {
             exclusive: -1,
             margin: [0; 4],
             keys: Keys::None,
-        };
-        let layer = self.layer_surface(ls, surface, &spec)?;
+        })
+    }
+
+    /// A clear layer surface that hears the pointer: one transparent pixel
+    /// stretched over it, so it costs no buffer of ours.
+    pub fn open_clear(&mut self, spec: &LayerSpec) -> Result<SurfaceId> {
+        let sh = self.shell()?;
+        let compositor = sh.compositor;
+        let ls = sh.layer_shell.ok_or(Error::Missing(LAYER_SHELL))?;
+        let vp = sh.viewporter.ok_or(Error::Missing(VIEWPORTER))?;
+        let sp = sh.single_pixel.ok_or(Error::Missing(SINGLE_PIXEL))?;
+        let surface = self.new_id(Kind::Plain);
+        self.send(Writer::new(compositor, 0).uint(surface))?;
+        let layer = self.layer_surface(ls, surface, spec)?;
         let viewport = self.new_id(Kind::Plain);
         self.send(Writer::new(vp, 1).uint(viewport).uint(surface))?;
         let pixel = self.new_id(Kind::Plain);
@@ -333,11 +338,25 @@ impl Client {
             role: Role::Catcher { viewport, pixel },
             surface,
             bufs: None,
-            w: 0,
-            h: 0,
+            w: spec.width,
+            h: spec.height,
             ready: false,
         });
         Ok(layer)
+    }
+
+    /// Moves a layer surface to another layer: a bar over a window that
+    /// fills the screen, and back.
+    pub fn set_layer(&mut self, id: SurfaceId, layer: Layer) -> Result<()> {
+        let Some(w) = self.windows_ours.iter().find(|w| w.id == id) else {
+            return Ok(());
+        };
+        if matches!(w.role, Role::Toplevel { .. }) {
+            return Ok(());
+        }
+        let surface = w.surface;
+        self.send(Writer::new(id, 8).uint(layer as u32))?;
+        self.send(Writer::new(surface, 6))
     }
 
     fn layer_surface(&mut self, ls: u32, surface: u32, spec: &LayerSpec) -> Result<u32> {

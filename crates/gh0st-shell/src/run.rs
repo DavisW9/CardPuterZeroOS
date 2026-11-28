@@ -4332,6 +4332,7 @@ impl Shell {
             cgroup: cgroup.as_deref(),
             env,
             keep_fd: go.as_ref().map(|(r, _)| r.as_raw_fd()),
+            parent_death: None,
         };
         let fb_path = self.display.device();
         let kb_path = self.input.path();

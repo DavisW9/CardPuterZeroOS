@@ -111,8 +111,9 @@ button drags or resizes from anywhere in it.
 
 A bar across the top of the TV, drawn by the Desktop app with the
 device's fonts, icons and palette (`src/bar.rs`, geometry in
-`gh0st-ui`'s `theme::TV`). sway keeps its strip clear of windows; a
-window filling the TV covers it.
+`gh0st-ui`'s `theme::TV`). sway keeps its strip clear of windows. A
+window filling the TV covers it; the pointer at the top edge brings it
+back over the window until the pointer leaves it.
 
 - **Apps** opens the app menu: the desktop's apps in one column, the
   device's in the next, Stop desktop across the foot. The arrows, Enter
@@ -130,8 +131,11 @@ The bar is a `zwlr_layer_shell_v1` surface in the top layer. The menu is
 one in the overlay layer that takes the keyboard while open, over a clear
 catcher: one transparent pixel (`wp_single_pixel_buffer_manager_v1`)
 stretched over the screen by `wp_viewporter`, so it costs no buffer. A
-click on the catcher closes the menu. Our surfaces set the arrow cursor
-through `wp_cursor_shape_manager_v1`.
+click on the catcher closes the menu. While a window fills the TV, a
+clear strip one pixel high in the overlay layer lies along the top edge:
+the pointer entering it moves the bar to the overlay layer, and leaving
+the bar moves it back. Our surfaces set the arrow cursor through
+`wp_cursor_shape_manager_v1`.
 
 Nothing polls. The clock moves once a minute while the session runs,
 behind or not. The battery and charger come with uevents, the network
@@ -170,6 +174,7 @@ windows focus|close|min|max|restore ID
 windows power off|on
 windows type WORDS
 windows point DX DY
+windows click left|right|middle
 windows lock SECONDS
 windows globals
 ```
@@ -203,7 +208,9 @@ keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
   1080p) and redraws only the rows that changed. sway floats it, as it
   has a fixed size. Its keys go to the pair as the device's own codes.
 - Closing the window ends the app; the app ending closes the window.
-  Ending the Desktop ends them all.
+  Ending the Desktop ends them all. Killed outright, it can't: each device
+  app gets SIGTERM from the kernel when the Desktop dies
+  (`PR_SET_PDEATHSIG`), a sandboxed one through bwrap.
 
 Apps that open DRM directly can't be redirected.
 

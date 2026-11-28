@@ -5,6 +5,10 @@
 //! The menu is an overlay surface that takes the keyboard while open, over
 //! a clear catcher: a click anywhere off the menu lands on the catcher and
 //! closes it, the Apps button's included.
+//!
+//! A window filling the TV covers the bar. While one does, a clear strip
+//! one pixel high lies along the top edge: the pointer touching it lifts
+//! the bar over the window, and leaving the bar lets it sink again.
 
 use crate::bar::{Bar, Group, Menu, Part, Pick, Status, Task};
 use crate::tv::{Window, WindowId};
@@ -65,6 +69,10 @@ pub struct TopBar {
     menu: Option<Open>,
     /// The screen's height, once the bar knows it: the menu's room.
     screen_h: i32,
+    /// The strip along the top edge, while a window fills the TV.
+    edge: Option<SurfaceId>,
+    /// The bar is over the full-screen window now.
+    raised: bool,
 }
 
 fn open_bar(c: &mut Client) -> Option<SurfaceId> {
@@ -105,12 +113,15 @@ impl TopBar {
             model: Bar::new(0),
             menu: None,
             screen_h,
+            edge: None,
+            raised: false,
         })
     }
 
     /// Whether `id` is the bar, the menu or its catcher.
     pub fn owns(&self, id: SurfaceId) -> bool {
         id == self.bar.id
+            || self.edge == Some(id)
             || self
                 .menu
                 .as_ref()
@@ -121,7 +132,7 @@ impl TopBar {
         self.menu.as_ref().map(|m| m.surface.id)
     }
 
-    pub fn set_windows(&mut self, windows: &[Window]) {
+    pub fn set_windows(&mut self, c: &mut Client, windows: &[Window]) {
         let tasks: Vec<Task> = windows
             .iter()
             .map(|w| Task {
@@ -139,6 +150,41 @@ impl TopBar {
             self.model.tasks = tasks;
             self.model.hover = None;
             self.bar.dirty = true;
+        }
+        let full = self.model.tasks.iter().any(|t| t.fullscreen);
+        match (full, self.edge) {
+            (true, None) if c.can_catch() => {
+                let spec = LayerSpec {
+                    namespace: "gh0st-bar-edge",
+                    layer: Layer::Overlay,
+                    anchor: anchor::TOP | anchor::LEFT | anchor::RIGHT,
+                    width: 0,
+                    height: 1,
+                    exclusive: -1,
+                    margin: [0; 4],
+                    keys: Keys::None,
+                };
+                self.edge = c.open_clear(&spec).ok();
+            }
+            (false, Some(e)) => {
+                let _ = c.close_window(e);
+                self.edge = None;
+                self.sink(c);
+            }
+            _ => {}
+        }
+    }
+
+    /// Over the full-screen window, while the pointer is on the bar.
+    fn lift(&mut self, c: &mut Client) {
+        if !self.raised && c.set_layer(self.bar.id, Layer::Overlay).is_ok() {
+            self.raised = true;
+        }
+    }
+
+    fn sink(&mut self, c: &mut Client) {
+        if self.raised && c.set_layer(self.bar.id, Layer::Top).is_ok() {
+            self.raised = false;
         }
     }
 
@@ -229,6 +275,11 @@ impl TopBar {
                 if let Some(n) = open_bar(c) {
                     self.bar = Surface::new(n);
                 }
+            }
+            Change::Pointer(id, Pointer::Enter { .. }) if self.edge == Some(id) => self.lift(c),
+            Change::Pointer(id, Pointer::Leave) if id == self.bar.id && self.menu.is_none() => {
+                self.bar_pointer(Pointer::Leave, &mut asks);
+                self.sink(c);
             }
             Change::Pointer(id, p) if id == self.bar.id => self.bar_pointer(p, &mut asks),
             Change::Pointer(id, p) if self.menu_id() == Some(id) => {

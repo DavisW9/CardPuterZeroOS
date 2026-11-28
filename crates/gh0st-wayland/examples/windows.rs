@@ -6,6 +6,7 @@
 //!   windows power on|off
 //!   windows type WORDS      lowercase letters, digits, space; Enter after
 //!   windows point DX DY     move the pointer
+//!   windows click left      press and release a button: left, right or middle
 //!   windows lock SECONDS    lock the session that long, then unlock
 //!   windows idle MS         watch for that long without input, and back
 //!   windows window          a 4x test pattern; prints its keys until closed
@@ -49,6 +50,15 @@ fn main() -> ExitCode {
             (Ok(x), Ok(y)) => c.pointer_move(x, y),
             _ => Ok(()),
         },
+        ["click", which] => {
+            let b = match *which {
+                "right" => gh0st_wayland::desktop::BTN_RIGHT,
+                "middle" => gh0st_wayland::desktop::BTN_MIDDLE,
+                _ => gh0st_wayland::desktop::BTN_LEFT,
+            };
+            c.pointer_button(b, true)
+                .and_then(|_| c.pointer_button(b, false))
+        }
         ["lock", secs] => lock_for(&mut c, secs.parse().unwrap_or(3)),
         ["idle", ms] => c
             .watch_idle(ms.parse().unwrap_or(5000))

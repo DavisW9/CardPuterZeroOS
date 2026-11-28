@@ -293,7 +293,8 @@ impl Real {
     fn refresh_bar(&mut self) {
         let h24 = self.h24;
         if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
-            t.set_windows(&c.windows());
+            let ws = c.windows();
+            t.set_windows(c, &ws);
             t.set_status(topbar::status(h24));
             t.draw(c);
         }
@@ -547,7 +548,8 @@ impl Real {
                 }
                 Change::Windows => {
                     if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
-                        t.set_windows(&c.windows());
+                        let ws = c.windows();
+                        t.set_windows(c, &ws);
                         t.draw(c);
                     }
                     shown = true;
@@ -581,7 +583,7 @@ impl Default for Real {
 /// its death signal; device apps have none.
 impl Drop for Real {
     fn drop(&mut self) {
-        if self.running.is_some() || !self.panels.is_empty() {
+        if (self.running.is_some() && !self.stopping) || !self.panels.is_empty() {
             self.stop();
         }
     }
@@ -815,6 +817,9 @@ impl Tv for Real {
             cgroup: cgroup.as_deref(),
             env: vec![("PULSE_PROP", format!("gh0st.app={stem}"))],
             keep_fd: None,
+            // Killed outright, the Desktop can't end its device apps: the
+            // kernel does.
+            parent_death: Some(libc::SIGTERM),
         };
         let pid = child::spawn_with(&argv, &dev, false, None, &extra)
             .map_err(|e| format!("{} didn't start: {e}", app.entry.name))?;
