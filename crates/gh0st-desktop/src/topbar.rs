@@ -6,11 +6,15 @@
 //! a clear catcher: a click anywhere off the menu lands on the catcher and
 //! closes it, the Apps button's included.
 //!
+//! The menu is where the keyboard reaches everything the bar does:
+//! typing finds an app, Tab moves a column, and its Windows column
+//! switches windows and floats, fills or closes the focused one.
+//!
 //! A window filling the TV covers the bar. While one does, a clear strip
 //! one pixel high lies along the top edge: the pointer touching it lifts
 //! the bar over the window, and leaving the bar lets it sink again.
 
-use crate::bar::{Bar, Group, Menu, Part, Pick, Status, Task};
+use crate::bar::{Bar, Group, Item, Menu, Part, Pick, Status, Task};
 use crate::tv::{Window, WindowId};
 use gh0st_ui::canvas::Canvas;
 use gh0st_ui::color::Color;
@@ -20,6 +24,8 @@ use gh0st_wayland::{Change, Client, Keys, Layer, LayerSpec, Pointer, SurfaceId, 
 const BTN_LEFT: u32 = 0x110;
 const BTN_MIDDLE: u32 = 0x112;
 const KEY_ESC: u16 = 1;
+const KEY_BACKSPACE: u16 = 14;
+const KEY_TAB: u16 = 15;
 const KEY_ENTER: u16 = 28;
 const KEY_UP: u16 = 103;
 const KEY_LEFT: u16 = 105;
@@ -36,6 +42,28 @@ pub enum Ask {
     Float(WindowId),
     Fullscreen(WindowId),
     Open(Pick),
+}
+
+/// How long an app may take to show its window before the bar stops
+/// saying it is opening.
+const OPENING_MS: u64 = 20_000;
+
+/// The character a key types into the search, by its Linux code on a US
+/// keymap: letters, digits, space and the hyphen.
+fn typed(code: u16) -> Option<char> {
+    const ROWS: [(u16, &str); 4] = [
+        (2, "1234567890-"),
+        (16, "qwertyuiop"),
+        (30, "asdfghjkl"),
+        (44, "zxcvbnm"),
+    ];
+    if code == 57 {
+        return Some(' ');
+    }
+    ROWS.iter().find_map(|&(first, row)| {
+        let i = code.checked_sub(first)? as usize;
+        row.chars().nth(i)
+    })
 }
 
 /// A surface of ours and the picture for it.
@@ -73,6 +101,8 @@ pub struct TopBar {
     edge: Option<SurfaceId>,
     /// The bar is over the full-screen window now.
     raised: bool,
+    /// Apps asked to open, and when, until a window comes for each.
+    opening: Vec<(String, u64)>,
 }
 
 fn open_bar(c: &mut Client) -> Option<SurfaceId> {
@@ -115,6 +145,7 @@ impl TopBar {
             screen_h,
             edge: None,
             raised: false,
+            opening: Vec::new(),
         })
     }
 
@@ -142,10 +173,21 @@ impl TopBar {
                 } else {
                     w.title.clone()
                 },
+                app_id: w.app_id.clone(),
                 focused: w.activated,
                 fullscreen: w.fullscreen,
             })
             .collect();
+        // Each new window answers the oldest app still opening.
+        let new = tasks
+            .iter()
+            .filter(|t| !self.model.tasks.iter().any(|o| o.id == t.id))
+            .count();
+        let done = new.min(self.opening.len());
+        if done > 0 {
+            self.opening.drain(..done);
+            self.sync_opening();
+        }
         if tasks != self.model.tasks {
             self.model.tasks = tasks;
             self.model.hover = None;
@@ -188,6 +230,88 @@ impl TopBar {
         }
     }
 
+    /// An app was asked to open: the bar says so until its window comes.
+    pub fn opening(&mut self, label: &str) {
+        self.opening
+            .push((label.to_string(), gh0st_core::rt::now_ms()));
+        self.sync_opening();
+    }
+
+    /// Forgets apps that never showed a window.
+    pub fn expire(&mut self) {
+        let now = gh0st_core::rt::now_ms();
+        let before = self.opening.len();
+        self.opening.retain(|(_, at)| now < at + OPENING_MS);
+        if self.opening.len() != before {
+            self.sync_opening();
+        }
+    }
+
+    fn sync_opening(&mut self) {
+        self.model.opening = self.opening.iter().map(|(l, _)| l.clone()).collect();
+        self.bar.dirty = true;
+    }
+
+    /// The Windows column: each window, then what the bar's controls do to
+    /// the focused one.
+    fn windows_group(&self) -> Option<Group> {
+        if self.model.tasks.is_empty() {
+            return None;
+        }
+        let mut items: Vec<Item> = self
+            .model
+            .tasks
+            .iter()
+            .map(|t| Item {
+                label: if t.title.is_empty() {
+                    "Window".into()
+                } else {
+                    t.title.clone()
+                },
+                icon: crate::menu::icon_for(&t.app_id, "").into(),
+                pick: Pick::Window(t.id),
+            })
+            .collect();
+        if let Some(f) = self.model.tasks.iter().find(|t| t.focused) {
+            let full = if f.fullscreen {
+                ("Leave full screen", "minimize")
+            } else {
+                ("Full screen", "maximize")
+            };
+            items.push(Item {
+                label: "Float or tile".into(),
+                icon: "copy".into(),
+                pick: Pick::Float,
+            });
+            items.push(Item {
+                label: full.0.into(),
+                icon: full.1.into(),
+                pick: Pick::Fullscreen,
+            });
+            items.push(Item {
+                label: "Close window".into(),
+                icon: "x".into(),
+                pick: Pick::CloseWindow,
+            });
+        }
+        Some(Group {
+            title: "Windows",
+            items,
+        })
+    }
+
+    /// What a menu row asks of the TV.
+    fn ask_for(&self, p: Pick) -> Option<Ask> {
+        let focused = self.model.tasks.iter().find(|t| t.focused).map(|t| t.id);
+        match p {
+            Pick::Window(id) => Some(Ask::Focus(id)),
+            Pick::Float => focused.map(Ask::Float),
+            Pick::Fullscreen => focused.map(Ask::Fullscreen),
+            Pick::CloseWindow => focused.map(Ask::Close),
+            other => Some(Ask::Open(other)),
+        }
+    }
+
     pub fn set_status(&mut self, s: Status) {
         if s != self.model.status {
             self.model.status = s;
@@ -196,11 +320,12 @@ impl TopBar {
     }
 
     /// Opens the menu, or closes it if open.
-    pub fn toggle_menu(&mut self, c: &mut Client, groups: Vec<Group>) {
+    pub fn toggle_menu(&mut self, c: &mut Client, mut groups: Vec<Group>) {
         if self.menu.is_some() {
             self.close_menu(c);
             return;
         }
+        groups.extend(self.windows_group());
         let max_h = (self.screen_h - TV.bar_h - 2 * TV.gap).max(TV.menu_row * 4);
         let menu = Menu::new(groups, max_h);
         let (w, h) = menu.size();
@@ -306,18 +431,30 @@ impl TopBar {
             return true;
         }
         match code {
-            KEY_UP => m.menu.step(0, -1),
-            KEY_DOWN => m.menu.step(0, 1),
-            KEY_LEFT => m.menu.step(-1, 0),
-            KEY_RIGHT => m.menu.step(1, 0),
+            KEY_UP => m.menu.step(-1),
+            KEY_DOWN => m.menu.step(1),
+            KEY_LEFT => m.menu.column(-1, false),
+            KEY_RIGHT => m.menu.column(1, false),
+            KEY_TAB => m.menu.column(1, true),
+            KEY_BACKSPACE => m.menu.backspace(),
             KEY_ENTER => {
-                if let Some(p) = m.menu.pick(m.menu.selected) {
-                    asks.push(Ask::Open(p));
+                let pick = m.menu.pick(m.menu.selected);
+                // Enter on nothing found keeps the menu, to type again.
+                if let Some(p) = pick {
+                    asks.extend(self.ask_for(p));
+                    self.close_menu(c);
                 }
-                self.close_menu(c);
+            }
+            // Esc clears what was typed first, then closes.
+            KEY_ESC if !m.menu.query.is_empty() => {
+                m.menu.query.clear();
+                m.menu.selected = 0;
             }
             KEY_ESC => self.close_menu(c),
-            _ => return true,
+            _ => match typed(code) {
+                Some(ch) => m.menu.type_char(ch),
+                None => return true,
+            },
         }
         if let Some(m) = self.menu.as_mut() {
             m.surface.dirty = true;
@@ -382,7 +519,7 @@ impl TopBar {
                 down: true,
             } => {
                 if let Some(pick) = m.menu.hover.and_then(|i| m.menu.pick(i)) {
-                    asks.push(Ask::Open(pick));
+                    asks.extend(self.ask_for(pick));
                     self.close_menu(c);
                 }
             }
@@ -439,6 +576,18 @@ pub fn status(h24: bool) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_type_their_us_characters() {
+        assert_eq!(typed(30), Some('a'));
+        assert_eq!(typed(25), Some('p'));
+        assert_eq!(typed(11), Some('0'));
+        assert_eq!(typed(12), Some('-'));
+        assert_eq!(typed(50), Some('m'));
+        assert_eq!(typed(57), Some(' '));
+        assert_eq!(typed(28), None, "Enter types nothing");
+        assert_eq!(typed(26), None);
+    }
 
     #[test]
     fn widening_keeps_the_ends_of_each_channel() {

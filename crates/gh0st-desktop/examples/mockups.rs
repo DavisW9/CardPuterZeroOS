@@ -105,9 +105,22 @@ fn save(d: &mut Driver, out: &Path, name: &str) {
     d.save(&out.join(format!("{name}.png"))).expect("png");
 }
 
+/// What the TV shows in a mockup.
+#[derive(Clone, Copy, PartialEq)]
+enum Tv {
+    /// Windows, one under the pointer, an app still opening.
+    Bar,
+    /// No window: the bar says how to open the menu.
+    Empty,
+    /// The menu open, with the Windows column.
+    Menu,
+    /// The menu narrowed by typing.
+    Search,
+}
+
 /// The TV at 720p: the wallpaper, two tiled windows as sway draws them,
-/// the bar, and with `menu` the app menu open under Apps.
-fn tv(p: &Palette, menu: bool) -> Canvas {
+/// the bar, and the menu when the scene has it.
+fn tv(p: &Palette, scene: Tv) -> Canvas {
     let (w, h) = (1280, 720);
     let t = Theme::new(*p);
     let mut c = Canvas::new(w, h);
@@ -119,8 +132,9 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
             .collect();
         c.blit565(0, 0, w, h, w as usize, &px);
     }
+    let windows: &[(&str, &str)] = if scene == Tv::Empty { &[] } else { WINDOWS };
     let title_h = 24;
-    for (i, (_, title)) in WINDOWS.iter().take(2).enumerate() {
+    for (i, (_, title)) in windows.iter().take(2).enumerate() {
         let x = i as i32 * w / 2;
         let r = Rect::new(x, TV.bar_h, w / 2, h - TV.bar_h);
         c.fill(r, p.bg);
@@ -137,12 +151,13 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
         );
     }
     let mut b = Bar::new(w);
-    b.tasks = WINDOWS
+    b.tasks = windows
         .iter()
         .enumerate()
-        .map(|(i, (_, title))| Task {
+        .map(|(i, (app, title))| Task {
             id: 0xff00_0000 + i as u32,
             title: title.to_string(),
+            app_id: app.to_string(),
             focused: i == 0,
             fullscreen: false,
         })
@@ -153,8 +168,12 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
         net: Net::Wifi(3),
         bluetooth: true,
     };
+    let menu = matches!(scene, Tv::Menu | Tv::Search);
     b.menu_open = menu;
-    b.hover = (!menu).then_some(Part::Task(0xff00_0002));
+    if scene == Tv::Bar {
+        b.hover = Some(Part::Task(0xff00_0002));
+        b.opening = vec!["Spreadsheet".into()];
+    }
     let mut bc = Canvas::new(w, TV.bar_h);
     b.draw(&mut bc, &t);
     c.blit565(0, 0, w, TV.bar_h, w as usize, bc.pixels());
@@ -175,6 +194,26 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
                 pick: Pick::Device(file.to_string()),
             })
             .collect();
+        let mut windows: Vec<Item> = b
+            .tasks
+            .iter()
+            .map(|t| Item {
+                label: t.title.clone(),
+                icon: gh0st_desktop::menu::icon_for(&t.app_id, "").into(),
+                pick: Pick::Window(t.id),
+            })
+            .collect();
+        for (label, icon, pick) in [
+            ("Float or tile", "copy", Pick::Float),
+            ("Full screen", "maximize", Pick::Fullscreen),
+            ("Close window", "x", Pick::CloseWindow),
+        ] {
+            windows.push(Item {
+                label: label.into(),
+                icon: icon.into(),
+                pick,
+            });
+        }
         let mut m = Menu::new(
             vec![
                 Group {
@@ -185,10 +224,20 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
                     title: "Device",
                     items: device,
                 },
+                Group {
+                    title: "Windows",
+                    items: windows,
+                },
             ],
             h - TV.bar_h - 2 * TV.gap,
         );
-        m.selected = 2;
+        if scene == Tv::Search {
+            for ch in "te".chars() {
+                m.type_char(ch);
+            }
+        } else {
+            m.selected = 2;
+        }
         let (mw, mh) = m.size();
         let mut mc = Canvas::new(mw, mh);
         m.draw(&mut mc, &t);
@@ -196,6 +245,13 @@ fn tv(p: &Palette, menu: bool) -> Canvas {
     }
     c
 }
+
+const SCENES_TV: &[(&str, Tv)] = &[
+    ("10-tv-bar", Tv::Bar),
+    ("11-tv-menu", Tv::Menu),
+    ("12-tv-search", Tv::Search),
+    ("13-tv-empty", Tv::Empty),
+];
 
 const DEVICE: &[(&str, &str)] = &[
     ("settings.desktop", "Settings"),
@@ -215,8 +271,8 @@ fn main() {
     std::fs::create_dir_all(&out).expect("mockups dir");
     each_scene(|name, d| save(d, &out, name));
     let p = theme::named(None);
-    for (name, menu) in [("10-tv-bar", false), ("11-tv-menu", true)] {
-        snapshot::write_png(&tv(&p, menu), &out.join(format!("{name}.png")), 1).expect("png");
+    for &(name, scene) in SCENES_TV {
+        snapshot::write_png(&tv(&p, scene), &out.join(format!("{name}.png")), 1).expect("png");
     }
     println!("wrote {}", out.display());
 }
@@ -226,8 +282,9 @@ fn main() {
 fn the_tv_keeps_the_design_rules() {
     gh0st_ui::lint::start();
     for p in theme::PALETTES {
-        tv(p, true);
-        tv(p, false);
+        for &(_, scene) in SCENES_TV {
+            tv(p, scene);
+        }
     }
     let found = gh0st_ui::lint::take();
     gh0st_ui::lint::stop();

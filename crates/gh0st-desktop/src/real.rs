@@ -2,7 +2,7 @@
 //! through our Wayland client, and HDMI plugging through uevents. Nothing
 //! polls: the page watches the fds `fds` names.
 
-use crate::bar::{Group, Item, Pick};
+use crate::bar::{Group, Icon, Item, Pick};
 use crate::menu::Entry;
 use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
@@ -11,6 +11,7 @@ use crate::topbar::{self, Ask, TopBar};
 use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
 use gh0st_core::{apps, child, config, sandbox};
+use gh0st_ui::theme::TV;
 use gh0st_wayland::{Change, Client, SurfaceId};
 use std::ffi::OsString;
 use std::os::fd::RawFd;
@@ -64,6 +65,8 @@ pub struct Real {
     h24: bool,
     /// Stop desktop, picked in the TV's menu.
     stop_asked: bool,
+    /// Device apps' own icons, read once, by desktop file.
+    icons: Vec<(String, std::rc::Rc<gh0st_ui::image::Image>)>,
 }
 
 /// A device app on the TV: its pair, its window, its process.
@@ -286,6 +289,15 @@ impl Real {
             screen_h: 720,
             h24: true,
             stop_asked: false,
+            icons: Vec::new(),
+        }
+    }
+
+    /// The bar says an app is opening until its window comes.
+    fn show_opening(&mut self, label: &str) {
+        if let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut()) {
+            t.opening(label);
+            t.draw(c);
         }
     }
 
@@ -300,8 +312,31 @@ impl Real {
         }
     }
 
+    /// A device app's picture for the menu: its own icon, read once, or
+    /// its symbol.
+    fn app_icon(&mut self, a: &apps::App) -> Icon {
+        match &a.icon {
+            apps::IconRef::Symbol(s) => Icon::Symbol(s.clone()),
+            apps::IconRef::Path(p) => {
+                if let Some((_, i)) = self.icons.iter().find(|(f, _)| *f == a.file) {
+                    return Icon::Picture(i.clone());
+                }
+                match gh0st_ui::image::Image::load_png(p, TV.app_icon as u32) {
+                    Ok(mut img) => {
+                        img.round(TV.radius / 2);
+                        let img = std::rc::Rc::new(img);
+                        self.icons.push((a.file.clone(), img.clone()));
+                        Icon::Picture(img)
+                    }
+                    Err(_) => "monitor".into(),
+                }
+            }
+            apps::IconRef::None => "monitor".into(),
+        }
+    }
+
     /// The app menu's rows: the desktop's apps, then the device's.
-    fn menu_groups(&self) -> Vec<Group> {
+    fn menu_groups(&mut self) -> Vec<Group> {
         let desktop = crate::menu::installed(Path::new("/"))
             .into_iter()
             .map(|e| Item {
@@ -310,15 +345,12 @@ impl Real {
                 pick: Pick::Desktop(e.id),
             })
             .collect();
-        let device = self
-            .apps
+        let apps = self.apps.clone();
+        let device = apps
             .iter()
             .map(|a| Item {
                 label: a.entry.name.clone(),
-                icon: match &a.icon {
-                    apps::IconRef::Symbol(s) => s.clone(),
-                    _ => "monitor".into(),
-                },
+                icon: self.app_icon(a),
                 pick: Pick::Device(a.file.clone()),
             })
             .collect();
@@ -365,6 +397,8 @@ impl Real {
                 }
             }
             Ask::Open(Pick::Stop) => self.stop_asked = true,
+            // The bar turns these into Focus, Float, Fullscreen and Close.
+            Ask::Open(Pick::Window(_) | Pick::Float | Pick::Fullscreen | Pick::CloseWindow) => {}
         }
     }
 
@@ -730,8 +764,9 @@ impl Tv for Real {
         };
         let mut cmd = command(paths, display, self.cgroups.as_ref(), app)?;
         cmd.spawn()
-            .map(|_| ())
-            .map_err(|e| format!("{} didn't start: {e}", app.label))
+            .map_err(|e| format!("{} didn't start: {e}", app.label))?;
+        self.show_opening(app.label);
+        Ok(())
     }
 
     fn device_apps(&self) -> Vec<(String, String)> {
@@ -846,6 +881,7 @@ impl Tv for Real {
             dirty: true,
         });
         self.fresh.push(pid);
+        self.show_opening(&app.entry.name);
         self.flush();
         Ok(())
     }
@@ -923,6 +959,9 @@ impl Tv for Real {
     }
 
     fn tick(&mut self) {
+        if let Some(t) = self.topbar.as_mut() {
+            t.expire();
+        }
         self.refresh_bar();
     }
 

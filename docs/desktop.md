@@ -115,17 +115,36 @@ device's fonts, icons and palette (`src/bar.rs`, geometry in
 window filling the TV covers it; the pointer at the top edge brings it
 back over the window until the pointer leaves it.
 
-- **Apps** opens the app menu: the desktop's apps in one column, the
-  device's in the next, Stop desktop across the foot. The arrows, Enter
-  and Esc work in it, and so does the mouse. A click anywhere off the menu
-  closes it.
+- **Apps** opens the app menu, as Alt+Space does (Super+D on a plugged-in
+  keyboard).
 - **A button for each window**, the focused one marked in `accent`. A
   click focuses; the middle button, or the cross that shows under the
-  pointer, closes.
+  pointer, closes. An app asked to open shows as an outlined button with
+  a timer until its window comes (20 s at most).
 - **The focused window's controls**: float or tile, fill the TV or give
   it back, close.
 - **Status**: Bluetooth, the network, the battery and the clock, as the
   device's own top bar shows them.
+- With no window open, the bar says **Alt+Space opens the apps**.
+
+The menu is the keyboard's way to everything the bar does, so the
+device's keyboard needs no pointer:
+
+| Key | Does |
+|---|---|
+| Letters, digits | find: only rows whose name holds what was typed show |
+| Arrows | move; Left and Right a column |
+| Tab | the next column |
+| Enter | open the row; on nothing found, nothing |
+| Backspace | take back a letter |
+| Esc | clear what was typed, then close |
+
+Its columns: the desktop's apps, the device's own (with their icons),
+and Windows: each open window, then float or tile, full screen and close
+for the focused one. Stop desktop is across the foot, beside the keys
+that work. The pointer over a row selects it, so mouse and keys always
+agree on which row is current. A click off the menu closes it. Typing
+narrows the rows; the menu keeps its size.
 
 The bar is a `zwlr_layer_shell_v1` surface in the top layer. The menu is
 one in the overlay layer that takes the keyboard while open, over a clear

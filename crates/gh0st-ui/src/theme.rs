@@ -1052,6 +1052,8 @@ pub struct TvMetrics {
     /// The accent line under the focused window's button.
     pub mark_h: i32,
     pub icon: i32,
+    /// An app's own picture on a menu row.
+    pub app_icon: i32,
     pub menu_col_w: i32,
     pub menu_row: i32,
     /// The menu's group labels.
@@ -1070,6 +1072,7 @@ pub const TV: TvMetrics = TvMetrics {
     task_min: 96,
     mark_h: 2,
     icon: 16,
+    app_icon: 20,
     menu_col_w: 240,
     menu_row: 30,
     menu_head: 26,
