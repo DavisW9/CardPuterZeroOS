@@ -147,6 +147,8 @@ pub struct AppRow {
     /// Keeps running when sent to the background instead of pausing.
     pub background: bool,
     pub pinned: bool,
+    /// The folder it sits in on home. Empty: none.
+    pub folder: String,
     /// How it runs: in its sandbox or not, and what it may reach there.
     pub isolation: gh0st_core::apps::Isolation,
     /// Why it runs outside its sandbox whatever the user picks.
@@ -703,6 +705,16 @@ pub fn build(id: &PageId, s: &State) -> Page {
                             "Pinned",
                             Value::Toggle(a.pinned),
                             Act::Set(Setting::AppPinned(f())),
+                        ),
+                        Item::new(
+                            "folder",
+                            "Folder",
+                            Value::TextChevron(if a.folder.is_empty() {
+                                "None".into()
+                            } else {
+                                a.folder.clone()
+                            }),
+                            Act::Run(Command::AppFolder(f())),
                         ),
                     ]
                     .into_iter()

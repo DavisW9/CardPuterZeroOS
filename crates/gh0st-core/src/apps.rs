@@ -251,6 +251,18 @@ pub fn background_key(file: &str) -> String {
     app_key(file, "background")
 }
 
+/// The home folder the user put the app in (Settings > Apps). Empty: none.
+pub fn folder(c: &crate::config::Config, file: &str) -> String {
+    c.get_str(&folder_key(file))
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+pub fn folder_key(file: &str) -> String {
+    app_key(file, "folder")
+}
+
 /// How an app runs: in the sandbox or not, and what it may reach there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Isolation {

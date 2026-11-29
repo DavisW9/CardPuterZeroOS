@@ -1873,6 +1873,8 @@ impl Shell {
             icon,
             pinned: self.pins.contains(&a.file),
             count: self.count_for(a),
+            folder: apps::folder(&self.config, &a.file),
+            is_folder: false,
         }
     }
 
@@ -3493,7 +3495,7 @@ impl Shell {
     fn draw_menu(&mut self, sel: usize) {
         let t = self.t;
         let rows = self.menu_rows();
-        let has_app = self.home.selected().is_some();
+        let has_app = self.home.selected().is_some_and(|e| !e.is_folder);
         let rows: Vec<home::MenuRow> = rows
             .iter()
             .map(|(act, label, value, keys)| home::MenuRow {
@@ -3913,9 +3915,10 @@ impl Shell {
 
     fn nav_key(&mut self, k: Key) {
         // Held, Esc opens the power dialog. Esc out of search never starts
-        // it: that press was search's.
+        // it: that press was search's. In a folder it is Back, at once.
         if k.is(code::ESC) {
             match k.state {
+                State::Press if self.close_folder() => {}
                 State::Press => {
                     self.esc_hold.start(k.code, rt::now_ms());
                     self.dirty = true;
@@ -3954,6 +3957,7 @@ impl Shell {
                 self.home.start_search();
                 self.dirty = true;
             }
+            Some('4') if self.close_folder() => {}
             Some('4') => {
                 // Opened from home, the switcher starts on Home: what is in front.
                 let at = 0;
@@ -3978,6 +3982,7 @@ impl Shell {
         let name = self
             .home
             .selected()
+            .filter(|e| !e.is_folder)
             .map(|e| e.name.clone())
             .unwrap_or_default();
         let pinned = self
@@ -4114,7 +4119,13 @@ impl Shell {
     }
 
     fn toggle_pin(&mut self) {
-        let Some(id) = self.home.selected().map(|e| e.id.clone()) else {
+        // A folder goes where its first app is: pin that one.
+        let Some(id) = self
+            .home
+            .selected()
+            .filter(|e| !e.is_folder)
+            .map(|e| e.id.clone())
+        else {
             return;
         };
         self.toggle_pin_of(&id);
@@ -4137,7 +4148,22 @@ impl Shell {
         self.rescan();
     }
 
+    /// Back from an open folder to its tile. False on home itself.
+    fn close_folder(&mut self) -> bool {
+        let closed = self.home.leave_folder();
+        if closed {
+            self.sound(Sound::Move);
+            self.dirty = true;
+        }
+        closed
+    }
+
     fn open_selected(&mut self) {
+        if self.home.enter_folder() {
+            self.sound(Sound::Open);
+            self.dirty = true;
+            return;
+        }
         let Some(id) = self.home.selected().map(|e| e.id.clone()) else {
             return;
         };

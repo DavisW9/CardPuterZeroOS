@@ -58,6 +58,8 @@ enum Ask {
     DateTime,
     HotspotName,
     HotspotPassword,
+    /// The home folder for app `.0`.
+    AppFolder(String),
     /// Name servers for every connection.
     Dns,
 }
@@ -431,6 +433,7 @@ impl Settings {
                         .to_string(),
                     background: apps::runs_behind(&config, &a.file, a.entry.background),
                     pinned: pins.contains(&a.file),
+                    folder: apps::folder(&config, &a.file),
                     file: a.file,
                     name: a.entry.name,
                     shown: a.shown,
@@ -1247,6 +1250,22 @@ impl Settings {
                 self.choose(cx, c, &word);
                 self.refresh(cx);
             }
+            Command::AppFolder(file) => {
+                let (name, folder) = self
+                    .app(&file)
+                    .map(|a| (a.name.clone(), a.folder.clone()))
+                    .unwrap_or_default();
+                self.ask(
+                    Dialog::Text {
+                        title: format!("Folder for {name}"),
+                        placeholder: "Name, empty for none",
+                        text: folder,
+                        masked: false,
+                        secret: false,
+                    },
+                    Ask::AppFolder(file),
+                );
+            }
             Command::DeviceName => self.ask(
                 Dialog::Text {
                     title: "Device name".into(),
@@ -1418,6 +1437,19 @@ impl Settings {
                 if !text.is_empty() {
                     self.helper_with_password(cx, call, &mut text);
                 }
+            }
+            Ask::AppFolder(file) => {
+                // Home groups by this name alone: no list of folders to keep.
+                let key = apps::folder_key(&file);
+                let name = text.trim();
+                if name.is_empty() {
+                    cx.settings().remove(&key);
+                    cx.toast("On home, in no folder");
+                } else {
+                    cx.settings().set_str(&key, name);
+                    cx.toast(&format!("In {name} on home"));
+                }
+                self.refresh(cx);
             }
             Ask::DeviceName => {
                 let name = text.trim().to_string();
