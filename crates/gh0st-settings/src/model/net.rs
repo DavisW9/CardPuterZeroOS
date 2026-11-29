@@ -172,7 +172,7 @@ pub fn parse_conn(out: &str) -> super::pages::Conn {
 }
 
 /// Build a Wi-Fi QR from the saved profile, without guessing unsupported security.
-pub fn share_wifi(out: &str) -> Result<(String, String), String> {
+pub fn share_wifi(out: &str) -> Result<(String, String, String), String> {
     let mut ssid = None;
     let mut psk = None;
     let mut key = None;
@@ -195,7 +195,8 @@ pub fn share_wifi(out: &str) -> Result<(String, String), String> {
         .filter(|s| !s.is_empty())
         .ok_or("Network name unavailable")?;
     let kind = match key.as_deref() {
-        None | Some("--") => "nopass",
+        Some("--") => "nopass",
+        None => return Err("Network security unavailable".into()),
         Some("wpa-psk") => "WPA",
         Some("sae") => "SAE",
         _ => return Err("This security type cannot be shared".into()),
@@ -203,23 +204,9 @@ pub fn share_wifi(out: &str) -> Result<(String, String), String> {
     if kind != "nopass" && psk.is_none() {
         return Err("Saved password unavailable".into());
     }
-    let escape = |s: &str| {
-        let mut result = String::new();
-        for ch in s.chars() {
-            if matches!(ch, '\\' | ';' | ',' | ':' | '"') {
-                result.push('\\');
-            }
-            result.push(ch);
-        }
-        result
-    };
-    let password = psk.as_deref().map(escape).unwrap_or_default();
-    let text = format!(
-        "WIFI:T:{kind};S:{};P:{password};H:{};;",
-        escape(&name),
-        if hidden { "true" } else { "false" }
-    );
-    Ok((name, text))
+    let password = psk.unwrap_or_default();
+    let text = hotspot::wifi_qr_with_options(&name, &password, kind, Some(hidden));
+    Ok((name, password, text))
 }
 
 /// MAC policies, as nmcli spells them; empty is NetworkManager's default.
@@ -482,7 +469,7 @@ mod tests {
     #[test]
     fn share_wifi_uses_the_ssid_and_escapes_special_characters() {
         let out = "802-11-wireless.ssid:My\\: Wi-Fi\n802-11-wireless.hidden:yes\n802-11-wireless-security.key-mgmt:wpa-psk\n802-11-wireless-security.psk:pass;word\n";
-        let (name, qr) = share_wifi(out).unwrap();
+        let (name, _, qr) = share_wifi(out).unwrap();
         assert_eq!(name, "My: Wi-Fi");
         assert_eq!(qr, r"WIFI:T:WPA;S:My\: Wi-Fi;P:pass\;word;H:true;;");
     }
@@ -505,7 +492,7 @@ mod tests {
         assert!(
             share_wifi(&format!("{base}802-11-wireless-security.key-mgmt:--\n"))
                 .unwrap()
-                .1
+                .2
                 .contains("T:nopass")
         );
     }

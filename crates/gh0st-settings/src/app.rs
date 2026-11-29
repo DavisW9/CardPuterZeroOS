@@ -38,6 +38,7 @@ const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 enum Ask {
     Confirm(Command),
     WifiPassword(String),
+    SharePassword(String),
     HiddenName,
     HiddenPassword(String),
     PasswordCurrent,
@@ -175,6 +176,7 @@ enum NetJob {
     },
     ConnQuery,
     ShareWifi(String),
+    VerifyShare(String),
     /// A profile change; reconnect after it when the profile is in use.
     ConnModify {
         name: String,
@@ -518,12 +520,23 @@ impl Settings {
         }
         if let PageId::WifiQr(name) = &id {
             self.state.wifi_qr = None;
-            self.run(cx, NetJob::ShareWifi(name.clone()), &["nmcli", "-s", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk", "connection", "show", "id", name]);
+            let argv = [
+                "nmcli",
+                "-s",
+                "-t",
+                "-f",
+                "802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk",
+                "connection",
+                "show",
+                "id",
+                name,
+            ];
+            self.run(cx, NetJob::ShareWifi(name.clone()), &argv);
         }
         if matches!(id, PageId::Hotspot | PageId::HotspotQr) {
             self.query_hotspot(cx);
         }
-        if id == PageId::NetInfo {
+        if matches!(id, PageId::NetInfo | PageId::SavedWifi) {
             self.query_net(cx, false);
         }
         if matches!(id, PageId::System | PageId::Advanced | PageId::Swap) {
@@ -558,6 +571,16 @@ impl Settings {
             act = Act::Open(PageId::Choose(Choice::Palette));
         }
         match act {
+            Act::Open(PageId::WifiQr(name)) => self.ask(
+                Dialog::Text {
+                    title: "Share Wi-Fi".into(),
+                    placeholder: "Your password",
+                    text: String::new(),
+                    masked: true,
+                    secret: true,
+                },
+                Ask::SharePassword(name),
+            ),
             Act::Open(id) => self.open(id, cx),
             Act::Set(s) => match value {
                 Value::Toggle(_) => self.apply(&s, 0, cx),
@@ -1362,6 +1385,16 @@ impl Settings {
             },
             Ask::Confirm(_) => {}
             Ask::EdgeChannel => self.helper(cx, &["update-channel", "edge"], "Edge: every build"),
+            Ask::SharePassword(name) => {
+                let mut input = format!("{text}\n");
+                self.run_with(
+                    cx,
+                    NetJob::VerifyShare(name),
+                    &["pkexec", HELPER, "verify-password"],
+                    input.as_bytes(),
+                );
+                wipe(&mut input);
+            }
             Ask::WifiPassword(ssid) => {
                 let argv = [
                     "nmcli", "--wait", "45", "--ask", "device", "wifi", "connect", &ssid,
@@ -2234,6 +2267,16 @@ impl Settings {
         let share_wifi_job = matches!(&kind, NetJob::ShareWifi(_));
         let (mut requery, mut rescan) = (false, false);
         match &kind {
+            NetJob::VerifyShare(name) => {
+                if self.top().0 == PageId::Conn(name.clone()) {
+                    match helper::outcome(code, &out) {
+                        Outcome::Done => self.open(PageId::WifiQr(name.clone()), cx),
+                        Outcome::Ask(_) => cx.toast("Wrong password"),
+                        Outcome::Locked(_) => cx.toast("Too many attempts. Try again later"),
+                        Outcome::Failed(_) => cx.toast("Could not check password"),
+                    }
+                }
+            }
             NetJob::Wallpaper => {
                 if ok {
                     cx.settings()
@@ -2557,6 +2600,11 @@ impl Page for Settings {
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
+        if !front && matches!(self.top().0, PageId::WifiQr(_)) {
+            self.state.wifi_qr = None;
+            self.stack.pop();
+            self.refresh(cx);
+        }
         if front {
             self.net_catch_up(cx);
         }

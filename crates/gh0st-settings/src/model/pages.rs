@@ -339,7 +339,7 @@ pub struct State {
     /// The profile open on a connection page.
     pub conn: Option<Conn>,
     /// QR payload or an explanation while sharing a saved network.
-    pub wifi_qr: Option<Result<(String, String), String>>,
+    pub wifi_qr: Option<Result<(String, String, String), String>>,
     pub ifaces: Vec<Iface>,
     pub hotspot: Hotspot,
     pub bt_on: bool,
@@ -1027,11 +1027,18 @@ fn hotspot_qr(s: &State) -> Body {
 
 fn wifi_qr(s: &State) -> Body {
     match &s.wifi_qr {
-        Some(Ok((name, text))) => Body::Qr {
+        Some(Ok((name, password, text))) => Body::Qr {
             text: text.clone(),
             lines: vec![
                 ("Network".into(), name.clone()),
-                ("Contains password".into(), "".into()),
+                (
+                    "Password".into(),
+                    if password.is_empty() {
+                        "None".into()
+                    } else {
+                        password.clone()
+                    },
+                ),
             ],
         },
         Some(Err(message)) => Body::Info(vec![Line::Wide(message.clone())]),

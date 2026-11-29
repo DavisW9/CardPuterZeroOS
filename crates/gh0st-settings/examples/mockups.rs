@@ -172,6 +172,7 @@ fn sample_state() -> State {
         }),
         wifi_qr: Some(Ok((
             "HomeNet".into(),
+            "example123".into(),
             "WIFI:T:WPA;S:HomeNet;P:example123;H:false;;".into(),
         ))),
         networks: vec![
@@ -438,7 +439,13 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
             masked: true,
             secret: true,
         };
-        let mut scenes: Vec<(&str, Canvas)> = vec![("root", scene(&t, &st, PageId::Root, 0, None))];
+        let mut scenes: Vec<(&str, Canvas)> = vec![
+            ("root", scene(&t, &st, PageId::Root, 0, None)),
+            (
+                "wifi-qr",
+                scene(&t, &st, PageId::WifiQr("HomeNet".into()), 0, None),
+            ),
+        ];
         if all || palette.name == "Mint" {
             let s = |id, sel| scene(&t, &st, id, sel, None);
             scenes.extend([
@@ -554,10 +561,6 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                             secret: true,
                         }),
                     ),
-                ),
-                (
-                    "wifi-qr",
-                    scene(&t, &st, PageId::WifiQr("HomeNet".into()), 0, None),
                 ),
                 (
                     "hotspot-qr",
