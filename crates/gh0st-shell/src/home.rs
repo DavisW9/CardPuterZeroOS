@@ -64,12 +64,13 @@ pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
         widgets::menu_row(c, t, rr, &row, r.keys, keys_w, i == sel, r.dim);
         y += t.m.menu_row_h;
     }
-    widgets::action_bar(c, t, &chips(true));
+    widgets::action_bar(c, t, &chips(true, false));
 }
 
-/// Home's chips: Apps on 4 (home has no Esc to keep it for), Find in the
-/// middle on 6, the menu on 8, lit while it is open.
-pub fn chips(menu_open: bool) -> [widgets::Chip<'static>; 5] {
+/// Home's chips: Apps on 4 (home has no Esc to keep it for), Back there in
+/// an open folder, Find in the middle on 6, the menu on 8, lit while it is
+/// open.
+pub fn chips(menu_open: bool, in_folder: bool) -> [widgets::Chip<'static>; 5] {
     use widgets::{Chip, Look};
     let none = Chip::default();
     let chip = |icon, word| Chip {
@@ -87,7 +88,11 @@ pub fn chips(menu_open: bool) -> [widgets::Chip<'static>; 5] {
         return [none, none, none, none, menu];
     }
     [
-        chip("arrow-left-right", "Apps"),
+        if in_folder {
+            chip("arrow-left", "Back")
+        } else {
+            chip("arrow-left-right", "Apps")
+        },
         none,
         chip("search", "Find"),
         none,
@@ -689,7 +694,7 @@ impl Home {
         match self.mode {
             Mode::Search => widgets::search_bar(c, t, &self.query),
             Mode::Nav => {
-                widgets::action_bar(c, t, &chips(false));
+                widgets::action_bar(c, t, &chips(false, self.open.is_some()));
                 // Which page of the grid: a scrollbar in the right margin, as
                 // lists have, now that the keycaps fill the bar.
                 if let Layout::Grid = self.layout {
@@ -1091,6 +1096,7 @@ mod tests {
         assert!(h.enter_folder());
         assert_eq!(h.open_folder(), Some("Media"));
         assert_eq!(names(&h), ["Camera", "Music", "Recorder"]);
+        assert_eq!(chips(false, true)[0].word, "Back");
         assert!(h.leave_folder());
         assert_eq!(h.index(), 4, "back on the folder's tile");
         assert!(!h.leave_folder(), "nothing left to close");

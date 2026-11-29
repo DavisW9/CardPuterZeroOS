@@ -453,8 +453,8 @@ how many updates, or how many notices.
 
 An app can sit in a folder, named in Settings > Apps > Folder. Home shows
 one tile for the folder, where its first app would be, with its first four
-apps' pictures. Enter opens it and a tap of Esc closes it. Its count adds
-up its apps'. Find searches every app, in a folder or not.
+apps' pictures. Enter opens it. Esc or Back on 4 closes it, at once, with
+no power hint. Its count adds up its apps'. Find searches every app, in a folder or not.
 
 Three layouts, picked in the menu or Settings: a grid of tiles, a list of
 rows, or one row as stock's slider. The row puts the selected app's card in

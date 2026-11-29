@@ -3915,21 +3915,16 @@ impl Shell {
 
     fn nav_key(&mut self, k: Key) {
         // Held, Esc opens the power dialog. Esc out of search never starts
-        // it: that press was search's.
+        // it: that press was search's. In a folder it is Back, at once.
         if k.is(code::ESC) {
             match k.state {
+                State::Press if self.close_folder() => {}
                 State::Press => {
                     self.esc_hold.start(k.code, rt::now_ms());
                     self.dirty = true;
                 }
                 State::Release if self.esc_hold.let_go(k.code) => {
-                    // A tap closes an open folder; held, it is still power.
-                    if self.home.leave_folder() {
-                        self.sound(Sound::Move);
-                        self.dirty = true;
-                    } else {
-                        self.toast("Hold Esc for power");
-                    }
+                    self.toast("Hold Esc for power");
                 }
                 _ => {}
             }
@@ -3962,6 +3957,7 @@ impl Shell {
                 self.home.start_search();
                 self.dirty = true;
             }
+            Some('4') if self.close_folder() => {}
             Some('4') => {
                 // Opened from home, the switcher starts on Home: what is in front.
                 let at = 0;
@@ -4150,6 +4146,16 @@ impl Shell {
             Err(e) => self.toast(format!("Couldn't save the pins: {e}")),
         }
         self.rescan();
+    }
+
+    /// Back from an open folder to its tile. False on home itself.
+    fn close_folder(&mut self) -> bool {
+        let closed = self.home.leave_folder();
+        if closed {
+            self.sound(Sound::Move);
+            self.dirty = true;
+        }
+        closed
     }
 
     fn open_selected(&mut self) {
