@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.5.2 beta
+
+- 📂 **Folders on home.** Put apps in a folder in Settings > Apps >
+  Folder. A folder shows its apps' pictures. Enter opens it, and Esc takes
+  you back. Find in a folder looks only inside it. Thanks to
+  [@maxrenke](https://github.com/maxrenke), who built folders in their
+  first pull request.
+- 📌 **Pin folders too.** P pins what is selected, an app or a folder. A
+  pin puts it first where it sits, on home or inside its folder.
+- 🐛 Fixes: apps like Mountable can reach what they share with you again.
+
 ## v0.5.1 beta
 
 - 🔐 **Apps that need root open again.** RaspyJack and apps like it ask
