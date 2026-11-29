@@ -417,7 +417,7 @@ impl Settings {
             .unwrap_or_default();
         let bridges = !gh0st_core::sandbox::bridges(&home).is_empty();
         let mut rows: Vec<AppRow> =
-            apps::scan_all(&Dirs::from_env(), &config, &pins, desktop::is_executable)
+            apps::scan_all(&Dirs::from_env(), &config, desktop::is_executable)
                 .into_iter()
                 .filter(|a| a.file != "settings.desktop" && !a.entry.no_display)
                 .map(|a| AppRow {

@@ -171,7 +171,6 @@ pub struct Entry {
     /// The second line in the list layout (`Comment=`). May be empty.
     pub note: String,
     pub icon: Icon,
-    pub pinned: bool,
     /// The number from the app's notice, on its badge. 0: none.
     pub count: u32,
     /// The folder it sits in on home. Empty: on home itself.
@@ -289,6 +288,8 @@ pub struct Home {
     mode: Mode,
     query: String,
     entries: Vec<Entry>,
+    /// The pins file's lines: an app's file, or `folder:<name>`.
+    pins: Vec<String>,
     /// The folder open, by name. None: home itself.
     open: Option<String>,
     /// Indices into `entries`, in the order shown.
@@ -305,12 +306,13 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn new(entries: Vec<Entry>, layout: Layout, t: &Theme) -> Home {
+    pub fn new(entries: Vec<Entry>, pins: &[String], layout: Layout, t: &Theme) -> Home {
         let mut h = Home {
             layout,
             mode: Mode::Nav,
             query: String::new(),
             entries: with_folders(entries, art_sizes(t)),
+            pins: pins.to_vec(),
             open: None,
             shown: Vec::new(),
             selected: 0,
@@ -442,9 +444,10 @@ impl Home {
     }
 
     /// New app list after a rescan, keeping the selection on the same app.
-    pub fn replace_entries(&mut self, entries: Vec<Entry>) {
+    pub fn replace_entries(&mut self, entries: Vec<Entry>, pins: &[String]) {
         let keep = self.selected().map(|e| (e.id.clone(), e.is_folder));
         self.entries = with_folders(entries, self.art);
+        self.pins = pins.to_vec();
         // The folder is gone once its last app moved out.
         if let Some(name) = &self.open {
             if !self.entries.iter().any(|e| e.is_folder && e.id == *name) {
@@ -620,16 +623,29 @@ impl Home {
         }
     }
 
+    /// Where `e` is in the pins. A stale pin matches nothing, so it is
+    /// skipped.
+    fn pin(&self, e: &Entry) -> Option<usize> {
+        let key = pin_key(e);
+        self.pins.iter().position(|p| *p == key)
+    }
+
+    /// One level's items: home's folders and apps in none, or a folder's
+    /// apps. Pins lead, in pin order; the rest keep the order they came in.
+    fn level(&self, folder: &str) -> Vec<usize> {
+        let mut items: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| {
+                let e = &self.entries[i];
+                (e.is_folder && folder.is_empty()) || (!e.is_folder && e.folder == folder)
+            })
+            .collect();
+        items.sort_by_cached_key(|&i| self.pin(&self.entries[i]).unwrap_or(usize::MAX));
+        items
+    }
+
     fn refilter(&mut self) {
         if self.query.is_empty() {
-            let open = self.open.as_deref().unwrap_or("");
-            // Home holds the folders and the apps in none, a folder its apps.
-            self.shown = (0..self.entries.len())
-                .filter(|&i| {
-                    let e = &self.entries[i];
-                    (e.is_folder && open.is_empty()) || (!e.is_folder && e.folder == open)
-                })
-                .collect();
+            self.shown = self.level(self.open.as_deref().unwrap_or(""));
             self.selected = 0;
             self.top = 0;
             self.anim = None;
@@ -647,7 +663,8 @@ impl Home {
                 by_name.into_iter().chain(by_id).min().map(|s| (s, i))
             })
             .collect();
-        ranked.sort_by_key(|&(s, i)| (s, i));
+        let pin = |i: usize| self.pin(&self.entries[i]).unwrap_or(usize::MAX);
+        ranked.sort_by_cached_key(|&(s, i)| (s, pin(i), i));
         self.shown = ranked.into_iter().map(|(_, i)| i).collect();
         self.selected = 0;
         self.top = 0;
@@ -717,7 +734,7 @@ impl Home {
                 &e.name,
                 if small { Size::Small } else { Size::Large },
             ),
-            pinned: e.pinned,
+            pinned: self.pin(e).is_some(),
             count: e.count,
             tag: None,
         }
@@ -857,6 +874,15 @@ fn art_sizes(t: &Theme) -> (i32, i32) {
     (t.m.badge - 6, t.m.badge_small - 4)
 }
 
+/// An item's line in the pins file: an app's file, or `folder:<name>`.
+pub fn pin_key(e: &Entry) -> String {
+    if e.is_folder {
+        format!("folder:{}", e.id)
+    } else {
+        e.id.clone()
+    }
+}
+
 /// A folder's badge: its apps' counts added up.
 fn folder_count(entries: &[Entry], name: &str) -> u32 {
     entries
@@ -880,7 +906,6 @@ fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
             name: e.folder.clone(),
             note: format!("{} apps", inside.len()),
             icon: folder_icon(&inside, art),
-            pinned: false,
             count: folder_count(&apps, &e.folder),
             folder: String::new(),
             is_folder: true,
@@ -1036,18 +1061,17 @@ mod tests {
                 name: n.to_string(),
                 note: String::new(),
                 icon: Icon::Letter { tint: 0 },
-                pinned: false,
                 count: 0,
                 folder: String::new(),
                 is_folder: false,
             })
             .collect();
-        Home::new(entries, layout, &Theme::default())
+        Home::new(entries, &[], layout, &Theme::default())
     }
 
     /// TEN with Camera, Music and Recorder in "Media".
     fn foldered(layout: Layout) -> Home {
-        Home::new(foldered_entries(), layout, &Theme::default())
+        Home::new(foldered_entries(), &[], layout, &Theme::default())
     }
 
     fn foldered_entries() -> Vec<Entry> {
@@ -1057,7 +1081,6 @@ mod tests {
                 name: n.to_string(),
                 note: String::new(),
                 icon: Icon::Letter { tint: 0 },
-                pinned: false,
                 count: 0,
                 folder: if ["Camera", "Music", "Recorder"].contains(n) {
                     "Media".into()
@@ -1129,13 +1152,12 @@ mod tests {
                 name: n.to_string(),
                 note: String::new(),
                 icon: Icon::Letter { tint: 0 },
-                pinned: false,
                 count: 0,
                 folder: String::new(),
                 is_folder: false,
             })
             .collect();
-        h.replace_entries(none);
+        h.replace_entries(none, &[]);
         assert_eq!(h.open_folder(), None);
         assert_eq!(h.shown.len(), TEN.len());
     }
@@ -1155,10 +1177,39 @@ mod tests {
                 .find(|e| e.is_folder)
                 .map_or(0, |e| e.count)
         };
-        let mut h = Home::new(counted(), Layout::Grid, &Theme::default());
+        let mut h = Home::new(counted(), &[], Layout::Grid, &Theme::default());
         assert_eq!(media(&h), 2);
-        h.replace_entries(counted());
+        h.replace_entries(counted(), &[]);
         assert_eq!(media(&h), 2);
+    }
+
+    fn pinned(pins: &[&str]) -> Home {
+        let pins: Vec<String> = pins.iter().map(|p| p.to_string()).collect();
+        Home::new(foldered_entries(), &pins, Layout::Grid, &Theme::default())
+    }
+
+    #[test]
+    fn a_pin_leads_its_own_level() {
+        let mut h = pinned(&["recorder"]);
+        assert_eq!(names(&h)[4], "Media", "an app's pin leaves its folder put");
+        h.select(4);
+        h.enter_folder();
+        assert_eq!(names(&h), ["Recorder", "Camera", "Music"]);
+        let h = pinned(&["folder:Media", "ssh"]);
+        assert_eq!(names(&h)[..3], ["Media", "SSH", "Terminal"]);
+        assert!(h.selected().is_some_and(|e| h.pin(e) == Some(0)));
+    }
+
+    #[test]
+    fn a_stale_pin_is_skipped_and_an_old_list_orders_as_before() {
+        let h = pinned(&["gone.desktop", "folder:Nothing", "notes"]);
+        assert_eq!(names(&h)[0], "Notes");
+        assert_eq!(names(&h).len(), 8);
+        // Apps alone, as a pins file from before folders.
+        let mut h = home(&TEN, Layout::Grid);
+        let pins = ["ssh".to_string(), "store".to_string()];
+        h.replace_entries(home(&TEN, Layout::Grid).entries, &pins);
+        assert_eq!(names(&h)[..4], ["SSH", "Store", "Terminal", "Settings"]);
     }
 
     #[test]

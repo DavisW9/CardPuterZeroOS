@@ -30,12 +30,11 @@ fn entries(t: &Theme, stock: Option<&Path>) -> Vec<Entry> {
         Some(Ok(icon)) => icon,
         _ => Icon::Letter { tint },
     };
-    let e = |name: &str, note: &str, icon: Icon, pinned: bool| Entry {
+    let e = |name: &str, note: &str, icon: Icon| Entry {
         id: name.to_lowercase(),
         name: name.to_string(),
         note: note.to_string(),
         icon,
-        pinned,
         count: 0,
         folder: String::new(),
         is_folder: false,
@@ -47,40 +46,22 @@ fn entries(t: &Theme, stock: Option<&Path>) -> Vec<Entry> {
             Icon::System {
                 name: "square-terminal",
             },
-            true,
         ),
         e(
             "Settings",
             "Wi-Fi, display, sound",
             Icon::System { name: "settings" },
-            true,
         ),
-        e(
-            "Store",
-            "Find and install apps",
-            png("store_100.png", 2),
-            false,
-        ),
-        e(
-            "Camera",
-            "Photos and video",
-            png("camera_100.png", 3),
-            false,
-        ),
-        e("Files", "Browse the SD card", png("file_100.png", 2), false),
-        e("Music", "Play local audio", png("music_100.png", 5), false),
-        e(
-            "Recorder",
-            "Record from the mic",
-            png("rec_100.png", 3),
-            false,
-        ),
-        e("备忘录", "Notes", Icon::Letter { tint: 4 }, false),
+        e("Store", "Find and install apps", png("store_100.png", 2)),
+        e("Camera", "Photos and video", png("camera_100.png", 3)),
+        e("Files", "Browse the SD card", png("file_100.png", 2)),
+        e("Music", "Play local audio", png("music_100.png", 5)),
+        e("Recorder", "Record from the mic", png("rec_100.png", 3)),
+        e("备忘录", "Notes", Icon::Letter { tint: 4 }),
         e(
             "Keyboard Guide",
             "Learn the Fn and Sym keys",
             png("Keyboard.png", 1),
-            false,
         ),
     ]
 }
@@ -150,8 +131,13 @@ fn dock<'a>(t: &Theme, apps: &'a [Card]) -> Vec<Visual<'a>> {
         .collect()
 }
 
+/// Home's pins in the scenes: the terminal and Settings.
+fn pins() -> Vec<String> {
+    vec!["terminal".into(), "settings".into()]
+}
+
 fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -> Canvas {
-    let mut h = Home::new(entries(t, stock), layout, t);
+    let mut h = Home::new(entries(t, stock), &pins(), layout, t);
     match search {
         Some(q) => {
             h.start_search();
@@ -166,8 +152,8 @@ fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -
     c
 }
 
-/// Home with Camera, Music and Recorder in a Media folder: the folder's
-/// tile selected, or the folder open on Music.
+/// Home with Camera, Music and Recorder in a Media folder, the folder and
+/// Music pinned: the folder's tile selected, or the folder open.
 fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canvas {
     let mut all = entries(t, stock);
     for e in &mut all {
@@ -175,8 +161,10 @@ fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canva
             e.folder = "Media".into();
         }
     }
-    let mut h = Home::new(all, layout, t);
-    h.select(3);
+    let mut pins = pins();
+    pins.extend(["folder:Media".into(), "music".into()]);
+    let mut h = Home::new(all, &pins, layout, t);
+    h.select(2);
     if open {
         h.enter_folder();
         h.select(1);
@@ -189,7 +177,7 @@ fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canva
 }
 
 fn charging(t: &Theme, stock: Option<&Path>, percent: u8) -> Canvas {
-    let mut h = Home::new(entries(t, stock), Layout::Grid, t);
+    let mut h = Home::new(entries(t, stock), &pins(), Layout::Grid, t);
     h.select(1);
     let mut s = status(&[], Some(0), "");
     s.battery = Some(Battery {

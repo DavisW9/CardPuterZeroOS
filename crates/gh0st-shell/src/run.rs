@@ -551,7 +551,7 @@ impl Shell {
 
         let mut s = Shell {
             canvas: Canvas::new(t.m.width, t.m.height),
-            home: Home::new(Vec::new(), layout, &t),
+            home: Home::new(Vec::new(), &[], layout, &t),
             switcher: Switcher::new(&t),
             tasks: Tasks::default(),
             back: Back::Home,
@@ -1821,7 +1821,7 @@ impl Shell {
 
     fn rescan(&mut self) {
         let terminal_ok = desktop_first_token_runs(&self.terminal);
-        self.apps = apps::scan(&self.dirs, &self.config, &self.pins);
+        self.apps = apps::scan(&self.dirs, &self.config);
         self.apps.retain(|a| !a.entry.terminal || terminal_ok);
         self.openers = apps::openers(&self.dirs, &self.config);
         self.openers.retain(|a| !a.entry.terminal || terminal_ok);
@@ -1837,7 +1837,7 @@ impl Shell {
             })
             .collect();
         self.pictures.retain(|p, _| live.contains(&p));
-        self.home.replace_entries(entries);
+        self.home.replace_entries(entries, &self.pins);
         self.dirty = true;
     }
 
@@ -1871,7 +1871,6 @@ impl Shell {
             name: a.entry.name.clone(),
             note: a.entry.comment.clone(),
             icon,
-            pinned: self.pins.contains(&a.file),
             count: self.count_for(a),
             folder: apps::folder(&self.config, &a.file),
             is_folder: false,
@@ -3495,7 +3494,7 @@ impl Shell {
     fn draw_menu(&mut self, sel: usize) {
         let t = self.t;
         let rows = self.menu_rows();
-        let has_app = self.home.selected().is_some_and(|e| !e.is_folder);
+        let has_app = self.home.selected().is_some();
         let rows: Vec<home::MenuRow> = rows
             .iter()
             .map(|(act, label, value, keys)| home::MenuRow {
@@ -3982,13 +3981,12 @@ impl Shell {
         let name = self
             .home
             .selected()
-            .filter(|e| !e.is_folder)
             .map(|e| e.name.clone())
             .unwrap_or_default();
         let pinned = self
             .home
             .selected()
-            .is_some_and(|e| self.pins.contains(&e.id));
+            .is_some_and(|e| self.pins.contains(&home::pin_key(e)));
         let pin = if pinned { "Unpin" } else { "Pin" };
         let layout = self.home.layout().label();
         [
@@ -4118,27 +4116,16 @@ impl Shell {
         self.dirty = true;
     }
 
+    /// Pins the selected app or folder, or unpins it.
     fn toggle_pin(&mut self) {
-        // A folder goes where its first app is: pin that one.
-        let Some(id) = self
+        let Some((key, name)) = self
             .home
             .selected()
-            .filter(|e| !e.is_folder)
-            .map(|e| e.id.clone())
+            .map(|e| (home::pin_key(e), e.name.clone()))
         else {
             return;
         };
-        self.toggle_pin_of(&id);
-    }
-
-    fn toggle_pin_of(&mut self, id: &str) {
-        let name = self
-            .apps
-            .iter()
-            .find(|a| a.file == id)
-            .map(|a| a.entry.name.clone())
-            .unwrap_or_default();
-        match apps::toggle_pin(id) {
+        match apps::toggle_pin(&key) {
             Ok((pins, on)) => {
                 self.pins = pins;
                 self.toast(format!("{} {name}", if on { "Pinned" } else { "Unpinned" }));
