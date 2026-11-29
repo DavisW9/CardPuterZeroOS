@@ -146,8 +146,9 @@ impl Icon {
     /// Loads a PNG for both badge sizes, leaving an inset inside each, and
     /// for a bar slot.
     pub fn picture(path: &std::path::Path, t: &Theme) -> Result<Icon, String> {
-        let large = Image::load_png(path, (t.m.badge - 6) as u32)?;
-        let small = Image::load_png(path, (t.m.badge_small - 4) as u32)?;
+        let (large, small) = art_sizes(t);
+        let large = Image::load_png(path, large as u32)?;
+        let small = Image::load_png(path, small as u32)?;
         let tiny = Image::load_png(path, t.m.slot_icon as u32)?;
         Ok(Icon::Picture(Rc::new(Picture {
             large,
@@ -425,18 +426,13 @@ impl Home {
     /// Sets each app's badge number from `count` (by entry id). A folder
     /// shows the sum of its apps'.
     pub fn set_counts(&mut self, count: impl Fn(&str) -> u32) {
-        let mut sums: Vec<(String, u32)> = Vec::new();
         for e in self.entries.iter_mut().filter(|e| !e.is_folder) {
             e.count = count(&e.id);
-            if e.count > 0 && !e.folder.is_empty() {
-                match sums.iter_mut().find(|(f, _)| *f == e.folder) {
-                    Some((_, n)) => *n += e.count,
-                    None => sums.push((e.folder.clone(), e.count)),
-                }
-            }
         }
-        for f in self.entries.iter_mut().filter(|e| e.is_folder) {
-            f.count = sums.iter().find(|(n, _)| *n == f.id).map_or(0, |s| s.1);
+        for i in 0..self.entries.len() {
+            if self.entries[i].is_folder {
+                self.entries[i].count = folder_count(&self.entries, &self.entries[i].id);
+            }
         }
     }
 
@@ -850,46 +846,51 @@ impl Home {
     }
 }
 
+/// The large and small badges' picture sizes, an inset inside each: an
+/// app's own and a folder's art.
 fn art_sizes(t: &Theme) -> (i32, i32) {
-    // As `Icon::picture` scales an app's own.
     (t.m.badge - 6, t.m.badge_small - 4)
+}
+
+/// A folder's badge: its apps' counts added up.
+fn folder_count(entries: &[Entry], name: &str) -> u32 {
+    entries
+        .iter()
+        .filter(|e| !e.is_folder && e.folder == name)
+        .map(|e| e.count)
+        .sum()
 }
 
 /// Home's apps with a tile for each folder, where the folder's first app
 /// would sit: pinning an app in a folder moves the folder up too.
 fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
-    let mut out = Vec::with_capacity(apps.len() + 8);
-    let mut seen: Vec<String> = Vec::new();
+    let mut tiles: Vec<Entry> = Vec::new();
     for (i, e) in apps.iter().enumerate() {
-        if !e.folder.is_empty() && !seen.contains(&e.folder) {
-            seen.push(e.folder.clone());
-            let inside: Vec<&Entry> = apps[i..].iter().filter(|a| a.folder == e.folder).collect();
-            out.push(Entry {
-                id: e.folder.clone(),
-                name: e.folder.clone(),
-                note: format!("{} apps", inside.len()),
-                icon: folder_icon(&inside, art),
-                pinned: false,
-                count: 0,
-                folder: String::new(),
-                is_folder: true,
-            });
+        if e.folder.is_empty() || tiles.iter().any(|t| t.id == e.folder) {
+            continue;
         }
+        let inside: Vec<&Entry> = apps[i..].iter().filter(|a| a.folder == e.folder).collect();
+        tiles.push(Entry {
+            id: e.folder.clone(),
+            name: e.folder.clone(),
+            note: format!("{} apps", inside.len()),
+            icon: folder_icon(&inside, art),
+            pinned: false,
+            count: folder_count(&apps, &e.folder),
+            folder: String::new(),
+            is_folder: true,
+        });
     }
-    // Each tile goes in before its first app.
-    let mut tiles = out.into_iter().peekable();
-    let mut merged = Vec::with_capacity(apps.len() + 8);
-    let mut placed: Vec<String> = Vec::new();
+    // Tiles are in first-app order, so the next one waits for its first app.
+    let mut out = Vec::with_capacity(apps.len() + tiles.len());
+    let mut tiles = tiles.into_iter().peekable();
     for e in apps {
-        if !e.folder.is_empty() && !placed.contains(&e.folder) {
-            placed.push(e.folder.clone());
-            if let Some(t) = tiles.next() {
-                merged.push(t);
-            }
+        if tiles.peek().is_some_and(|t| t.id == e.folder) {
+            out.extend(tiles.next());
         }
-        merged.push(e);
+        out.push(e);
     }
-    merged
+    out
 }
 
 /// A folder's icon: its first four apps' pictures in a 2x2, as a phone
@@ -1041,8 +1042,11 @@ mod tests {
 
     /// TEN with Camera, Music and Recorder in "Media".
     fn foldered(layout: Layout) -> Home {
-        let entries = TEN
-            .iter()
+        Home::new(foldered_entries(), layout, &Theme::default())
+    }
+
+    fn foldered_entries() -> Vec<Entry> {
+        TEN.iter()
             .map(|n| Entry {
                 id: n.to_lowercase(),
                 name: n.to_string(),
@@ -1057,8 +1061,7 @@ mod tests {
                 },
                 is_folder: false,
             })
-            .collect();
-        Home::new(entries, layout, &Theme::default())
+            .collect()
     }
 
     fn names(h: &Home) -> Vec<&str> {
@@ -1129,6 +1132,27 @@ mod tests {
         h.replace_entries(none);
         assert_eq!(h.open_folder(), None);
         assert_eq!(h.shown.len(), TEN.len());
+    }
+
+    #[test]
+    fn a_folders_badge_adds_up_from_the_start_and_after_a_rescan() {
+        let counted = || {
+            let mut all = foldered_entries();
+            for e in all.iter_mut().filter(|e| e.id == "music") {
+                e.count = 2;
+            }
+            all
+        };
+        let media = |h: &Home| {
+            h.entries
+                .iter()
+                .find(|e| e.is_folder)
+                .map_or(0, |e| e.count)
+        };
+        let mut h = Home::new(counted(), Layout::Grid, &Theme::default());
+        assert_eq!(media(&h), 2);
+        h.replace_entries(counted());
+        assert_eq!(media(&h), 2);
     }
 
     #[test]

@@ -1873,12 +1873,7 @@ impl Shell {
             icon,
             pinned: self.pins.contains(&a.file),
             count: self.count_for(a),
-            folder: self
-                .config
-                .get_str(&apps::app_key(&a.file, "folder"))
-                .unwrap_or("")
-                .trim()
-                .to_string(),
+            folder: apps::folder(&self.config, &a.file),
             is_folder: false,
         }
     }

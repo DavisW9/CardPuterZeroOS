@@ -433,11 +433,7 @@ impl Settings {
                         .to_string(),
                     background: apps::runs_behind(&config, &a.file, a.entry.background),
                     pinned: pins.contains(&a.file),
-                    folder: config
-                        .get_str(&apps::app_key(&a.file, "folder"))
-                        .unwrap_or("")
-                        .trim()
-                        .to_string(),
+                    folder: apps::folder(&config, &a.file),
                     file: a.file,
                     name: a.entry.name,
                     shown: a.shown,
@@ -1444,7 +1440,7 @@ impl Settings {
             }
             Ask::AppFolder(file) => {
                 // Home groups by this name alone: no list of folders to keep.
-                let key = apps::app_key(&file, "folder");
+                let key = apps::folder_key(&file);
                 let name = text.trim();
                 if name.is_empty() {
                     cx.settings().remove(&key);
