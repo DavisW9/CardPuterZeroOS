@@ -4137,7 +4137,7 @@ impl Shell {
 
     /// Back from an open folder to its tile. False on home itself.
     fn close_folder(&mut self) -> bool {
-        let closed = self.home.leave_folder();
+        let closed = self.home.leave_folder(rt::now_ms());
         if closed {
             self.sound(Sound::Move);
             self.dirty = true;
@@ -4146,7 +4146,7 @@ impl Shell {
     }
 
     fn open_selected(&mut self) {
-        if self.home.enter_folder() {
+        if self.home.enter_folder(rt::now_ms()) {
             self.sound(Sound::Open);
             self.dirty = true;
             return;

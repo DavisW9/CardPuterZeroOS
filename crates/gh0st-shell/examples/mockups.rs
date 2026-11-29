@@ -166,7 +166,8 @@ fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canva
     let mut h = Home::new(all, &pins, layout, t);
     h.select(2);
     if open {
-        h.enter_folder();
+        h.enter_folder(0);
+        h.settle(1000);
         h.select(1);
     }
     let apps = open_apps(t, stock, 2);

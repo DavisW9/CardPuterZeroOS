@@ -5,17 +5,20 @@
 //!
 //! Folders are home's alone: an app's folder (Settings > Apps) groups it
 //! under one tile, which opens to its apps. An app opens the same from a
-//! folder as from home, and search finds every app wherever it sits.
+//! folder as from home. Search on home finds every app wherever it sits;
+//! in a folder, only its apps.
 //!
 //! Motion is short (`gh0st.animations` turns it off): the selection frame
 //! glides to the new item, a page change slides the grid or scrolls the
-//! list, and the row slides its cards one place. Each runs a fixed time with
+//! list, the row slides its cards one place, and a folder's apps slide in
+//! from the right as it opens, home's from the left as it closes. Each runs a fixed time with
 //! an ease-out, and the shell draws frames only while one runs.
 
 use crate::motion::{self, lerp, lerp_rect};
 use gh0st_core::search::score;
 use gh0st_ui::Canvas;
 use gh0st_ui::geom::Rect;
+use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::image::Image;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
@@ -279,6 +282,9 @@ enum Motion {
     Scroll { from_px: i32, from: Rect },
     /// The row moves one card: each starts one place `dir` from its own.
     Slide { dir: i32 },
+    /// A folder opens (`dir` +1) or closes (-1): the level's items slide in
+    /// from that side.
+    Level { dir: i32 },
 }
 
 type Anim = motion::Anim<Motion>;
@@ -332,7 +338,7 @@ impl Home {
     }
 
     /// Opens the selected folder: its apps take home's place.
-    pub fn enter_folder(&mut self) -> bool {
+    pub fn enter_folder(&mut self, now: u64) -> bool {
         let Some(name) = self
             .selected()
             .filter(|e| e.is_folder)
@@ -342,11 +348,12 @@ impl Home {
         };
         self.open = Some(name);
         self.refilter();
+        self.slide_level(1, now);
         true
     }
 
     /// Back to home, on the folder's tile.
-    pub fn leave_folder(&mut self) -> bool {
+    pub fn leave_folder(&mut self, now: u64) -> bool {
         let Some(name) = self.open.take() else {
             return false;
         };
@@ -358,7 +365,33 @@ impl Home {
         {
             self.select(pos);
         }
+        self.slide_level(-1, now);
         true
+    }
+
+    fn slide_level(&mut self, dir: i32, now: u64) {
+        self.anim = self.animations.then_some(Anim {
+            start: now,
+            ms: SLIDE_MS,
+            motion: Motion::Level { dir },
+        });
+    }
+
+    /// How far the items sit from their places while a level slides in: a
+    /// quarter of the grid's width, closing to none.
+    fn level_dx(&self, now: u64) -> i32 {
+        match self.anim {
+            Some(
+                a @ Anim {
+                    motion: Motion::Level { dir },
+                    ..
+                },
+            ) => {
+                let d = (self.geo.grid.w / 4) as f32;
+                (dir as f32 * d * (1.0 - a.progress(now))).round() as i32
+            }
+            _ => 0,
+        }
     }
 
     pub fn set_animations(&mut self, on: bool) {
@@ -602,7 +635,7 @@ impl Home {
             Motion::Glide { from } | Motion::Scroll { from, .. } => {
                 Some(lerp_rect(from, to, a.progress(now)))
             }
-            Motion::Page { .. } | Motion::Slide { .. } => None,
+            Motion::Page { .. } | Motion::Slide { .. } | Motion::Level { .. } => None,
         }
     }
 
@@ -656,7 +689,7 @@ impl Home {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| !e.is_folder)
+            .filter(|(_, e)| !e.is_folder && self.open.as_ref().is_none_or(|f| e.folder == *f))
             .filter_map(|(i, e)| {
                 let by_name = score(&e.name.to_lowercase(), &q);
                 let by_id = score(&e.id.to_lowercase(), &q).map(|s| s + 1);
@@ -779,7 +812,7 @@ impl Home {
                 let f = lerp_rect(from, to, a.progress(now));
                 self.grid_page(c, t, self.top, 0, Some(f));
             }
-            _ => self.grid_page(c, t, self.top, 0, Some(to)),
+            _ => self.grid_page(c, t, self.top, self.level_dx(now), Some(to)),
         }
     }
 
@@ -797,6 +830,7 @@ impl Home {
             ) => (dir, a.progress(now)),
             _ => (0, 1.0),
         };
+        let dx = self.level_dx(now);
         for k in -2..=2 {
             let from = k + dir;
             let shows = |j: i32| (-1..=1).contains(&j);
@@ -807,6 +841,7 @@ impl Home {
                 continue;
             };
             let r = lerp_rect(self.geo.card(from), self.geo.card(k), p);
+            let r = Rect::new(r.x + dx, r.y, r.w, r.h);
             let centre = k == 0;
             let e = &self.entries[self.shown[index]];
             let size = if r.w >= (self.geo.row_card + self.geo.row_card_side) / 2 {
@@ -819,11 +854,18 @@ impl Home {
             widgets::count_badge(c, t, r, e.count);
             let f = if centre { t.f.small_bold } else { t.f.small };
             let col = if centre { t.c.fg } else { t.c.soft() };
-            let room = self.geo.row_pitch - 8;
+            // A pin mark goes before the name, as the pair stays centred.
+            let s = IconSize::Tiny as i32;
+            let pin = if self.pin(e).is_some() { s + 3 } else { 0 };
+            let room = self.geo.row_pitch - 8 - pin;
             let w = f.measure(&e.name).min(room);
-            let cx = r.x + r.w / 2;
+            let x = r.x + r.w / 2 - (pin + w) / 2;
             let y = self.geo.row_bottom + t.m.row_label_gap + f.cap();
-            f.draw_elided(c, cx - w / 2, y, &e.name, room, col);
+            if pin > 0 {
+                let pc = if centre { t.c.accent } else { t.c.muted };
+                icon::draw(c, "pin", IconSize::Tiny, x, y - (f.cap() + s) / 2, pc);
+            }
+            f.draw_elided(c, x + pin, y, &e.name, room, col);
         }
     }
 
@@ -847,6 +889,8 @@ impl Home {
             }
             _ => (to, 0),
         };
+        let dx = self.level_dx(now);
+        let frame = Rect::new(frame.x + dx, frame.y, frame.w, frame.h);
         let old = c.set_clip(self.geo.list.intersect(&c.clip()));
         widgets::selection(c, t, frame);
         // Rows from one above to one below the screen, so a scroll never
@@ -858,7 +902,7 @@ impl Home {
                 continue;
             }
             let r = self.geo.row(slot);
-            let r = Rect::new(r.x, r.y + offset, r.w, r.h);
+            let r = Rect::new(r.x + dx, r.y + offset, r.w, r.h);
             let item = self.item(t, index as usize, true);
             widgets::app_row_content(c, t, r, &item, index as usize == self.selected);
         }
@@ -893,7 +937,7 @@ fn folder_count(entries: &[Entry], name: &str) -> u32 {
 }
 
 /// Home's apps with a tile for each folder, where the folder's first app
-/// would sit: pinning an app in a folder moves the folder up too.
+/// sits in the app order. Pins don't change that order.
 fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
     let mut tiles: Vec<Entry> = Vec::new();
     for (i, e) in apps.iter().enumerate() {
@@ -1116,17 +1160,17 @@ mod tests {
             ]
         );
         h.select(4);
-        assert!(h.enter_folder());
+        assert!(h.enter_folder(0));
         assert_eq!(h.open_folder(), Some("Media"));
         assert_eq!(names(&h), ["Camera", "Music", "Recorder"]);
         assert_eq!(chips(false, true)[0].word, "Back");
-        assert!(h.leave_folder());
+        assert!(h.leave_folder(0));
         assert_eq!(h.index(), 4, "back on the folder's tile");
-        assert!(!h.leave_folder(), "nothing left to close");
+        assert!(!h.leave_folder(0), "nothing left to close");
     }
 
     #[test]
-    fn search_finds_apps_inside_folders_and_never_a_folder() {
+    fn search_on_home_finds_apps_in_folders_and_in_a_folder_its_own() {
         let mut h = foldered(Layout::Grid);
         h.start_search();
         for c in "me".chars() {
@@ -1135,6 +1179,16 @@ mod tests {
         let found = names(&h);
         assert!(found.contains(&"Camera"));
         assert!(!found.contains(&"Media"));
+        h.cancel_search();
+        h.select(4);
+        h.enter_folder(0);
+        h.start_search();
+        h.type_char('e');
+        assert_eq!(
+            names(&h),
+            ["Camera", "Recorder"],
+            "a folder's search stays in it"
+        );
     }
 
     #[test]
@@ -1144,7 +1198,7 @@ mod tests {
         let media = h.entries.iter().find(|e| e.is_folder).unwrap();
         assert_eq!(media.count, 4);
         h.select(4);
-        h.enter_folder();
+        h.enter_folder(0);
         let none = TEN
             .iter()
             .map(|n| Entry {
@@ -1193,7 +1247,7 @@ mod tests {
         let mut h = pinned(&["recorder"]);
         assert_eq!(names(&h)[4], "Media", "an app's pin leaves its folder put");
         h.select(4);
-        h.enter_folder();
+        h.enter_folder(0);
         assert_eq!(names(&h), ["Recorder", "Camera", "Music"]);
         let h = pinned(&["folder:Media", "ssh"]);
         assert_eq!(names(&h)[..3], ["Media", "SSH", "Terminal"]);
