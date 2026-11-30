@@ -147,6 +147,8 @@ pub struct AppRow {
     /// Keeps running when sent to the background instead of pausing.
     pub background: bool,
     pub pinned: bool,
+    /// The folder it sits in on home. Empty: none.
+    pub folder: String,
     /// How it runs: in its sandbox or not, and what it may reach there.
     pub isolation: gh0st_core::apps::Isolation,
     /// Why it runs outside its sandbox whatever the user picks.
@@ -154,6 +156,9 @@ pub struct AppRow {
     /// An input method is installed and this app can take its bridge: not
     /// ours, not exempt.
     pub input_methods: bool,
+    /// For an app that runs as root: whether it may without the password.
+    /// None for others, and for one run in a terminal, which can't be.
+    pub root: Option<bool>,
 }
 
 /// An app's sandbox rows: the switch, and what it may reach inside.
@@ -166,12 +171,21 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
         None => None,
     };
     if let Some(why) = why {
-        return vec![Item::new(
+        let mut rows = vec![Item::new(
             "shield",
             "Isolation",
             Value::Text(why.into()),
             Act::None,
         )];
+        if let Some(granted) = a.root {
+            rows.push(Item::new(
+                "lock-open",
+                "Root, no password",
+                Value::Toggle(granted),
+                Act::Set(Setting::AppRoot(f())),
+            ));
+        }
+        return rows;
     }
     let iso = a.isolation;
     let mut rows = vec![Item::new(
@@ -324,6 +338,8 @@ pub struct State {
     pub conns: Vec<(String, String)>,
     /// The profile open on a connection page.
     pub conn: Option<Conn>,
+    /// QR payload or an explanation while sharing a saved network.
+    pub wifi_qr: Option<Result<(String, String, String), String>>,
     pub ifaces: Vec<Iface>,
     pub hotspot: Hotspot,
     pub bt_on: bool,
@@ -692,6 +708,16 @@ pub fn build(id: &PageId, s: &State) -> Page {
                             Value::Toggle(a.pinned),
                             Act::Set(Setting::AppPinned(f())),
                         ),
+                        Item::new(
+                            "folder",
+                            "Folder",
+                            Value::TextChevron(if a.folder.is_empty() {
+                                "None".into()
+                            } else {
+                                a.folder.clone()
+                            }),
+                            Act::Run(Command::AppFolder(f())),
+                        ),
                     ]
                     .into_iter()
                     .chain(isolation_rows(&a))
@@ -706,10 +732,12 @@ pub fn build(id: &PageId, s: &State) -> Page {
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::Network => ("Network", Body::List(network(s)), vec![]),
+        PageId::SavedWifi => ("Saved Wi-Fi", Body::List(saved_wifi(s)), vec![]),
         PageId::NetInfo => ("Network details", Body::Info(net_info(s)), vec![]),
         PageId::Hotspot => ("Hotspot", Body::List(hotspot(s)), vec![("U", "reload")]),
         PageId::HotspotQr => ("Join the hotspot", hotspot_qr(s), vec![]),
         PageId::Conn(name) => ("Connection", Body::List(conn(s, name)), vec![]),
+        PageId::WifiQr(_) => ("Share Wi-Fi", wifi_qr(s), vec![]),
         PageId::Bluetooth => (
             "Bluetooth",
             Body::List(bluetooth(s)),
@@ -997,6 +1025,27 @@ fn hotspot_qr(s: &State) -> Body {
     }
 }
 
+fn wifi_qr(s: &State) -> Body {
+    match &s.wifi_qr {
+        Some(Ok((name, password, text))) => Body::Qr {
+            text: text.clone(),
+            lines: vec![
+                ("Network".into(), name.clone()),
+                (
+                    "Password".into(),
+                    if password.is_empty() {
+                        "None".into()
+                    } else {
+                        password.clone()
+                    },
+                ),
+            ],
+        },
+        Some(Err(message)) => Body::Info(vec![Line::Wide(message.clone())]),
+        None => Body::Info(vec![Line::Wide("Reading network...".into())]),
+    }
+}
+
 /// The servers as the page shows them, or "Automatic".
 pub fn dns_label(dns: &str) -> String {
     if dns.is_empty() {
@@ -1075,10 +1124,33 @@ fn network(s: &State) -> Vec<Item> {
         Value::Chevron,
         Act::Open(PageId::NetInfo),
     );
+    let saved = Item::new(
+        "wifi",
+        "Saved Wi-Fi",
+        Value::Chevron,
+        Act::Open(PageId::SavedWifi),
+    );
     [dns, servers]
         .into_iter()
         .chain(devices)
-        .chain([details])
+        .chain([details, saved])
+        .collect()
+}
+
+fn saved_wifi(s: &State) -> Vec<Item> {
+    if s.profiles.is_empty() {
+        return vec![Item::new("", "No saved networks", Value::None, Act::None)];
+    }
+    s.profiles
+        .iter()
+        .map(|name| {
+            Item::new(
+                "wifi",
+                name,
+                Value::Chevron,
+                Act::Open(PageId::Conn(name.clone())),
+            )
+        })
         .collect()
 }
 
@@ -1216,6 +1288,12 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
     // NetworkManager makes the cable's profile itself, and once that one is
     // deleted it never makes it again: the cable would stay off for good.
     if c.wifi {
+        items.push(Item::new(
+            "qr-code",
+            "Share Wi-Fi",
+            Value::None,
+            Act::Open(PageId::WifiQr(name.to_string())),
+        ));
         items.push(Item {
             danger: true,
             ..Item::new(
@@ -2349,6 +2427,16 @@ mod tests {
         let last = p.item(p.len() - 1).unwrap();
         assert_eq!(last.value, Value::Text("Runs as root".into()));
         assert_eq!(last.act, Act::None);
+        // One that may take a grant shows its switch under it.
+        s.apps[0].root = Some(true);
+        let p = build(&id, &s);
+        let last = p.item(p.len() - 1).unwrap();
+        assert_eq!(last.label, "Root, no password");
+        assert_eq!(last.value, Value::Toggle(true));
+        assert_eq!(
+            last.act,
+            Act::Set(Setting::AppRoot("zsynth.desktop".into()))
+        );
     }
 
     /// Each setting has one home, so no row's action shows up on two pages.

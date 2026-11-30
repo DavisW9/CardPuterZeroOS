@@ -103,6 +103,27 @@ pub fn risks(f: Flags) -> String {
     }
 }
 
+/// What installing an app adds besides it: "Also installs gpg and zstd,
+/// which it uses."
+pub fn adds(pkgs: &[String]) -> String {
+    let list = match pkgs {
+        [] => return String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("Also installs {list}, which it uses.")
+}
+
+/// The question for an app that asks for root as it runs: its title and
+/// line. Allow is stock's way; the other asks for the password each time.
+pub fn root_question(title: &str) -> (String, String) {
+    (
+        format!("{title} needs root"),
+        "Allow it without your password, as on stock firmware? Settings > Apps can undo it."
+            .to_string(),
+    )
+}
+
 /// "Uses network, camera".
 pub fn uses(uses: &[&str]) -> String {
     if uses.is_empty() {
@@ -174,6 +195,13 @@ mod tests {
         assert_eq!(warn, ["Setup runs as root"]);
         assert_eq!(uses(&uses_), "Uses network, camera");
         assert_eq!(uses(&[]), "");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(adds(&p(&[])), "");
+        assert_eq!(adds(&p(&["zstd"])), "Also installs zstd, which it uses.");
+        assert_eq!(
+            adds(&p(&["alsa-utils", "gpg", "zstd"])),
+            "Also installs alsa-utils, gpg and zstd, which it uses."
+        );
     }
 
     #[test]

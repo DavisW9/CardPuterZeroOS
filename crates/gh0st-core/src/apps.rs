@@ -1,6 +1,6 @@
 //! The app list: our entries and the stock `.desktop` folder, filtered and
-//! ordered. Pins come first; everything else keeps one stable order, so an app
-//! stays where the hand remembers it.
+//! in one stable order, so an app stays where the hand remembers it. Home
+//! puts pins first.
 
 use crate::config::Config;
 use crate::desktop::{self, DesktopEntry};
@@ -103,7 +103,8 @@ impl Layout {
     }
 }
 
-/// Where the pinned apps live, one `.desktop` file name per line.
+/// Where the pins live, one per line: an app's `.desktop` file name, or
+/// `folder:<name>` for a home folder.
 pub fn pins_path() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -251,6 +252,18 @@ pub fn background_key(file: &str) -> String {
     app_key(file, "background")
 }
 
+/// The home folder the user put the app in (Settings > Apps). Empty: none.
+pub fn folder(c: &crate::config::Config, file: &str) -> String {
+    c.get_str(&folder_key(file))
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+pub fn folder_key(file: &str) -> String {
+    app_key(file, "folder")
+}
+
 /// How an app runs: in the sandbox or not, and what it may reach there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Isolation {
@@ -361,8 +374,8 @@ fn order_of(label: &str) -> Option<usize> {
 
 /// Reads both folders and returns the apps to show, in order, with Settings
 /// built in.
-pub fn scan(dirs: &Dirs, config: &Config, pins: &[String]) -> Vec<App> {
-    let mut apps = scan_all(dirs, config, pins, desktop::is_executable);
+pub fn scan(dirs: &Dirs, config: &Config) -> Vec<App> {
+    let mut apps = scan_all(dirs, config, desktop::is_executable);
     apps.retain(|a| a.shown && !a.entry.no_display);
     apps
 }
@@ -370,17 +383,16 @@ pub fn scan(dirs: &Dirs, config: &Config, pins: &[String]) -> Vec<App> {
 pub fn scan_with(
     dirs: &Dirs,
     config: &Config,
-    pins: &[String],
     executable: impl Fn(&Path) -> bool + Copy,
 ) -> Vec<App> {
-    let mut apps = scan_all(dirs, config, pins, executable);
+    let mut apps = scan_all(dirs, config, executable);
     apps.retain(|a| a.shown && !a.entry.no_display);
     apps
 }
 
 /// The apps that open files, hidden ones and `NoDisplay` ones included.
 pub fn openers(dirs: &Dirs, config: &Config) -> Vec<App> {
-    let mut apps = scan_all(dirs, config, &[], desktop::is_executable);
+    let mut apps = scan_all(dirs, config, desktop::is_executable);
     apps.retain(App::opens_files);
     apps
 }
@@ -390,7 +402,6 @@ pub fn openers(dirs: &Dirs, config: &Config) -> Vec<App> {
 pub fn scan_all(
     dirs: &Dirs,
     config: &Config,
-    pins: &[String],
     executable: impl Fn(&Path) -> bool + Copy,
 ) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
@@ -452,7 +463,7 @@ pub fn scan_all(
             }
         }
     }
-    sort(&mut apps, pins);
+    sort(&mut apps);
     apps
 }
 
@@ -476,13 +487,12 @@ fn resolve_icon(icon: &str, root: &Path) -> IconRef {
     }
 }
 
-/// Pins in pin order, then the stock order, then the rest oldest install
-/// first (the Store rewrites a `.desktop` on install, so mtime is install time).
-fn sort(apps: &mut [App], pins: &[String]) {
+/// The stock order, then the rest oldest install first (the Store rewrites
+/// a `.desktop` on install, so mtime is install time).
+fn sort(apps: &mut [App]) {
     apps.sort_by_key(|a| {
-        let pin = pins.iter().position(|p| *p == a.file).unwrap_or(usize::MAX);
         let known = order_of(&a.entry.name).unwrap_or(usize::MAX);
-        (pin, known, a.mtime, a.seq)
+        (known, a.mtime, a.seq)
     });
 }
 
@@ -598,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_order_then_pins_first() {
+    fn settings_then_the_stock_order() {
         let t = Tree::new("order");
         t.add("stock", "music.desktop", "Music", "/bin/music", "");
         t.add("stock", "zz.desktop", "Zebra", "/bin/zebra", "");
@@ -611,11 +621,9 @@ mod tests {
         );
         t.add("stock", "files.desktop", "Files", "/bin/files", "");
         let c = Config::default();
-        let apps = scan_with(&t.dirs(), &c, &[], |_| true);
+        let apps = scan_with(&t.dirs(), &c, |_| true);
         assert_eq!(names(&apps), ["Settings", "Files", "Music", "Zebra"]);
         assert_eq!(apps[0].icon, IconRef::Symbol("settings".into()));
-        let apps = scan_with(&t.dirs(), &c, &["zz.desktop".into()], |_| true);
-        assert_eq!(names(&apps)[0], "Zebra");
     }
 
     #[test]
@@ -624,11 +632,11 @@ mod tests {
         t.add("stock", "zclaw.desktop", "ZClaw", "/bin/zclaw", "");
         t.add("stock", "music.desktop", "Music", "/bin/music", "");
         let mut c = Config::default();
-        assert_eq!(names(&scan_with(&t.dirs(), &c, &[], |_| true)), ["Music"]);
+        assert_eq!(names(&scan_with(&t.dirs(), &c, |_| true)), ["Music"]);
         c.set_int(&stock_key("zclaw.desktop"), 1);
         c.set_int(&stock_key("music.desktop"), 0);
-        assert_eq!(names(&scan_with(&t.dirs(), &c, &[], |_| true)), ["ZClaw"]);
-        let all = scan_all(&t.dirs(), &c, &[], |_| true);
+        assert_eq!(names(&scan_with(&t.dirs(), &c, |_| true)), ["ZClaw"]);
+        let all = scan_all(&t.dirs(), &c, |_| true);
         assert_eq!(all.iter().filter(|a| !a.shown).count(), 1, "Music, hidden");
     }
 
@@ -644,7 +652,7 @@ mod tests {
         );
         t.add("stock", "a.desktop", "A", "/bin/same", "");
         t.add("stock", "b.desktop", "B", "/bin/same", "");
-        let apps = scan_with(&t.dirs(), &Config::default(), &[], |p| {
+        let apps = scan_with(&t.dirs(), &Config::default(), |p| {
             p != Path::new("/opt/store")
         });
         assert_eq!(names(&apps), ["A"]);
@@ -668,7 +676,7 @@ mod tests {
             "/bin/n",
             "Icon=share/images/missing.png\n",
         );
-        let apps = scan_with(&t.dirs(), &Config::default(), &[], |_| true);
+        let apps = scan_with(&t.dirs(), &Config::default(), |_| true);
         assert_eq!(apps[0].icon, IconRef::Path(t.0.join("share/images/m.png")));
         assert_eq!(apps[1].icon, IconRef::None, "kept, drawn as a letter");
     }

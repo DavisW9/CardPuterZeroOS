@@ -38,6 +38,7 @@ const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 enum Ask {
     Confirm(Command),
     WifiPassword(String),
+    SharePassword(String),
     HiddenName,
     HiddenPassword(String),
     PasswordCurrent,
@@ -58,6 +59,8 @@ enum Ask {
     DateTime,
     HotspotName,
     HotspotPassword,
+    /// The home folder for app `.0`.
+    AppFolder(String),
     /// Name servers for every connection.
     Dns,
 }
@@ -172,6 +175,8 @@ enum NetJob {
         keyring: bool,
     },
     ConnQuery,
+    ShareWifi(String),
+    VerifyShare(String),
     /// A profile change; reconnect after it when the profile is in use.
     ConnModify {
         name: String,
@@ -415,10 +420,13 @@ impl Settings {
             .unwrap_or_default();
         let bridges = !gh0st_core::sandbox::bridges(&home).is_empty();
         let mut rows: Vec<AppRow> =
-            apps::scan_all(&Dirs::from_env(), &config, &pins, desktop::is_executable)
+            apps::scan_all(&Dirs::from_env(), &config, desktop::is_executable)
                 .into_iter()
                 .filter(|a| a.file != "settings.desktop" && !a.entry.no_display)
                 .map(|a| AppRow {
+                    root: (apps::exempt(&a, root(&a)) == Some(apps::Exempt::Root)
+                        && !a.entry.terminal)
+                        .then(|| gh0st_core::rootapps::granted(a.id())),
                     isolation: apps::isolation(&config, &a, root(&a)),
                     exempt: apps::exempt(&a, root(&a)),
                     input_methods: bridges && !a.ours && apps::exempt(&a, root(&a)).is_none(),
@@ -428,6 +436,7 @@ impl Settings {
                         .to_string(),
                     background: apps::runs_behind(&config, &a.file, a.entry.background),
                     pinned: pins.contains(&a.file),
+                    folder: apps::folder(&config, &a.file),
                     file: a.file,
                     name: a.entry.name,
                     shown: a.shown,
@@ -509,10 +518,25 @@ impl Settings {
         if let PageId::Conn(name) = &id {
             self.query_conn(cx, name);
         }
+        if let PageId::WifiQr(name) = &id {
+            self.state.wifi_qr = None;
+            let argv = [
+                "nmcli",
+                "-s",
+                "-t",
+                "-f",
+                "802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk",
+                "connection",
+                "show",
+                "id",
+                name,
+            ];
+            self.run(cx, NetJob::ShareWifi(name.clone()), &argv);
+        }
         if matches!(id, PageId::Hotspot | PageId::HotspotQr) {
             self.query_hotspot(cx);
         }
-        if id == PageId::NetInfo {
+        if matches!(id, PageId::NetInfo | PageId::SavedWifi) {
             self.query_net(cx, false);
         }
         if matches!(id, PageId::System | PageId::Advanced | PageId::Swap) {
@@ -547,6 +571,7 @@ impl Settings {
             act = Act::Open(PageId::Choose(Choice::Palette));
         }
         match act {
+            Act::Open(PageId::WifiQr(name)) => self.ask_share(name, false),
             Act::Open(id) => self.open(id, cx),
             Act::Set(s) => match value {
                 Value::Toggle(_) => self.apply(&s, 0, cx),
@@ -702,6 +727,20 @@ impl Settings {
                 };
                 cx.settings().set_bool(&apps::app_key(file, leaf), !now);
                 cx.toast("Counts from the next time it opens");
+            }
+            Setting::AppRoot(file) => {
+                let on = !self.app(file).and_then(|a| a.root).unwrap_or(false);
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                let done = if on {
+                    "Root without a password from its next open"
+                } else {
+                    "It asks for your password from now"
+                };
+                self.helper(
+                    cx,
+                    &["root-grant", &stem, if on { "on" } else { "off" }],
+                    done,
+                );
             }
             Setting::AppInput(file) => {
                 let on = !self.app(file).is_some_and(|a| a.isolation.grants.input);
@@ -1230,6 +1269,22 @@ impl Settings {
                 self.choose(cx, c, &word);
                 self.refresh(cx);
             }
+            Command::AppFolder(file) => {
+                let (name, folder) = self
+                    .app(&file)
+                    .map(|a| (a.name.clone(), a.folder.clone()))
+                    .unwrap_or_default();
+                self.ask(
+                    Dialog::Text {
+                        title: format!("Folder for {name}"),
+                        placeholder: "Name, empty for none",
+                        text: folder,
+                        masked: false,
+                        secret: false,
+                    },
+                    Ask::AppFolder(file),
+                );
+            }
             Command::DeviceName => self.ask(
                 Dialog::Text {
                     title: "Device name".into(),
@@ -1321,6 +1376,16 @@ impl Settings {
             },
             Ask::Confirm(_) => {}
             Ask::EdgeChannel => self.helper(cx, &["update-channel", "edge"], "Edge: every build"),
+            Ask::SharePassword(name) => {
+                let mut input = format!("{text}\n");
+                self.run_with(
+                    cx,
+                    NetJob::VerifyShare(name),
+                    &["pkexec", HELPER, "verify-password"],
+                    input.as_bytes(),
+                );
+                wipe(&mut input);
+            }
             Ask::WifiPassword(ssid) => {
                 let argv = [
                     "nmcli", "--wait", "45", "--ask", "device", "wifi", "connect", &ssid,
@@ -1401,6 +1466,19 @@ impl Settings {
                 if !text.is_empty() {
                     self.helper_with_password(cx, call, &mut text);
                 }
+            }
+            Ask::AppFolder(file) => {
+                // Home groups by this name alone: no list of folders to keep.
+                let key = apps::folder_key(&file);
+                let name = text.trim();
+                if name.is_empty() {
+                    cx.settings().remove(&key);
+                    cx.toast("On home, in no folder");
+                } else {
+                    cx.settings().set_str(&key, name);
+                    cx.toast(&format!("In {name} on home"));
+                }
+                self.refresh(cx);
             }
             Ask::DeviceName => {
                 let name = text.trim().to_string();
@@ -1707,21 +1785,17 @@ impl Settings {
         wipe(password);
     }
 
-    fn ask_password(&mut self, cx: &mut Cx, call: HelperCall, title: &'static str) {
+    fn ask_password(&mut self, cx: &mut Cx, call: HelperCall, wrong: bool) {
         if self.dialog.is_some() {
             cx.toast("A password is needed");
             return;
         }
-        self.ask(
-            Dialog::Text {
-                title: title.into(),
-                placeholder: "Your password",
-                text: String::new(),
-                masked: true,
-                secret: true,
-            },
-            Ask::Auth(call),
-        );
+        self.ask(Dialog::Password { wrong }, Ask::Auth(call));
+    }
+
+    /// Sharing shows a saved password, so it asks for the user's own first.
+    fn ask_share(&mut self, name: String, wrong: bool) {
+        self.ask(Dialog::Password { wrong }, Ask::SharePassword(name));
     }
 
     /// The boot files, the governor, the hostname and swap, read directly. The
@@ -2175,10 +2249,23 @@ impl Settings {
         self.refresh(cx);
     }
 
-    fn job_done(&mut self, kind: NetJob, out: String, code: Option<i32>, cx: &mut Cx) {
+    fn job_done(&mut self, kind: NetJob, mut out: String, code: Option<i32>, cx: &mut Cx) {
         let ok = code == Some(0);
+        let share_wifi_job = matches!(&kind, NetJob::ShareWifi(_));
         let (mut requery, mut rescan) = (false, false);
         match &kind {
+            NetJob::VerifyShare(name) => {
+                if self.top().0 == PageId::Conn(name.clone()) {
+                    match helper::outcome(code, &out) {
+                        Outcome::Done => self.open(PageId::WifiQr(name.clone()), cx),
+                        Outcome::Ask { wrong } => self.ask_share(name.clone(), wrong),
+                        Outcome::Locked(secs) => {
+                            cx.toast_tone(Tone::Warning, &helper::locked(secs))
+                        }
+                        Outcome::Failed(why) => fail(cx, &why),
+                    }
+                }
+            }
             NetJob::Wallpaper => {
                 if ok {
                     cx.settings()
@@ -2294,10 +2381,10 @@ impl Settings {
                             self.finish(cx);
                         }
                     }
-                    Outcome::Ask(title) => self.ask_password(cx, call.clone(), title),
+                    Outcome::Ask { wrong } => self.ask_password(cx, call.clone(), wrong),
                     Outcome::Locked(secs) => {
                         self.finish_pending = false;
-                        cx.toast_tone(Tone::Warning, &format!("Too many tries. Wait {secs} s"));
+                        cx.toast_tone(Tone::Warning, &helper::locked(secs));
                     }
                     Outcome::Failed(why) => {
                         self.finish_pending = false;
@@ -2390,6 +2477,18 @@ impl Settings {
                 }
             }
             NetJob::ConnQuery if ok => st.conn = Some(net::parse_conn(&out)),
+            NetJob::ShareWifi(name)
+                if self
+                    .stack
+                    .last()
+                    .is_some_and(|(p, _)| matches!(p, PageId::WifiQr(open) if open == &name)) =>
+            {
+                st.wifi_qr = Some(if ok {
+                    net::share_wifi(&out)
+                } else {
+                    Err("Could not read network settings".into())
+                });
+            }
             NetJob::Profiles if ok => {
                 st.conns = net::parse_conns(&out);
                 st.profiles = net::parse_profiles(&out);
@@ -2450,6 +2549,9 @@ impl Settings {
             }
             _ => {}
         }
+        if share_wifi_job {
+            wipe(&mut out);
+        }
         // Skip pressed while this ran: the step is closing, so don't start
         // jobs it would only kill.
         self.net_catch_up(cx);
@@ -2487,6 +2589,11 @@ impl Page for Settings {
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
+        if !front && matches!(self.top().0, PageId::WifiQr(_)) {
+            self.state.wifi_qr = None;
+            self.stack.pop();
+            self.refresh(cx);
+        }
         if front {
             self.net_catch_up(cx);
         }
@@ -2662,6 +2769,9 @@ impl Page for Settings {
             return false;
         }
         if self.stack.len() > 1 {
+            if matches!(self.top().0, PageId::WifiQr(_)) {
+                self.state.wifi_qr = None;
+            }
             if self.stack.pop().is_some_and(|(p, _)| p == PageId::Country) {
                 self.leave_search();
             }

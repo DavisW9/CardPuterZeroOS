@@ -108,10 +108,16 @@ From M5's documentation and device tree (Sources, below), not measured.
   ran while the TE wait was broken (see Frame pacing), so redo them.
 - Backlight: `/sys/class/backlight/backlight`, max 100, group `video` writable.
   Stock leaves it at 0 after its idle timeout, so the shell must turn it on.
-  The driver is `m5stack,pwm-backlight` on M5IOE1's pwm-3 (50 us period,
-  levels 0 to 5500 ns). At 0 it switches the PWM off, and the LED then runs
-  at full: battery current 385 mA at 0, 381 mA at 90, 340 mA at 5, 336 mA at
-  1, on home, discharging. So dark writes 1 and a black frame.
+  The driver is `m5stack,pwm-backlight` on M5IOE1's pwm-3 (registers 0x21
+  and 0x22, 20 kHz, 50 us period, levels 0 to 50000 ns in steps of 500). Its
+  supply is a `regulator-fixed` with no GPIO, so `bl_power` cuts nothing.
+  M5's driver stops the PWM at 0 because the node has a `power-supply`, and
+  a stopped PWM leaves the LED at full: battery current 385 mA at 0, 381 mA
+  at 90, 336 mA at 1. Level 1 (1% duty) still glows in a dark room. The PWM
+  running at 0% duty is dark, about 7 mA under level 1. Our build of the
+  driver (`os/kernel/m5-patches`) keeps the PWM running at 0, at shutdown
+  and in suspend, and reports module version `gh0st-dark`. Dark writes 0
+  with that driver, 1 with M5's, and a black frame either way.
 - Battery: `bq27220-0`, `type=Battery`, with no interrupt in the device tree.
   The kernel polls it every 360 s (`poll_interval`). Nothing tells the kernel
   about the charger: no expander input, USB event or log line follows the

@@ -28,6 +28,9 @@
 //!     gh0st-helper power off|reboot
 //!     gh0st-helper update-check
 //!     gh0st-helper update-install                password
+//!     gh0st-helper update-autoremove             password
+//!     gh0st-helper root-place STEM PID
+//!     gh0st-helper root-grant STEM on|off        password
 //!     gh0st-helper update-stop
 //!     gh0st-helper update-auto on|off            password
 //!     gh0st-helper update-channel stable|edge    password
@@ -64,6 +67,7 @@
 use crate::auth::{self, Auth};
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::rfkill::{self, Radio};
+use gh0st_core::rootapps;
 use gh0st_core::store::{self, Job, Mirror, Request};
 use gh0st_core::sysconf::{self, CpuMode};
 use std::ffi::CString;
@@ -93,10 +97,11 @@ const USER_UID: u32 = 1000;
 const STABLE_SOURCES: &str = "/etc/apt/sources.list.d/gh0st.sources";
 use gh0st_core::update::EDGE_SOURCES;
 /// The device user's groups. One the system lacks is left out, so
-/// `useradd` doesn't fail on it.
-const USER_GROUPS: [&str; 11] = [
+/// `useradd` doesn't fail on it. `users` is the stock first user's: Store
+/// apps open their root services' sockets to it.
+const USER_GROUPS: [&str; 12] = [
     "sudo", "netdev", "video", "input", "render", "audio", "gpio", "i2c", "spi", "dialout",
-    "plugdev",
+    "plugdev", "users",
 ];
 const PASSWORD_MIN: usize = 4;
 /// The clock setup and Settings may set: 2024 to 2099.
@@ -127,6 +132,7 @@ pub enum Verb {
     UsbHid,
     /// Files' root worker: exec'd, with the caller's socket on fd 3.
     FilesWorker,
+    VerifyPassword,
     /// Classic Bluetooth (BR/EDR) on or off; LE stays on.
     BtClassic(bool),
     WifiPowersave(bool),
@@ -141,6 +147,7 @@ pub enum Verb {
     /// only start, stop and set them up.
     UpdateCheck,
     UpdateInstall,
+    UpdateAutoremove,
     UpdateStop,
     UpdateAuto(bool),
     /// True for edge.
@@ -152,6 +159,10 @@ pub enum Verb {
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
     StoreUpgrade(Mirror),
+    /// The shell's trampoline for a granted app, into its root cgroup.
+    RootPlace(String, u32),
+    /// Root without a password for an app, or not.
+    RootGrant(String, bool),
 }
 
 /// More apps than this in one install is not a person asking.
@@ -177,12 +188,15 @@ impl Verb {
             | Verb::Ip6Privacy(_)
             | Verb::Dns(_)
             | Verb::UpdateInstall
+            | Verb::UpdateAutoremove
+            | Verb::RootGrant(..)
             | Verb::UpdateAuto(_)
             | Verb::UpdateChannel(_)
             | Verb::StoreInstall(..)
             | Verb::StoreRemove(_)
             | Verb::StoreUpgrade(_)
-            | Verb::FilesWorker => true,
+            | Verb::FilesWorker
+            | Verb::VerifyPassword => true,
             // The hotspot carries the trust NetworkManager's polkit grant
             // already gives the device user.
             Verb::Rfkill(..)
@@ -203,6 +217,8 @@ impl Verb {
             | Verb::UpdateCheck
             | Verb::UpdateStop
             | Verb::AptClean
+            // What it places can only run the app's own Exec.
+            | Verb::RootPlace(..)
             | Verb::StoreRefresh => false,
         }
     }
@@ -247,6 +263,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["usb-power", s] => Verb::UsbPower(on(s)?),
         ["usb-hid", "hold"] => Verb::UsbHid,
         ["files-worker"] => Verb::FilesWorker,
+        ["verify-password"] => Verb::VerifyPassword,
         ["bt-classic", s] => Verb::BtClassic(on(s)?),
         ["wifi-powersave", s] => Verb::WifiPowersave(on(s)?),
         ["hotspot", "name", n] if hotspot::valid_name(n) => Verb::HotspotName(n.to_string()),
@@ -257,6 +274,12 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["power", "reboot"] => Verb::Power(true),
         ["update-check"] => Verb::UpdateCheck,
         ["update-install"] => Verb::UpdateInstall,
+        ["update-autoremove"] => Verb::UpdateAutoremove,
+        ["root-place", s, pid] if rootapps::is_stem(s) => Verb::RootPlace(
+            s.to_string(),
+            number(pid, i32::MAX as u32).filter(|&p| p > 1)?,
+        ),
+        ["root-grant", s, o] if rootapps::is_stem(s) => Verb::RootGrant(s.to_string(), on(o)?),
         ["update-stop"] => Verb::UpdateStop,
         ["update-auto", s] => Verb::UpdateAuto(on(s)?),
         ["update-channel", "stable"] => Verb::UpdateChannel(false),
@@ -1080,6 +1103,7 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::UsbHid => usb_hid_hold(),
         // main runs it before auth, as it reads its own line.
         Verb::FilesWorker => Err("files-worker runs from main".into()),
+        Verb::VerifyPassword => Ok(()),
         Verb::BtClassic(on) => bt_classic(on),
         Verb::WifiPowersave(on) => {
             write_nm(
@@ -1137,6 +1161,20 @@ fn act(v: Verb) -> Result<(), String> {
             "start",
             "--no-block",
             "gh0st-update-install.service",
+        ]),
+        Verb::RootPlace(stem, pid) => {
+            let caller = std::env::var("PKEXEC_UID")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .ok_or("no caller")?;
+            crate::root::place(&stem, pid, caller)
+        }
+        Verb::RootGrant(stem, on) => crate::root::grant(&stem, on),
+        Verb::UpdateAutoremove => run(&[
+            "systemctl",
+            "start",
+            "--no-block",
+            "gh0st-update-autoremove.service",
         ]),
         Verb::UpdateStop => {
             // An install hears SIGTERM itself and stops only while it
@@ -1261,7 +1299,7 @@ pub fn main(args: &[String]) -> i32 {
              dhcp-hostname on|off | \
              ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | bt-classic on|off | \
              wifi-powersave on|off | hotspot on|off | hotspot name NAME | hotspot password | \
-             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | \
+             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | root-place STEM PID | root-grant STEM on|off | \
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
@@ -1277,7 +1315,11 @@ pub fn main(args: &[String]) -> i32 {
         return 13;
     }
     if v.gated() {
-        match auth::check() {
+        match if v == Verb::VerifyPassword {
+            auth::check_fresh()
+        } else {
+            auth::check()
+        } {
             Auth::Ok => {}
             Auth::Required => {
                 eprintln!("gh0st-helper: password required");
@@ -1381,6 +1423,8 @@ mod tests {
 
     #[test]
     fn the_files_worker_takes_no_arguments_and_needs_the_password() {
+        assert_eq!(parse(&args("verify-password")), Some(Verb::VerifyPassword));
+        assert!(Verb::VerifyPassword.gated());
         assert_eq!(parse(&args("files-worker")), Some(Verb::FilesWorker));
         assert_eq!(parse(&args("files-worker /bin/sh")), None);
         assert_eq!(parse(&args("files-worker --root")), None);
@@ -1445,6 +1489,10 @@ mod tests {
             Some(Verb::UpdateChannel(true))
         );
         assert_eq!(parse(&args("apt-clean")), Some(Verb::AptClean));
+        assert_eq!(
+            parse(&args("update-autoremove")),
+            Some(Verb::UpdateAutoremove)
+        );
         assert_eq!(
             parse(&args("wifi-powersave off")),
             Some(Verb::WifiPowersave(false))
@@ -1585,6 +1633,7 @@ mod tests {
             ("update-stop", false),
             ("apt-clean", false),
             ("update-install", true),
+            ("update-autoremove", true),
             ("update-auto on", true),
             ("update-channel edge", true),
         ] {

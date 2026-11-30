@@ -310,6 +310,10 @@ for it, as Fn+K parks it, and gets `pause` and `resume` on its link.
 - Apps run through `sudo` belong to root and cannot be paused; Fn+K says so
   and leaves them in front. One keeps the screen on too: the shell can't stop
   it drawing over the lock screen.
+- An app that runs as root gets `/usr/lib/gh0st/sudo` first on its PATH and
+  `SUDO_ASKPASS`: its sudo asks on the shell's screen, or needs no password
+  once the user allowed it (`isolation.md`, Root apps). One the user allowed
+  starts through `gh0st root-app`, with a clean environment.
 
 ## The app menu
 
@@ -389,6 +393,9 @@ the same.
   by hand: no screen sets it. The default is `/usr/bin/gh0st-term -e`, built
   from `crates/gh0st-term`.
 - The shell runs a `Terminal=true` entry as `<terminal> /bin/sh -c "<Exec>"`.
+  A program in it that opens the panel and draws on it itself gets the
+  screen: the terminal draws nothing until it closes the panel
+  (`terminal.md`).
 - With `GH0ST_SYSPLAUSE=1`, the terminal waits for a key press after the
   command exits, then exits.
 - Programs in it see `TERM=xterm-256color` and `COLORTERM=truecolor`. Each

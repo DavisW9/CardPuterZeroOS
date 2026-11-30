@@ -3,15 +3,22 @@
 //! Nav mode moves and opens. Search mode, entered with S, filters as you
 //! type.
 //!
+//! Folders are home's alone: an app's folder (Settings > Apps) groups it
+//! under one tile, which opens to its apps. An app opens the same from a
+//! folder as from home. Search on home finds every app wherever it sits;
+//! in a folder, only its apps.
+//!
 //! Motion is short (`gh0st.animations` turns it off): the selection frame
 //! glides to the new item, a page change slides the grid or scrolls the
-//! list, and the row slides its cards one place. Each runs a fixed time with
+//! list, the row slides its cards one place, and a folder's apps slide in
+//! from the right as it opens, home's from the left as it closes. Each runs a fixed time with
 //! an ease-out, and the shell draws frames only while one runs.
 
 use crate::motion::{self, lerp, lerp_rect};
 use gh0st_core::search::score;
 use gh0st_ui::Canvas;
 use gh0st_ui::geom::Rect;
+use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::image::Image;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
@@ -60,12 +67,13 @@ pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
         widgets::menu_row(c, t, rr, &row, r.keys, keys_w, i == sel, r.dim);
         y += t.m.menu_row_h;
     }
-    widgets::action_bar(c, t, &chips(true));
+    widgets::action_bar(c, t, &chips(true, false));
 }
 
-/// Home's chips: Apps on 4 (home has no Esc to keep it for), Find in the
-/// middle on 6, the menu on 8, lit while it is open.
-pub fn chips(menu_open: bool) -> [widgets::Chip<'static>; 5] {
+/// Home's chips: Apps on 4 (home has no Esc to keep it for), Back there in
+/// an open folder, Find in the middle on 6, the menu on 8, lit while it is
+/// open.
+pub fn chips(menu_open: bool, in_folder: bool) -> [widgets::Chip<'static>; 5] {
     use widgets::{Chip, Look};
     let none = Chip::default();
     let chip = |icon, word| Chip {
@@ -83,7 +91,11 @@ pub fn chips(menu_open: bool) -> [widgets::Chip<'static>; 5] {
         return [none, none, none, none, menu];
     }
     [
-        chip("arrow-left-right", "Apps"),
+        if in_folder {
+            chip("arrow-left", "Back")
+        } else {
+            chip("arrow-left-right", "Apps")
+        },
         none,
         chip("search", "Find"),
         none,
@@ -142,8 +154,9 @@ impl Icon {
     /// Loads a PNG for both badge sizes, leaving an inset inside each, and
     /// for a bar slot.
     pub fn picture(path: &std::path::Path, t: &Theme) -> Result<Icon, String> {
-        let large = Image::load_png(path, (t.m.badge - 6) as u32)?;
-        let small = Image::load_png(path, (t.m.badge_small - 4) as u32)?;
+        let (large, small) = art_sizes(t);
+        let large = Image::load_png(path, large as u32)?;
+        let small = Image::load_png(path, small as u32)?;
         let tiny = Image::load_png(path, t.m.slot_icon as u32)?;
         Ok(Icon::Picture(Rc::new(Picture {
             large,
@@ -161,9 +174,13 @@ pub struct Entry {
     /// The second line in the list layout (`Comment=`). May be empty.
     pub note: String,
     pub icon: Icon,
-    pub pinned: bool,
     /// The number from the app's notice, on its badge. 0: none.
     pub count: u32,
+    /// The folder it sits in on home. Empty: on home itself.
+    pub folder: String,
+    /// A folder's tile, made by home from its apps. Its `id` and `name` are
+    /// the folder's name.
+    pub is_folder: bool,
 }
 
 const GLIDE_MS: u64 = 80;
@@ -265,6 +282,9 @@ enum Motion {
     Scroll { from_px: i32, from: Rect },
     /// The row moves one card: each starts one place `dir` from its own.
     Slide { dir: i32 },
+    /// A folder opens (`dir` +1) or closes (-1): the level's items slide in
+    /// from that side.
+    Level { dir: i32 },
 }
 
 type Anim = motion::Anim<Motion>;
@@ -274,6 +294,10 @@ pub struct Home {
     mode: Mode,
     query: String,
     entries: Vec<Entry>,
+    /// The pins file's lines: an app's file, or `folder:<name>`.
+    pins: Vec<String>,
+    /// The folder open, by name. None: home itself.
+    open: Option<String>,
     /// Indices into `entries`, in the order shown.
     shown: Vec<usize>,
     /// Index into `shown`.
@@ -281,24 +305,92 @@ pub struct Home {
     /// First item of `shown` on screen.
     top: usize,
     geo: Geo,
+    /// The large and small badges' picture sizes, for folder art.
+    art: (i32, i32),
     animations: bool,
     anim: Option<Anim>,
 }
 
 impl Home {
-    pub fn new(entries: Vec<Entry>, layout: Layout, t: &Theme) -> Home {
-        let shown = (0..entries.len()).collect();
-        Home {
+    pub fn new(entries: Vec<Entry>, pins: &[String], layout: Layout, t: &Theme) -> Home {
+        let mut h = Home {
             layout,
             mode: Mode::Nav,
             query: String::new(),
-            entries,
-            shown,
+            entries: with_folders(entries, art_sizes(t)),
+            pins: pins.to_vec(),
+            open: None,
+            shown: Vec::new(),
             selected: 0,
             top: 0,
             geo: Geo::new(t),
+            art: art_sizes(t),
             animations: true,
             anim: None,
+        };
+        h.refilter();
+        h
+    }
+
+    /// The folder open, if one is.
+    pub fn open_folder(&self) -> Option<&str> {
+        self.open.as_deref()
+    }
+
+    /// Opens the selected folder: its apps take home's place.
+    pub fn enter_folder(&mut self, now: u64) -> bool {
+        let Some(name) = self
+            .selected()
+            .filter(|e| e.is_folder)
+            .map(|e| e.id.clone())
+        else {
+            return false;
+        };
+        self.open = Some(name);
+        self.refilter();
+        self.slide_level(1, now);
+        true
+    }
+
+    /// Back to home, on the folder's tile.
+    pub fn leave_folder(&mut self, now: u64) -> bool {
+        let Some(name) = self.open.take() else {
+            return false;
+        };
+        self.refilter();
+        if let Some(pos) = self
+            .shown
+            .iter()
+            .position(|&i| self.entries[i].is_folder && self.entries[i].id == name)
+        {
+            self.select(pos);
+        }
+        self.slide_level(-1, now);
+        true
+    }
+
+    fn slide_level(&mut self, dir: i32, now: u64) {
+        self.anim = self.animations.then_some(Anim {
+            start: now,
+            ms: SLIDE_MS,
+            motion: Motion::Level { dir },
+        });
+    }
+
+    /// How far the items sit from their places while a level slides in: a
+    /// quarter of the grid's width, closing to none.
+    fn level_dx(&self, now: u64) -> i32 {
+        match self.anim {
+            Some(
+                a @ Anim {
+                    motion: Motion::Level { dir },
+                    ..
+                },
+            ) => {
+                let d = (self.geo.grid.w / 4) as f32;
+                (dir as f32 * d * (1.0 - a.progress(now))).round() as i32
+            }
+            _ => 0,
         }
     }
 
@@ -371,20 +463,37 @@ impl Home {
         (0..n).contains(&i).then_some(i as usize)
     }
 
-    /// Sets each app's badge number from `count` (by entry id).
+    /// Sets each app's badge number from `count` (by entry id). A folder
+    /// shows the sum of its apps'.
     pub fn set_counts(&mut self, count: impl Fn(&str) -> u32) {
-        for e in &mut self.entries {
+        for e in self.entries.iter_mut().filter(|e| !e.is_folder) {
             e.count = count(&e.id);
+        }
+        for i in 0..self.entries.len() {
+            if self.entries[i].is_folder {
+                self.entries[i].count = folder_count(&self.entries, &self.entries[i].id);
+            }
         }
     }
 
     /// New app list after a rescan, keeping the selection on the same app.
-    pub fn replace_entries(&mut self, entries: Vec<Entry>) {
-        let keep = self.selected().map(|e| e.id.clone());
-        self.entries = entries;
+    pub fn replace_entries(&mut self, entries: Vec<Entry>, pins: &[String]) {
+        let keep = self.selected().map(|e| (e.id.clone(), e.is_folder));
+        self.entries = with_folders(entries, self.art);
+        self.pins = pins.to_vec();
+        // The folder is gone once its last app moved out.
+        if let Some(name) = &self.open {
+            if !self.entries.iter().any(|e| e.is_folder && e.id == *name) {
+                self.open = None;
+            }
+        }
         self.refilter();
-        if let Some(id) = keep {
-            if let Some(pos) = self.shown.iter().position(|&i| self.entries[i].id == id) {
+        if let Some((id, folder)) = keep {
+            if let Some(pos) = self
+                .shown
+                .iter()
+                .position(|&i| self.entries[i].id == id && self.entries[i].is_folder == folder)
+            {
                 self.select(pos);
             }
         }
@@ -526,7 +635,7 @@ impl Home {
             Motion::Glide { from } | Motion::Scroll { from, .. } => {
                 Some(lerp_rect(from, to, a.progress(now)))
             }
-            Motion::Page { .. } | Motion::Slide { .. } => None,
+            Motion::Page { .. } | Motion::Slide { .. } | Motion::Level { .. } => None,
         }
     }
 
@@ -547,19 +656,48 @@ impl Home {
         }
     }
 
+    /// Where `e` is in the pins. A stale pin matches nothing, so it is
+    /// skipped.
+    fn pin(&self, e: &Entry) -> Option<usize> {
+        let key = pin_key(e);
+        self.pins.iter().position(|p| *p == key)
+    }
+
+    /// One level's items: home's folders and apps in none, or a folder's
+    /// apps. Pins lead, in pin order; the rest keep the order they came in.
+    fn level(&self, folder: &str) -> Vec<usize> {
+        let mut items: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| {
+                let e = &self.entries[i];
+                (e.is_folder && folder.is_empty()) || (!e.is_folder && e.folder == folder)
+            })
+            .collect();
+        items.sort_by_cached_key(|&i| self.pin(&self.entries[i]).unwrap_or(usize::MAX));
+        items
+    }
+
     fn refilter(&mut self) {
+        if self.query.is_empty() {
+            self.shown = self.level(self.open.as_deref().unwrap_or(""));
+            self.selected = 0;
+            self.top = 0;
+            self.anim = None;
+            return;
+        }
         let q = self.query.to_lowercase();
         let mut ranked: Vec<(u8, usize)> = self
             .entries
             .iter()
             .enumerate()
+            .filter(|(_, e)| !e.is_folder && self.open.as_ref().is_none_or(|f| e.folder == *f))
             .filter_map(|(i, e)| {
                 let by_name = score(&e.name.to_lowercase(), &q);
                 let by_id = score(&e.id.to_lowercase(), &q).map(|s| s + 1);
                 by_name.into_iter().chain(by_id).min().map(|s| (s, i))
             })
             .collect();
-        ranked.sort_by_key(|&(s, i)| (s, i));
+        let pin = |i: usize| self.pin(&self.entries[i]).unwrap_or(usize::MAX);
+        ranked.sort_by_cached_key(|&(s, i)| (s, pin(i), i));
         self.shown = ranked.into_iter().map(|(_, i)| i).collect();
         self.selected = 0;
         self.top = 0;
@@ -580,7 +718,17 @@ impl Home {
 
     pub fn draw(&self, c: &mut Canvas, t: &Theme, status: &Status, now: u64) {
         c.clear(widgets::body(t), t.c.bg);
-        widgets::status_bar(c, t, status);
+        match self.open.as_deref().filter(|_| self.mode == Mode::Nav) {
+            Some(name) => {
+                let bar = Status {
+                    icon: "folder-open",
+                    title: name,
+                    ..*status
+                };
+                widgets::status_bar(c, t, &bar);
+            }
+            None => widgets::status_bar(c, t, status),
+        }
         if self.shown.is_empty() {
             let msg = format!("No app matches \u{201c}{}\u{201d}", self.query);
             widgets::text_centre(c, t.f.body, widgets::content(t), &msg, t.c.muted);
@@ -596,7 +744,7 @@ impl Home {
         match self.mode {
             Mode::Search => widgets::search_bar(c, t, &self.query),
             Mode::Nav => {
-                widgets::action_bar(c, t, &chips(false));
+                widgets::action_bar(c, t, &chips(false, self.open.is_some()));
                 // Which page of the grid: a scrollbar in the right margin, as
                 // lists have, now that the keycaps fill the bar.
                 if let Layout::Grid = self.layout {
@@ -619,7 +767,7 @@ impl Home {
                 &e.name,
                 if small { Size::Small } else { Size::Large },
             ),
-            pinned: e.pinned,
+            pinned: self.pin(e).is_some(),
             count: e.count,
             tag: None,
         }
@@ -664,7 +812,7 @@ impl Home {
                 let f = lerp_rect(from, to, a.progress(now));
                 self.grid_page(c, t, self.top, 0, Some(f));
             }
-            _ => self.grid_page(c, t, self.top, 0, Some(to)),
+            _ => self.grid_page(c, t, self.top, self.level_dx(now), Some(to)),
         }
     }
 
@@ -682,6 +830,7 @@ impl Home {
             ) => (dir, a.progress(now)),
             _ => (0, 1.0),
         };
+        let dx = self.level_dx(now);
         for k in -2..=2 {
             let from = k + dir;
             let shows = |j: i32| (-1..=1).contains(&j);
@@ -692,6 +841,7 @@ impl Home {
                 continue;
             };
             let r = lerp_rect(self.geo.card(from), self.geo.card(k), p);
+            let r = Rect::new(r.x + dx, r.y, r.w, r.h);
             let centre = k == 0;
             let e = &self.entries[self.shown[index]];
             let size = if r.w >= (self.geo.row_card + self.geo.row_card_side) / 2 {
@@ -704,11 +854,18 @@ impl Home {
             widgets::count_badge(c, t, r, e.count);
             let f = if centre { t.f.small_bold } else { t.f.small };
             let col = if centre { t.c.fg } else { t.c.soft() };
-            let room = self.geo.row_pitch - 8;
+            // A pin mark goes before the name, as the pair stays centred.
+            let s = IconSize::Tiny as i32;
+            let pin = if self.pin(e).is_some() { s + 3 } else { 0 };
+            let room = self.geo.row_pitch - 8 - pin;
             let w = f.measure(&e.name).min(room);
-            let cx = r.x + r.w / 2;
+            let x = r.x + r.w / 2 - (pin + w) / 2;
             let y = self.geo.row_bottom + t.m.row_label_gap + f.cap();
-            f.draw_elided(c, cx - w / 2, y, &e.name, room, col);
+            if pin > 0 {
+                let pc = if centre { t.c.accent } else { t.c.muted };
+                icon::draw(c, "pin", IconSize::Tiny, x, y - (f.cap() + s) / 2, pc);
+            }
+            f.draw_elided(c, x + pin, y, &e.name, room, col);
         }
     }
 
@@ -732,6 +889,8 @@ impl Home {
             }
             _ => (to, 0),
         };
+        let dx = self.level_dx(now);
+        let frame = Rect::new(frame.x + dx, frame.y, frame.w, frame.h);
         let old = c.set_clip(self.geo.list.intersect(&c.clip()));
         widgets::selection(c, t, frame);
         // Rows from one above to one below the screen, so a scroll never
@@ -743,7 +902,7 @@ impl Home {
                 continue;
             }
             let r = self.geo.row(slot);
-            let r = Rect::new(r.x, r.y + offset, r.w, r.h);
+            let r = Rect::new(r.x + dx, r.y + offset, r.w, r.h);
             let item = self.item(t, index as usize, true);
             widgets::app_row_content(c, t, r, &item, index as usize == self.selected);
         }
@@ -751,6 +910,150 @@ impl Home {
         let track = self.geo.list;
         widgets::scrollbar(c, t, track, self.top, self.geo.list_rows, self.shown.len());
     }
+}
+
+/// The large and small badges' picture sizes, an inset inside each: an
+/// app's own and a folder's art.
+fn art_sizes(t: &Theme) -> (i32, i32) {
+    (t.m.badge - 6, t.m.badge_small - 4)
+}
+
+/// An item's line in the pins file: an app's file, or `folder:<name>`.
+pub fn pin_key(e: &Entry) -> String {
+    if e.is_folder {
+        format!("folder:{}", e.id)
+    } else {
+        e.id.clone()
+    }
+}
+
+/// A folder's badge: its apps' counts added up.
+fn folder_count(entries: &[Entry], name: &str) -> u32 {
+    entries
+        .iter()
+        .filter(|e| !e.is_folder && e.folder == name)
+        .map(|e| e.count)
+        .sum()
+}
+
+/// Home's apps with a tile for each folder, where the folder's first app
+/// sits in the app order. Pins don't change that order.
+fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
+    let mut tiles: Vec<Entry> = Vec::new();
+    for (i, e) in apps.iter().enumerate() {
+        if e.folder.is_empty() || tiles.iter().any(|t| t.id == e.folder) {
+            continue;
+        }
+        let inside: Vec<&Entry> = apps[i..].iter().filter(|a| a.folder == e.folder).collect();
+        tiles.push(Entry {
+            id: e.folder.clone(),
+            name: e.folder.clone(),
+            note: format!("{} apps", inside.len()),
+            icon: folder_icon(&inside, art),
+            count: folder_count(&apps, &e.folder),
+            folder: String::new(),
+            is_folder: true,
+        });
+    }
+    // Tiles are in first-app order, so the next one waits for its first app.
+    let mut out = Vec::with_capacity(apps.len() + tiles.len());
+    let mut tiles = tiles.into_iter().peekable();
+    for e in apps {
+        if tiles.peek().is_some_and(|t| t.id == e.folder) {
+            out.extend(tiles.next());
+        }
+        out.push(e);
+    }
+    out
+}
+
+/// A folder's icon: its first four apps' pictures in a 2x2, as a phone
+/// draws one. Symbols and letters don't shrink well, so a folder of those
+/// alone shows the folder symbol in the theme's colours.
+fn folder_icon(apps: &[&Entry], (large, small): (i32, i32)) -> Icon {
+    let pics: Vec<&Picture> = apps
+        .iter()
+        .filter_map(|e| match &e.icon {
+            Icon::Picture(p) => Some(p.as_ref()),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    if pics.is_empty() {
+        return Icon::System { name: "folder" };
+    }
+    let big: Vec<&Image> = pics.iter().map(|p| &p.large).collect();
+    let little: Vec<&Image> = pics.iter().map(|p| &p.small).collect();
+    let small_art = quad(&little, small);
+    Icon::Picture(Rc::new(Picture {
+        large: quad(&big, large),
+        tiny: quad(&little, small),
+        small: small_art,
+        path: PathBuf::new(),
+        // No file to load a card from: the row draws the large art.
+        row: OnceCell::from(None),
+    }))
+}
+
+/// Up to four pictures shrunk into the quarters of a `size` square.
+fn quad(imgs: &[&Image], size: i32) -> Image {
+    let n = (size * size) as usize;
+    let mut out = Image {
+        w: size,
+        h: size,
+        px: vec![0; n],
+        alpha: vec![0; n],
+    };
+    let gap = (size / 14).max(1);
+    let q = (size - gap) / 2;
+    for (k, img) in imgs.iter().enumerate() {
+        let s = shrink(img, q);
+        let ox = (k as i32 % 2) * (q + gap) + (q - s.w) / 2;
+        let oy = (k as i32 / 2) * (q + gap) + (q - s.h) / 2;
+        for y in 0..s.h {
+            for x in 0..s.w {
+                let (si, di) = ((y * s.w + x) as usize, ((oy + y) * size + ox + x) as usize);
+                out.px[di] = s.px[si];
+                out.alpha[di] = s.alpha[si];
+            }
+        }
+    }
+    out
+}
+
+/// An area average of `img` into a `q` square, keeping its aspect.
+fn shrink(img: &Image, q: i32) -> Image {
+    let m = img.w.max(img.h).max(1);
+    let (w, h) = ((img.w * q / m).max(1), (img.h * q / m).max(1));
+    let mut px = Vec::with_capacity((w * h) as usize);
+    let mut alpha = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        let (y0, y1) = (y * img.h / h, ((y + 1) * img.h / h).max(y * img.h / h + 1));
+        for x in 0..w {
+            let (x0, x1) = (x * img.w / w, ((x + 1) * img.w / w).max(x * img.w / w + 1));
+            let (mut r, mut g, mut b, mut a, mut cnt) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = (sy * img.w + sx) as usize;
+                    let (c, al) = (img.px[i] as u32, img.alpha[i] as u32);
+                    // Weighted by alpha, so a transparent edge doesn't darken.
+                    r += ((c >> 11) & 31) * al;
+                    g += ((c >> 5) & 63) * al;
+                    b += (c & 31) * al;
+                    a += al;
+                    cnt += 1;
+                }
+            }
+            px.push(
+                match (r.checked_div(a), g.checked_div(a), b.checked_div(a)) {
+                    (Some(r), Some(g), Some(b)) => ((r << 11) | (g << 5) | b) as u16,
+                    _ => 0,
+                },
+            );
+            alpha.push((a / cnt.max(1)) as u8);
+        }
+    }
+    Image { w, h, px, alpha }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,11 +1105,165 @@ mod tests {
                 name: n.to_string(),
                 note: String::new(),
                 icon: Icon::Letter { tint: 0 },
-                pinned: false,
                 count: 0,
+                folder: String::new(),
+                is_folder: false,
             })
             .collect();
-        Home::new(entries, layout, &Theme::default())
+        Home::new(entries, &[], layout, &Theme::default())
+    }
+
+    /// TEN with Camera, Music and Recorder in "Media".
+    fn foldered(layout: Layout) -> Home {
+        Home::new(foldered_entries(), &[], layout, &Theme::default())
+    }
+
+    fn foldered_entries() -> Vec<Entry> {
+        TEN.iter()
+            .map(|n| Entry {
+                id: n.to_lowercase(),
+                name: n.to_string(),
+                note: String::new(),
+                icon: Icon::Letter { tint: 0 },
+                count: 0,
+                folder: if ["Camera", "Music", "Recorder"].contains(n) {
+                    "Media".into()
+                } else {
+                    String::new()
+                },
+                is_folder: false,
+            })
+            .collect()
+    }
+
+    fn names(h: &Home) -> Vec<&str> {
+        h.shown
+            .iter()
+            .map(|&i| h.entries[i].name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_takes_its_first_apps_place_and_opens_to_its_apps() {
+        let mut h = foldered(Layout::Grid);
+        assert_eq!(
+            names(&h),
+            [
+                "Terminal",
+                "Settings",
+                "Store",
+                "SSH",
+                "Media",
+                "Files",
+                "Notes",
+                "Keyboard Guide"
+            ]
+        );
+        h.select(4);
+        assert!(h.enter_folder(0));
+        assert_eq!(h.open_folder(), Some("Media"));
+        assert_eq!(names(&h), ["Camera", "Music", "Recorder"]);
+        assert_eq!(chips(false, true)[0].word, "Back");
+        assert!(h.leave_folder(0));
+        assert_eq!(h.index(), 4, "back on the folder's tile");
+        assert!(!h.leave_folder(0), "nothing left to close");
+    }
+
+    #[test]
+    fn search_on_home_finds_apps_in_folders_and_in_a_folder_its_own() {
+        let mut h = foldered(Layout::Grid);
+        h.start_search();
+        for c in "me".chars() {
+            h.type_char(c);
+        }
+        let found = names(&h);
+        assert!(found.contains(&"Camera"));
+        assert!(!found.contains(&"Media"));
+        h.cancel_search();
+        h.select(4);
+        h.enter_folder(0);
+        h.start_search();
+        h.type_char('e');
+        assert_eq!(
+            names(&h),
+            ["Camera", "Recorder"],
+            "a folder's search stays in it"
+        );
+    }
+
+    #[test]
+    fn a_folder_counts_its_apps_badges_and_closes_when_emptied() {
+        let mut h = foldered(Layout::Grid);
+        h.set_counts(|id| if id == "music" { 2 } else { 1 });
+        let media = h.entries.iter().find(|e| e.is_folder).unwrap();
+        assert_eq!(media.count, 4);
+        h.select(4);
+        h.enter_folder(0);
+        let none = TEN
+            .iter()
+            .map(|n| Entry {
+                id: n.to_lowercase(),
+                name: n.to_string(),
+                note: String::new(),
+                icon: Icon::Letter { tint: 0 },
+                count: 0,
+                folder: String::new(),
+                is_folder: false,
+            })
+            .collect();
+        h.replace_entries(none, &[]);
+        assert_eq!(h.open_folder(), None);
+        assert_eq!(h.shown.len(), TEN.len());
+    }
+
+    #[test]
+    fn a_folders_badge_adds_up_from_the_start_and_after_a_rescan() {
+        let counted = || {
+            let mut all = foldered_entries();
+            for e in all.iter_mut().filter(|e| e.id == "music") {
+                e.count = 2;
+            }
+            all
+        };
+        let media = |h: &Home| {
+            h.entries
+                .iter()
+                .find(|e| e.is_folder)
+                .map_or(0, |e| e.count)
+        };
+        let mut h = Home::new(counted(), &[], Layout::Grid, &Theme::default());
+        assert_eq!(media(&h), 2);
+        h.replace_entries(counted(), &[]);
+        assert_eq!(media(&h), 2);
+    }
+
+    fn pinned(pins: &[&str]) -> Home {
+        let pins: Vec<String> = pins.iter().map(|p| p.to_string()).collect();
+        Home::new(foldered_entries(), &pins, Layout::Grid, &Theme::default())
+    }
+
+    #[test]
+    fn a_pin_leads_its_own_level() {
+        let mut h = pinned(&["recorder"]);
+        assert_eq!(names(&h)[4], "Media", "an app's pin leaves its folder put");
+        h.select(4);
+        h.enter_folder(0);
+        assert_eq!(names(&h), ["Recorder", "Camera", "Music"]);
+        let h = pinned(&["folder:Media", "ssh"]);
+        assert_eq!(names(&h)[..3], ["Media", "SSH", "Terminal"]);
+        assert!(h.selected().is_some_and(|e| h.pin(e) == Some(0)));
+    }
+
+    #[test]
+    fn a_stale_pin_is_skipped_and_an_old_list_orders_as_before() {
+        let h = pinned(&["gone.desktop", "folder:Nothing", "notes"]);
+        assert_eq!(names(&h)[0], "Notes");
+        assert_eq!(names(&h).len(), 8);
+        // Apps alone, as a pins file from before folders.
+        let mut h = home(&TEN, Layout::Grid);
+        let pins = ["ssh".to_string(), "store".to_string()];
+        h.replace_entries(home(&TEN, Layout::Grid).entries, &pins);
+        assert_eq!(names(&h)[..4], ["SSH", "Store", "Terminal", "Settings"]);
     }
 
     #[test]

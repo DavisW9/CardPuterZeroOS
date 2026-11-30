@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.5.2 beta
+
+- 📂 **Folders on home.** Put apps in a folder in Settings > Apps >
+  Folder. A folder shows its apps' pictures. Enter opens it, and Esc takes
+  you back. Find in a folder looks only inside it. Thanks to
+  [@maxrenke](https://github.com/maxrenke), who built folders in their
+  first pull request.
+- 📌 **Pin folders too.** P pins what is selected, an app or a folder. A
+  pin puts it first where it sits, on home or inside its folder.
+- 🐛 Fixes: apps like Mountable can reach what they share with you again.
+
+## v0.5.1 beta
+
+- 🔐 **Apps that need root open again.** RaspyJack and apps like it ask
+  for your password on Gh0st's own screen. Or let one run as root without
+  asking, as on stock firmware: the Store asks when you install it, and
+  Settings > Apps can take it back.
+- 💻 **Terminal.** Tap Esc for its menu, and select text to copy with
+  Fn+V. Programs that draw their own screen, like Clawputer, no longer
+  flicker.
+- 🧰 The tools stock apps expect are there: gpg, amixer, aplay, zstd, xz
+  and bzip2.
+- 🐛 Fixes: an app that adds a broken update source no longer stops your
+  updates.
+
 ## v0.5.0 beta
 
 - 🎧 **Bluetooth headphones and speakers.** Pair them in Settings and play

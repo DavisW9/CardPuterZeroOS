@@ -256,8 +256,10 @@ it fits.
 
 ### Raw pages
 
-The terminal while typing takes every key. It shows no bar. On entry it
-says once how to reach Esc and help.
+The terminal while typing takes every key but Esc. A tap opens its menu,
+where Send Esc is the first row; Fn+Esc sends it too. A hold exits, as in
+every app. It shows no bar.
+On entry it says once how Esc works.
 
 ## Keys
 
@@ -389,6 +391,10 @@ A field too long for the card shows its end, where typing goes on.
 
 ![A dialog that loses data](design/19-dialog-danger.png)
 
+The user's own password, for a root change or before a secret shows, has
+one card in every app: "Password required" and the field, nothing else. A
+wrong one keeps the card and says "Wrong password" under the field.
+
 Asking first:
 
 - **Press again**, in the row, for a step that is a nuisance to undo: forget a
@@ -448,6 +454,18 @@ menu, then the page.
 Home: 4 Apps, 6 Find, 8 the home menu (pin, layout, notifications, lock,
 power). Enter opens the app. A tile carries a count from its app's notice:
 how many updates, or how many notices.
+
+An app can sit in a folder, named in Settings > Apps > Folder. Home shows
+one tile for the folder, where its first app would be, with its first four
+apps' pictures. Enter opens it. Esc or Back on 4 closes it, at once, with
+no power hint. Its count adds up its apps'. Find on home searches every
+app, in a folder or not. Find in a folder searches its apps alone.
+
+P, or Pin in the menu, pins what is selected, an app or a folder. A pin
+puts it first at its own level, in the order pinned: on home among the
+folders and the apps in none, in a folder among its apps. Pinning an app in
+a folder leaves the folder where it is. A pin whose app or folder is gone
+is skipped.
 
 Three layouts, picked in the menu or Settings: a grid of tiles, a list of
 rows, or one row as stock's slider. The row puts the selected app's card in

@@ -87,6 +87,11 @@ fn sample_state() -> State {
         icon: String::new(),
         background: file == "music.desktop",
         pinned: matches!(file, "files.desktop" | "camera.desktop"),
+        folder: if file == "music.desktop" {
+            "Media".into()
+        } else {
+            String::new()
+        },
         // Music keeps its sandbox, without the microphone.
         isolation: gh0st_core::apps::Isolation {
             sandbox: true,
@@ -95,7 +100,9 @@ fn sample_state() -> State {
                 ..Default::default()
             },
         },
-        exempt: None,
+        // RaspyJack runs as root, allowed without the password.
+        exempt: (file == "raspyjack.desktop").then_some(gh0st_core::apps::Exempt::Root),
+        root: (file == "raspyjack.desktop").then_some(true),
         // An input method is installed: Music shows its switch.
         input_methods: file == "music.desktop",
     };
@@ -139,6 +146,7 @@ fn sample_state() -> State {
             app("camera.desktop", "Camera", true),
             app("music.desktop", "Music", true),
             app("piano.desktop", "Piano", true),
+            app("raspyjack.desktop", "RaspyJack", true),
             app("store.desktop", "Store", true),
             app("zclaw.desktop", "ZClaw", false),
         ],
@@ -162,6 +170,11 @@ fn sample_state() -> State {
             active: true,
             current: "192.168.1.42/24".into(),
         }),
+        wifi_qr: Some(Ok((
+            "HomeNet".into(),
+            "example123".into(),
+            "WIFI:T:WPA;S:HomeNet;P:example123;H:false;;".into(),
+        ))),
         networks: vec![
             net("HomeNet", 3, true, true, true),
             net("Office-5G", 4, true, false, false),
@@ -419,14 +432,14 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
             swap_comp: Some("lz4".into()),
             ..sample_state()
         };
-        let password = |title: &str| Dialog::Text {
-            title: title.into(),
-            placeholder: "Your password",
-            text: "hunter22".into(),
-            masked: true,
-            secret: true,
-        };
-        let mut scenes: Vec<(&str, Canvas)> = vec![("root", scene(&t, &st, PageId::Root, 0, None))];
+        let password = |wrong| Dialog::Password { wrong };
+        let mut scenes: Vec<(&str, Canvas)> = vec![
+            ("root", scene(&t, &st, PageId::Root, 0, None)),
+            (
+                "wifi-qr",
+                scene(&t, &st, PageId::WifiQr("HomeNet".into()), 0, None),
+            ),
+        ];
         if all || palette.name == "Mint" {
             let s = |id, sel| scene(&t, &st, id, sel, None);
             scenes.extend([
@@ -455,6 +468,8 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ("app", s(PageId::App("music.desktop".into()), 2)),
                 // The last row: Input methods, once one is installed.
                 ("app-input", s(PageId::App("music.desktop".into()), 8)),
+                // A root app: why it runs outside, and the grant's switch.
+                ("app-root", s(PageId::App("raspyjack.desktop".into()), 7)),
                 ("wifi", s(PageId::Wifi, 2)),
                 (
                     "wifi-password",
@@ -497,6 +512,18 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                     scene(&t, &st, PageId::Network, 1, None)
                 }),
                 ("connection", s(PageId::Conn("HomeNet".into()), 1)),
+                ("saved-wifi", s(PageId::SavedWifi, 0)),
+                ("wifi-share-option", s(PageId::Conn("HomeNet".into()), 7)),
+                (
+                    "wifi-share-wrong",
+                    scene(
+                        &t,
+                        &st,
+                        PageId::Conn("HomeNet".into()),
+                        7,
+                        Some(password(true)),
+                    ),
+                ),
                 ("wifi-end", s(PageId::Wifi, 6)),
                 ("hotspot", s(PageId::Hotspot, 0)),
                 (
@@ -583,17 +610,11 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ),
                 (
                     "auth",
-                    scene(&t, &st, PageId::Advanced, 0, Some(password("Password"))),
+                    scene(&t, &st, PageId::Advanced, 0, Some(password(false))),
                 ),
                 (
                     "auth-wrong",
-                    scene(
-                        &t,
-                        &st,
-                        PageId::Advanced,
-                        0,
-                        Some(password("Wrong password")),
-                    ),
+                    scene(&t, &st, PageId::Advanced, 0, Some(password(true))),
                 ),
                 ("swap", s(PageId::Swap, 0)),
                 ("compression", s(PageId::Choose(Choice::Compression), 0)),
