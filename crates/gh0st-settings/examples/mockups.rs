@@ -170,6 +170,11 @@ fn sample_state() -> State {
             active: true,
             current: "192.168.1.42/24".into(),
         }),
+        wifi_qr: Some(Ok((
+            "HomeNet".into(),
+            "example123".into(),
+            "WIFI:T:WPA;S:HomeNet;P:example123;H:false;;".into(),
+        ))),
         networks: vec![
             net("HomeNet", 3, true, true, true),
             net("Office-5G", 4, true, false, false),
@@ -427,14 +432,14 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
             swap_comp: Some("lz4".into()),
             ..sample_state()
         };
-        let password = |title: &str| Dialog::Text {
-            title: title.into(),
-            placeholder: "Your password",
-            text: "hunter22".into(),
-            masked: true,
-            secret: true,
-        };
-        let mut scenes: Vec<(&str, Canvas)> = vec![("root", scene(&t, &st, PageId::Root, 0, None))];
+        let password = |wrong| Dialog::Password { wrong };
+        let mut scenes: Vec<(&str, Canvas)> = vec![
+            ("root", scene(&t, &st, PageId::Root, 0, None)),
+            (
+                "wifi-qr",
+                scene(&t, &st, PageId::WifiQr("HomeNet".into()), 0, None),
+            ),
+        ];
         if all || palette.name == "Mint" {
             let s = |id, sel| scene(&t, &st, id, sel, None);
             scenes.extend([
@@ -507,6 +512,18 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                     scene(&t, &st, PageId::Network, 1, None)
                 }),
                 ("connection", s(PageId::Conn("HomeNet".into()), 1)),
+                ("saved-wifi", s(PageId::SavedWifi, 0)),
+                ("wifi-share-option", s(PageId::Conn("HomeNet".into()), 7)),
+                (
+                    "wifi-share-wrong",
+                    scene(
+                        &t,
+                        &st,
+                        PageId::Conn("HomeNet".into()),
+                        7,
+                        Some(password(true)),
+                    ),
+                ),
                 ("wifi-end", s(PageId::Wifi, 6)),
                 ("hotspot", s(PageId::Hotspot, 0)),
                 (
@@ -593,17 +610,11 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ),
                 (
                     "auth",
-                    scene(&t, &st, PageId::Advanced, 0, Some(password("Password"))),
+                    scene(&t, &st, PageId::Advanced, 0, Some(password(false))),
                 ),
                 (
                     "auth-wrong",
-                    scene(
-                        &t,
-                        &st,
-                        PageId::Advanced,
-                        0,
-                        Some(password("Wrong password")),
-                    ),
+                    scene(&t, &st, PageId::Advanced, 0, Some(password(true))),
                 ),
                 ("swap", s(PageId::Swap, 0)),
                 ("compression", s(PageId::Choose(Choice::Compression), 0)),

@@ -103,6 +103,13 @@ impl Dialog {
         }
     }
 
+    /// The user's own password, before a root change or before a secret
+    /// shows. Every app asks with this card, so it reads the same
+    /// everywhere.
+    pub fn device_password() -> Dialog {
+        Dialog::password("Password required").placeholder("Your password")
+    }
+
     /// A question to read before deciding: Enter does it, Esc doesn't.
     pub fn confirm(title: &str, line: &str) -> Dialog {
         Dialog {

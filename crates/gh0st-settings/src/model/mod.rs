@@ -17,6 +17,7 @@ use gh0st_app::{Chip, Key, Tone};
 pub enum PageId {
     Root,
     Wifi,
+    SavedWifi,
     Network,
     Bluetooth,
     Display,
@@ -30,6 +31,8 @@ pub enum PageId {
     TimeZone(Option<String>),
     /// A saved connection's settings, by profile name.
     Conn(String),
+    /// Share one saved Wi-Fi profile.
+    WifiQr(String),
     /// Boot, memory, CPU and identity settings that need the password.
     Advanced,
     /// The zram swap: size, compression and swappiness.
@@ -328,6 +331,8 @@ pub enum Dialog {
         /// A password: Tab shows or hides it.
         secret: bool,
     },
+    /// The user's own password, as every app asks it.
+    Password { wrong: bool },
     Confirm {
         title: String,
         line: String,
@@ -501,7 +506,7 @@ pub fn chips(
 /// Each page's icon in the top bar.
 pub fn icon(id: &PageId) -> &'static str {
     match id {
-        PageId::Wifi | PageId::Conn(_) => "wifi",
+        PageId::Wifi | PageId::SavedWifi | PageId::Conn(_) | PageId::WifiQr(_) => "wifi",
         PageId::Network => "network",
         PageId::Bluetooth => "bluetooth",
         PageId::Display => "sun",
@@ -549,6 +554,7 @@ pub fn sdk_dialog(d: &Dialog) -> gh0st_app::Dialog {
             text,
             ..
         } => gh0st_app::Dialog::text(title, placeholder).value(text),
+        Dialog::Password { wrong } => gh0st_app::helper::password_dialog(*wrong),
         Dialog::Confirm {
             title,
             line,

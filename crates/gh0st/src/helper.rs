@@ -132,6 +132,7 @@ pub enum Verb {
     UsbHid,
     /// Files' root worker: exec'd, with the caller's socket on fd 3.
     FilesWorker,
+    VerifyPassword,
     /// Classic Bluetooth (BR/EDR) on or off; LE stays on.
     BtClassic(bool),
     WifiPowersave(bool),
@@ -194,7 +195,8 @@ impl Verb {
             | Verb::StoreInstall(..)
             | Verb::StoreRemove(_)
             | Verb::StoreUpgrade(_)
-            | Verb::FilesWorker => true,
+            | Verb::FilesWorker
+            | Verb::VerifyPassword => true,
             // The hotspot carries the trust NetworkManager's polkit grant
             // already gives the device user.
             Verb::Rfkill(..)
@@ -261,6 +263,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["usb-power", s] => Verb::UsbPower(on(s)?),
         ["usb-hid", "hold"] => Verb::UsbHid,
         ["files-worker"] => Verb::FilesWorker,
+        ["verify-password"] => Verb::VerifyPassword,
         ["bt-classic", s] => Verb::BtClassic(on(s)?),
         ["wifi-powersave", s] => Verb::WifiPowersave(on(s)?),
         ["hotspot", "name", n] if hotspot::valid_name(n) => Verb::HotspotName(n.to_string()),
@@ -1100,6 +1103,7 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::UsbHid => usb_hid_hold(),
         // main runs it before auth, as it reads its own line.
         Verb::FilesWorker => Err("files-worker runs from main".into()),
+        Verb::VerifyPassword => Ok(()),
         Verb::BtClassic(on) => bt_classic(on),
         Verb::WifiPowersave(on) => {
             write_nm(
@@ -1311,7 +1315,11 @@ pub fn main(args: &[String]) -> i32 {
         return 13;
     }
     if v.gated() {
-        match auth::check() {
+        match if v == Verb::VerifyPassword {
+            auth::check_fresh()
+        } else {
+            auth::check()
+        } {
             Auth::Ok => {}
             Auth::Required => {
                 eprintln!("gh0st-helper: password required");
@@ -1415,6 +1423,8 @@ mod tests {
 
     #[test]
     fn the_files_worker_takes_no_arguments_and_needs_the_password() {
+        assert_eq!(parse(&args("verify-password")), Some(Verb::VerifyPassword));
+        assert!(Verb::VerifyPassword.gated());
         assert_eq!(parse(&args("files-worker")), Some(Verb::FilesWorker));
         assert_eq!(parse(&args("files-worker /bin/sh")), None);
         assert_eq!(parse(&args("files-worker --root")), None);
