@@ -571,16 +571,7 @@ impl Settings {
             act = Act::Open(PageId::Choose(Choice::Palette));
         }
         match act {
-            Act::Open(PageId::WifiQr(name)) => self.ask(
-                Dialog::Text {
-                    title: "Share Wi-Fi".into(),
-                    placeholder: "Your password",
-                    text: String::new(),
-                    masked: true,
-                    secret: true,
-                },
-                Ask::SharePassword(name),
-            ),
+            Act::Open(PageId::WifiQr(name)) => self.ask_share(name, false),
             Act::Open(id) => self.open(id, cx),
             Act::Set(s) => match value {
                 Value::Toggle(_) => self.apply(&s, 0, cx),
@@ -1794,21 +1785,17 @@ impl Settings {
         wipe(password);
     }
 
-    fn ask_password(&mut self, cx: &mut Cx, call: HelperCall, title: &'static str) {
+    fn ask_password(&mut self, cx: &mut Cx, call: HelperCall, wrong: bool) {
         if self.dialog.is_some() {
             cx.toast("A password is needed");
             return;
         }
-        self.ask(
-            Dialog::Text {
-                title: title.into(),
-                placeholder: "Your password",
-                text: String::new(),
-                masked: true,
-                secret: true,
-            },
-            Ask::Auth(call),
-        );
+        self.ask(Dialog::Password { wrong }, Ask::Auth(call));
+    }
+
+    /// Sharing shows a saved password, so it asks for the user's own first.
+    fn ask_share(&mut self, name: String, wrong: bool) {
+        self.ask(Dialog::Password { wrong }, Ask::SharePassword(name));
     }
 
     /// The boot files, the governor, the hostname and swap, read directly. The
@@ -2271,9 +2258,11 @@ impl Settings {
                 if self.top().0 == PageId::Conn(name.clone()) {
                     match helper::outcome(code, &out) {
                         Outcome::Done => self.open(PageId::WifiQr(name.clone()), cx),
-                        Outcome::Ask(_) => cx.toast("Wrong password"),
-                        Outcome::Locked(_) => cx.toast("Too many attempts. Try again later"),
-                        Outcome::Failed(_) => cx.toast("Could not check password"),
+                        Outcome::Ask { wrong } => self.ask_share(name.clone(), wrong),
+                        Outcome::Locked(secs) => {
+                            cx.toast_tone(Tone::Warning, &helper::locked(secs))
+                        }
+                        Outcome::Failed(why) => fail(cx, &why),
                     }
                 }
             }
@@ -2392,10 +2381,10 @@ impl Settings {
                             self.finish(cx);
                         }
                     }
-                    Outcome::Ask(title) => self.ask_password(cx, call.clone(), title),
+                    Outcome::Ask { wrong } => self.ask_password(cx, call.clone(), wrong),
                     Outcome::Locked(secs) => {
                         self.finish_pending = false;
-                        cx.toast_tone(Tone::Warning, &format!("Too many tries. Wait {secs} s"));
+                        cx.toast_tone(Tone::Warning, &helper::locked(secs));
                     }
                     Outcome::Failed(why) => {
                         self.finish_pending = false;

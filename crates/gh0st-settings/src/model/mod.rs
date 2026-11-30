@@ -331,6 +331,8 @@ pub enum Dialog {
         /// A password: Tab shows or hides it.
         secret: bool,
     },
+    /// The user's own password, as every app asks it.
+    Password { wrong: bool },
     Confirm {
         title: String,
         line: String,
@@ -552,6 +554,7 @@ pub fn sdk_dialog(d: &Dialog) -> gh0st_app::Dialog {
             text,
             ..
         } => gh0st_app::Dialog::text(title, placeholder).value(text),
+        Dialog::Password { wrong } => gh0st_app::helper::password_dialog(*wrong),
         Dialog::Confirm {
             title,
             line,

@@ -612,6 +612,7 @@ impl Page for File {
 |---|---|
 | `Dialog::text(title, placeholder)` | One line, up to 255 bytes. A long one shows its end while typing |
 | `Dialog::password(title)` | A password: dots, and Tab shows it |
+| `Dialog::device_password()` | The user's own password, before a root change or a secret shows. One card in every app |
 | `Dialog::confirm(title, line)` | A question to read before deciding |
 
 `.value(text)` fills the field, `.line(text)` adds a line under it,
@@ -1200,7 +1201,10 @@ app can't flip them unseen. `helper::Helper` runs a verb that ends;
 `helper::Held` runs one that stays up, Files' root worker: it starts pkexec
 with one end of a socket as stdin, sends the password line, and hands the
 page the other end. The helper's exit before the program greets the page
-asks for the password, as for `Helper`.
+asks for the password, as for `Helper`. Both ask with
+`helper::password_dialog(wrong)`: "Password required", with "Wrong
+password" under the field after a refused one. A page that asks the helper
+itself uses it too, so the card is the same in every app.
 
 ## Steps
 

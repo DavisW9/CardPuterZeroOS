@@ -391,6 +391,10 @@ A field too long for the card shows its end, where typing goes on.
 
 ![A dialog that loses data](design/19-dialog-danger.png)
 
+The user's own password, for a root change or before a secret shows, has
+one card in every app: "Password required" and the field, nothing else. A
+wrong one keeps the card and says "Wrong password" under the field.
+
 Asking first:
 
 - **Press again**, in the row, for a step that is a nuisance to undo: forget a
