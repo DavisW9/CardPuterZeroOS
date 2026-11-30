@@ -4315,7 +4315,12 @@ impl Shell {
         if !self.hears_pointer(t) {
             return;
         }
-        let m = link::pointer_message(kind, x, y);
+        let m = link::pointer_message(&pointer::Event {
+            kind,
+            x,
+            y,
+            cursor: true,
+        });
         if let Some(l) = &t.link {
             l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         }
@@ -4396,7 +4401,7 @@ impl Shell {
                 self.send_drag();
                 self.wheel_at(e.x, e.y, n, now);
             }
-            PointerKind::Cancel => {}
+            PointerKind::Cancel | PointerKind::Menu | PointerKind::Back => {}
         }
     }
 

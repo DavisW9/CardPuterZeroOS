@@ -973,24 +973,26 @@ impl Runtime {
 
     /// The shell's `pointer` message: what its mouse did on the page.
     pub fn link_pointer(&mut self, m: &[String], now: u64) {
-        if let Some((kind, x, y)) = gh0st_core::link::pointer_of(m) {
-            self.shell_pointer(kind, x, y, now);
+        if let Some(e) = gh0st_core::link::pointer_of(m) {
+            self.shell_pointer(e, now);
         }
     }
 
     /// A pointer event from the shell (link `pointer`), or from a sim's
     /// script: motion reaches the page only while the button is down.
-    pub fn shell_pointer(&mut self, kind: gh0st_core::pointer::Kind, x: i32, y: i32, now: u64) {
+    pub fn shell_pointer(&mut self, e: gh0st_core::pointer::Event, now: u64) {
         use gh0st_core::pointer::Kind;
         if self.paused {
             return;
         }
-        let kind = match kind {
+        let (x, y) = (e.x, e.y);
+        let kind = match e.kind {
             Kind::Move => PointerKind::Move,
             Kind::Press => PointerKind::Press,
             Kind::Release => PointerKind::Release,
             Kind::Wheel(n) => PointerKind::Wheel(n),
             Kind::Cancel => PointerKind::Cancel,
+            Kind::Menu | Kind::Back => return,
         };
         if kind == PointerKind::Move && self.drag.is_none() {
             return;

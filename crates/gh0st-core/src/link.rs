@@ -24,32 +24,41 @@ pub const OFFERS_BAR: &str = "bar";
 /// app of version 5 hears what lands on its page as `pointer`.
 pub const OFFERS_POINTER: &str = "pointer";
 
-/// `pointer <press|release|move|wheel|cancel> <x> <y> [notches]`: a
-/// pointer event on the app's page, in its screen pixels. A move comes
-/// only while the button is down.
-pub fn pointer_message(kind: crate::pointer::Kind, x: i32, y: i32) -> Vec<String> {
+/// `pointer <verb> <x> <y> [more]`: a pointer event on the app's page, in
+/// its screen pixels. The verbs are `press`, `release`, `move`, `wheel`
+/// (with its notches), `cancel`, `menu` (the right button) and `back` (the
+/// middle or a side button). A move comes only while the button is down.
+/// A press from a touchscreen ends in `touch`. A version 5 app from before
+/// `menu`, `back` and `touch` drops the first two and reads past the third.
+pub fn pointer_message(e: &crate::pointer::Event) -> Vec<String> {
     use crate::pointer::Kind;
-    let word = match kind {
+    let word = match e.kind {
         Kind::Press => "press",
         Kind::Release => "release",
         Kind::Move => "move",
         Kind::Wheel(_) => "wheel",
         Kind::Cancel => "cancel",
+        Kind::Menu => "menu",
+        Kind::Back => "back",
     };
     let mut m = vec![
         "pointer".to_string(),
         word.to_string(),
-        x.to_string(),
-        y.to_string(),
+        e.x.to_string(),
+        e.y.to_string(),
     ];
-    if let Kind::Wheel(n) = kind {
-        m.push(n.to_string());
+    match e.kind {
+        Kind::Wheel(n) => m.push(n.to_string()),
+        Kind::Press if !e.cursor => m.push("touch".into()),
+        _ => {}
     }
     m
 }
 
-/// What a `pointer` message says, or None if it isn't a whole one.
-pub fn pointer_of(m: &[String]) -> Option<(crate::pointer::Kind, i32, i32)> {
+/// What a `pointer` message says, or None if it isn't a whole one, or
+/// names a verb this build doesn't know. Only a press says whether it was
+/// a touch: `cursor` is true for the rest.
+pub fn pointer_of(m: &[String]) -> Option<crate::pointer::Event> {
     use crate::pointer::Kind;
     if m.first().map(String::as_str) != Some("pointer") {
         return None;
@@ -61,9 +70,17 @@ pub fn pointer_of(m: &[String]) -> Option<(crate::pointer::Kind, i32, i32)> {
         "move" => Kind::Move,
         "wheel" => Kind::Wheel(n(4)?),
         "cancel" => Kind::Cancel,
+        "menu" => Kind::Menu,
+        "back" => Kind::Back,
         _ => return None,
     };
-    Some((kind, n(2)?, n(3)?))
+    let touch = kind == Kind::Press && m.get(4).is_some_and(|w| w == "touch");
+    Some(crate::pointer::Event {
+        kind,
+        x: n(2)?,
+        y: n(3)?,
+        cursor: !touch,
+    })
 }
 
 /// An app's top bar as the `bar` message carries it: `bar 1 icon title
@@ -389,26 +406,47 @@ mod tests {
 
     #[test]
     fn a_pointer_event_survives_the_trip() {
-        use crate::pointer::Kind;
+        use crate::pointer::{Event, Kind};
+        let ev = |kind, cursor| Event {
+            kind,
+            x: 12,
+            y: 150,
+            cursor,
+        };
         for kind in [
             Kind::Press,
             Kind::Release,
             Kind::Move,
             Kind::Wheel(-3),
             Kind::Cancel,
+            Kind::Menu,
+            Kind::Back,
         ] {
-            let m = pointer_message(kind, 12, 150);
-            assert_eq!(pointer_of(&m), Some((kind, 12, 150)), "{m:?}");
+            let m = pointer_message(&ev(kind, true));
+            assert_eq!(pointer_of(&m), Some(ev(kind, true)), "{m:?}");
         }
-        assert_eq!(
-            pointer_message(Kind::Wheel(2), 1, 2),
-            ["pointer", "wheel", "1", "2", "2"]
-        );
+        let touch = pointer_message(&ev(Kind::Press, false));
+        assert_eq!(touch, ["pointer", "press", "12", "150", "touch"]);
+        assert_eq!(pointer_of(&touch), Some(ev(Kind::Press, false)));
+        let mut m = Event {
+            kind: Kind::Wheel(2),
+            x: 1,
+            y: 2,
+            cursor: false,
+        };
+        assert_eq!(pointer_message(&m), ["pointer", "wheel", "1", "2", "2"]);
+        m.kind = Kind::Release;
+        assert_eq!(pointer_message(&m).len(), 4, "only a press says touch");
         let bad = |f: &[&str]| pointer_of(&f.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(bad(&["pointer", "wheel", "1", "2"]), None, "no notches");
         assert_eq!(bad(&["pointer", "hover", "1", "2"]), None);
         assert_eq!(bad(&["pointer", "press", "x", "2"]), None);
         assert_eq!(bad(&["bar", "press", "1", "2"]), None);
+        // What a later shell may add is read past.
+        assert_eq!(
+            bad(&["pointer", "press", "1", "2", "pen"]).map(|e| e.cursor),
+            Some(true)
+        );
     }
 
     #[test]

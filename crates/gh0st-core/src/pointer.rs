@@ -24,6 +24,11 @@ pub enum Kind {
     /// The press ended with no release: the device went, or lost the
     /// events that said. Nothing is clicked.
     Cancel,
+    /// The right button went down: the menu, as a desktop's context menu.
+    /// A one-shot: its release says nothing, and it is no press.
+    Menu,
+    /// The middle button, or a side button for back, went down: Esc.
+    Back,
 }
 
 /// A pointer event at a spot on the screen.
@@ -51,6 +56,11 @@ const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
 const ABS_MT_POSITION_X: u16 = 0x35;
 const BTN_LEFT: u16 = 0x110;
+const BTN_RIGHT: u16 = 0x111;
+const BTN_MIDDLE: u16 = 0x112;
+/// The thumb button most mice with two side buttons use for back.
+const BTN_SIDE: u16 = 0x113;
+const BTN_BACK: u16 = 0x116;
 const BTN_TOOL_FINGER: u16 = 0x145;
 const BTN_TOUCH: u16 = 0x14a;
 const INPUT_PROP_DIRECT: u16 = 1;
@@ -160,6 +170,10 @@ pub struct Device {
     ax: Option<i32>,
     ay: Option<i32>,
     button: Option<bool>,
+    /// The right button went down in this report.
+    menu: bool,
+    /// The middle or a back button went down in this report.
+    back: bool,
     notches: i32,
     hi_res: i32,
 }
@@ -178,6 +192,8 @@ impl Device {
             ax: None,
             ay: None,
             button: None,
+            menu: false,
+            back: false,
             notches: 0,
             hi_res: 0,
         }
@@ -193,6 +209,8 @@ impl Device {
         self.ax = None;
         self.ay = None;
         self.button = None;
+        self.menu = false;
+        self.back = false;
         self.notches = 0;
     }
 }
@@ -266,6 +284,9 @@ impl Tracker {
             (EV_ABS, ABS_X) => dev.ax = Some(value),
             (EV_ABS, ABS_Y) => dev.ay = Some(value),
             (EV_KEY, BTN_LEFT | BTN_TOUCH) => dev.button = Some(value != 0),
+            // Down only: their release does nothing.
+            (EV_KEY, BTN_RIGHT) if value == 1 => dev.menu = true,
+            (EV_KEY, BTN_MIDDLE | BTN_SIDE | BTN_BACK) if value == 1 => dev.back = true,
             _ => {}
         }
     }
@@ -324,6 +345,12 @@ impl Tracker {
                     out.push(ev(Kind::Release));
                 }
             }
+        }
+        if dev.menu {
+            out.push(ev(Kind::Menu));
+        }
+        if dev.back {
+            out.push(ev(Kind::Back));
         }
         // Up, away from the user, is positive on the wire.
         if dev.notches != 0 {
@@ -796,8 +823,46 @@ mod tests {
                 (Kind::Release, 172)
             ]
         );
-        // Other buttons are not the left one.
-        assert!(run(&mut t, &mut d, &[(EV_KEY, 0x111, 1), SYN]).is_empty());
+    }
+
+    #[test]
+    fn the_other_buttons_are_the_menu_and_back_on_the_way_down() {
+        let mut t = Tracker::new(320, 170);
+        let mut d = mouse();
+        let kinds = |out: Vec<Event>| out.iter().map(|e| e.kind).collect::<Vec<_>>();
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_RIGHT, 1), SYN]);
+        assert_eq!(kinds(out), [Kind::Menu]);
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_RIGHT, 0), SYN]);
+        assert!(out.is_empty(), "the release says nothing");
+        for b in [BTN_MIDDLE, BTN_SIDE, BTN_BACK] {
+            let out = run(&mut t, &mut d, &[(EV_KEY, b, 1), SYN, (EV_KEY, b, 0), SYN]);
+            assert_eq!(kinds(out), [Kind::Back], "{b:#x}");
+        }
+        // Forward and extra are not back.
+        assert!(
+            run(
+                &mut t,
+                &mut d,
+                &[(EV_KEY, 0x115, 1), (EV_KEY, 0x114, 1), SYN]
+            )
+            .is_empty()
+        );
+        // None of them is a press: the left button's held count is untouched.
+        let out = run(
+            &mut t,
+            &mut d,
+            &[(EV_KEY, BTN_LEFT, 1), SYN, (EV_KEY, BTN_RIGHT, 1), SYN],
+        );
+        assert_eq!(kinds(out), [Kind::Press, Kind::Menu]);
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_LEFT, 0), SYN]);
+        assert_eq!(kinds(out), [Kind::Release]);
+        // A report lost with the button in it replays nothing.
+        let out = run(
+            &mut t,
+            &mut d,
+            &[(EV_KEY, BTN_RIGHT, 1), (EV_SYN, SYN_DROPPED, 0), SYN],
+        );
+        assert!(out.is_empty());
     }
 
     #[test]

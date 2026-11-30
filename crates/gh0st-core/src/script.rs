@@ -12,6 +12,10 @@
 //! click 40 60       move there, press the button and let it go
 //! press 40 60       move there and press; `release X Y` lets go there
 //! wheel 40 60 2     turn the wheel over it: 2 notches down, -2 up
+//! rclick 40 60      the right button there: the menu
+//! mclick 40 60      the middle button there: back
+//! back 40 60        a side button for back there
+//! touch press 40 60 a finger: `touch` before move, click, press, release
 //! cancel            the mouse is pulled out with its button down
 //! # comment
 //! ```
@@ -142,16 +146,24 @@ impl Script {
         self.queue.push_back((t, s));
     }
 
-    /// `move`, `click`, `press`, `release`, `wheel` and `cancel`, or false
-    /// if `verb` is none of them.
+    /// `move`, `click`, `press`, `release`, `wheel`, `rclick`, `mclick`,
+    /// `back` and `cancel`, each after `touch` for a finger, or false if
+    /// `verb` is none of them.
     fn pointer(&mut self, now: u64, verb: &str, rest: &str) -> bool {
+        let (verb, rest, cursor) = match verb {
+            "touch" => {
+                let (v, r) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+                (v, r, false)
+            }
+            _ => (verb, rest, true),
+        };
         if verb == "cancel" {
             let (x, y) = self.at.unwrap_or((0, 0));
             let e = pointer::Event {
                 kind: Kind::Cancel,
                 x,
                 y,
-                cursor: true,
+                cursor,
             };
             self.step(now, Step::Pointer(e));
             return true;
@@ -166,7 +178,12 @@ impl Script {
             ("press", 2) => &[Kind::Move, Kind::Press],
             ("release", 2) => &[Kind::Move, Kind::Release],
             ("wheel", 3) => &[Kind::Move, Kind::Wheel(n[2])],
-            ("move" | "click" | "press" | "release" | "wheel", _) => {
+            ("rclick", 2) => &[Kind::Move, Kind::Menu],
+            ("mclick" | "back", 2) => &[Kind::Move, Kind::Back],
+            (
+                "move" | "click" | "press" | "release" | "wheel" | "rclick" | "mclick" | "back",
+                _,
+            ) => {
                 eprintln!(
                     "sim: {verb} wants x and y{}",
                     if verb == "wheel" { " and notches" } else { "" }
@@ -182,7 +199,7 @@ impl Script {
                 kind,
                 x: n[0],
                 y: n[1],
-                cursor: true,
+                cursor,
             };
             self.step(now, Step::Pointer(e));
         }
@@ -342,6 +359,30 @@ mod tests {
             Some(&Step::Key(code::ESC, 0)),
             "a short line is not a key"
         );
+        let mut s = Script::from_text("rclick 3 4\nmclick 3 4\nback 5 6\ntouch press 7 8");
+        let evs: Vec<pointer::Event> = s
+            .drain_all()
+            .into_iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some(e),
+                Step::Key(..) => None,
+            })
+            .collect();
+        let kinds: Vec<Kind> = evs.iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::Move,
+                Kind::Menu,
+                Kind::Back,
+                Kind::Move,
+                Kind::Back,
+                Kind::Move,
+                Kind::Press
+            ]
+        );
+        assert!(evs[..5].iter().all(|e| e.cursor));
+        assert!(!evs[6].cursor, "a finger draws no cursor");
         // In order with the keys around them.
         let mut s = Script::from_text("s\nmove 1 1\ns");
         let mut out = Vec::new();

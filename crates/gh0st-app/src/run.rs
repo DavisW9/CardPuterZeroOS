@@ -317,7 +317,7 @@ fn main_loop(
         for &step in &steps {
             match step {
                 Step::Key(code, value) => rt_.raw_key(code, value, now),
-                Step::Pointer(e) => rt_.shell_pointer(e.kind, e.x, e.y, now),
+                Step::Pointer(e) => rt_.shell_pointer(e, now),
             }
         }
         for (i, &(id, _)) in jobs.iter().enumerate() {

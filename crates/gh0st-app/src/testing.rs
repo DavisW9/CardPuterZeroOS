@@ -119,7 +119,7 @@ impl Driver {
                     self.rt.raw_key(code, value, self.now);
                     self.rt.tick(self.now);
                 }
-                Step::Pointer(e) => self.mouse(e.kind, e.x, e.y),
+                Step::Pointer(e) => self.mouse(e),
             }
         }
         self
@@ -129,18 +129,23 @@ impl Driver {
     /// button down (from [`press`](Driver::press) or a `press` line) the
     /// page hears a drag; otherwise nothing.
     pub fn move_to(&mut self, x: i32, y: i32) -> &mut Driver {
-        self.mouse(gh0st_core::pointer::Kind::Move, x, y);
+        self.mouse(gh0st_core::pointer::Event {
+            kind: gh0st_core::pointer::Kind::Move,
+            x,
+            y,
+            cursor: true,
+        });
         self
     }
 
-    fn mouse(&mut self, kind: gh0st_core::pointer::Kind, x: i32, y: i32) {
+    fn mouse(&mut self, e: gh0st_core::pointer::Event) {
         // A press lands on what is on screen: the latest frame. A move
         // finds no spot, so it draws nothing the loop wouldn't.
-        if kind != gh0st_core::pointer::Kind::Move {
+        if e.kind != gh0st_core::pointer::Kind::Move {
             self.rt.render();
         }
         self.now += 30;
-        self.rt.shell_pointer(kind, x, y, self.now);
+        self.rt.shell_pointer(e, self.now);
         self.rt.tick(self.now);
     }
 
