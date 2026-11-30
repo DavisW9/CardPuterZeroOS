@@ -26,9 +26,19 @@
 use crate::page::Page;
 use crate::run::Options;
 use crate::runtime::Runtime;
+use crate::ui::Ui;
 use gh0st_core::script::Script;
-use gh0st_ui::Canvas;
+use gh0st_ui::{Canvas, Rect, Theme};
 use std::path::Path;
+
+/// Draws `f` as a page in `area` of `c`, for a mockup that lays out its
+/// own bars around a page's body. What it marks for a pointer is dropped.
+pub fn draw<R>(c: &mut Canvas, t: &Theme, area: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut hits = crate::hit::HitMap::default();
+    let out = f(&mut Ui::new(c, t, &mut hits, area));
+    c.set_clip(c.bounds());
+    out
+}
 
 pub struct Driver {
     rt: Runtime,

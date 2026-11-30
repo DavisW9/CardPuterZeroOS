@@ -7,11 +7,10 @@ pub mod net;
 pub mod output;
 pub mod pages;
 
-use gh0st_app::gfx::Canvas;
 use gh0st_app::gfx::geom::Rect;
 use gh0st_app::gfx::theme::Theme;
 use gh0st_app::gfx::widgets::{self, Row, Trailing};
-use gh0st_app::{Chip, Key, Tone};
+use gh0st_app::{Chip, Key, Tone, Ui};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageId {
@@ -352,30 +351,56 @@ pub fn lines(t: &Theme) -> (Rect, usize) {
     widgets::rows_area(t, t.m.line_h)
 }
 
-/// The page body and any dialog. The SDK has cleared the body and draws
-/// the bars.
+/// `row_h` slots of `area` inside the side margins, as many as fit,
+/// centred: where a list's rows go.
+fn slots(t: &Theme, area: Rect, row_h: i32) -> (Rect, usize) {
+    let n = (area.h / row_h).max(1);
+    let used = n * row_h;
+    let r = Rect::new(
+        area.x + t.m.margin,
+        area.y + (area.h - used) / 2,
+        area.w - 2 * t.m.margin,
+        used,
+    );
+    (r, n as usize)
+}
+
+/// `area` inside the margins.
+fn inset(t: &Theme, a: Rect) -> Rect {
+    Rect::new(
+        a.x + t.m.margin,
+        a.y + t.m.margin_v,
+        a.w - 2 * t.m.margin,
+        a.h - 2 * t.m.margin_v,
+    )
+}
+
+/// The page body. The SDK draws the bars and any dialog.
 /// `armed`: the row waiting for a second press says so.
-pub fn draw(c: &mut Canvas, t: &Theme, page: &Page, cur: Cursor, armed: Option<&Act>) {
+pub fn draw(ui: &mut Ui, page: &Page, cur: Cursor, armed: Option<&Act>) {
+    let t = *ui.theme();
+    let page_r = ui.area();
+    let c = ui.canvas();
     match &page.body {
         Body::List(items) => {
-            let (area, n) = rows(t);
+            let (area, n) = slots(&t, page_r, t.m.row_h);
             let w = area.w - t.m.scrollbar_w;
             for (slot, i) in (cur.top..items.len()).take(n).enumerate() {
                 let it = &items[i];
                 let r = Rect::new(area.x, area.y + slot as i32 * t.m.row_h, w, t.m.row_h);
                 if let Value::Off(why) = it.value {
                     let icon = it.icon.unwrap_or("");
-                    widgets::disabled_row(c, t, r, icon, &it.label, why);
+                    widgets::disabled_row(c, &t, r, icon, &it.label, why);
                     continue;
                 }
-                let mut row = row(t, it);
+                let mut row = row(&t, it);
                 if armed == Some(&it.act) {
                     row.trailing = Trailing::Alert("Press again");
                 }
-                widgets::list_row(c, t, r, &row, i == cur.selected);
+                widgets::list_row(c, &t, r, &row, i == cur.selected);
             }
             let track = Rect::new(area.x, area.y, w, area.h);
-            widgets::scrollbar(c, t, track, cur.top, n, items.len());
+            widgets::scrollbar(c, &t, track, cur.top, n, items.len());
             if items.is_empty() {
                 let m = widgets::Message {
                     icon: "list",
@@ -384,17 +409,17 @@ pub fn draw(c: &mut Canvas, t: &Theme, page: &Page, cur: Cursor, armed: Option<&
                     note: "",
                     keys: &[],
                 };
-                widgets::message(c, t, widgets::content(t), &m);
+                widgets::message(c, &t, inset(&t, page_r), &m);
             }
         }
         Body::Info(lines_) => {
-            let (area, n) = lines(t);
+            let (area, n) = slots(&t, page_r, t.m.line_h);
             let w = area.w - t.m.scrollbar_w;
             for (slot, line) in lines_.iter().skip(cur.top).take(n).enumerate() {
                 let r = Rect::new(area.x, area.y + slot as i32 * t.m.line_h, w, t.m.line_h);
                 match line {
-                    Line::Readout(k, v) => widgets::readout(c, t, r, k, v),
-                    Line::Head(h) => widgets::section(c, t, r, h),
+                    Line::Readout(k, v) => widgets::readout(c, &t, r, k, v),
+                    Line::Head(h) => widgets::section(c, &t, r, h),
                     Line::Wide(v) => {
                         let r = Rect::new(r.x + t.m.pad, r.y, r.w - 2 * t.m.pad, r.h);
                         widgets::text_in(c, t.f.mono, r, v, t.c.fg);
@@ -402,14 +427,14 @@ pub fn draw(c: &mut Canvas, t: &Theme, page: &Page, cur: Cursor, armed: Option<&
                 }
             }
             let track = Rect::new(area.x, area.y, w, area.h);
-            widgets::scrollbar(c, t, track, cur.top, n, lines_.len());
+            widgets::scrollbar(c, &t, track, cur.top, n, lines_.len());
         }
         Body::Qr { text, lines } => {
             let lines: Vec<(&str, &str)> = lines
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_str()))
                 .collect();
-            if !widgets::qr_card(c, t, widgets::body(t), text, &lines) {
+            if !widgets::qr_card(c, &t, page_r, text, &lines) {
                 let m = widgets::Message {
                     icon: "qr-code",
                     tone: Some(Tone::Warning),
@@ -417,7 +442,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, page: &Page, cur: Cursor, armed: Option<&
                     note: "",
                     keys: &[],
                 };
-                widgets::message(c, t, widgets::content(t), &m);
+                widgets::message(c, &t, inset(&t, page_r), &m);
             }
         }
     }

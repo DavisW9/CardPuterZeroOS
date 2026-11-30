@@ -2823,14 +2823,7 @@ impl Page for Settings {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        model::draw(
-            ui.canvas(),
-            &t,
-            &self.view,
-            self.top().1,
-            self.armed.as_ref(),
-        );
+        model::draw(ui, &self.view, self.top().1, self.armed.as_ref());
     }
 }
 

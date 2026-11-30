@@ -7,6 +7,7 @@ use gh0st_app::gfx::Canvas;
 use gh0st_app::gfx::snapshot::write_png;
 use gh0st_app::gfx::theme::{self, Theme};
 use gh0st_app::gfx::widgets::{self, Battery, Chip, Hint, Look, Net, Status};
+use gh0st_app::testing;
 use gh0st_core::apps::Layout;
 use gh0st_core::hotspot::Security;
 use gh0st_core::sysconf::{self, GpuMem};
@@ -353,8 +354,8 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
         notices: 0,
     };
     widgets::status_bar(&mut c, t, &status);
-    model::draw(&mut c, t, &page, cur, None);
     let body = widgets::body(t);
+    testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, cur, None));
     let none = Chip::default();
     match dialog.as_ref().map(model::sdk_dialog) {
         Some(d) => {
@@ -422,7 +423,7 @@ fn main() {
 /// Every page in a palette: the full set in Mint, or in each with `all`.
 fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
     {
-        let t = Theme::new(palette);
+        let t = sized(palette);
         let st = sample_state();
         let pending = State {
             gpu_mem: GpuMem::Set(64),
@@ -744,4 +745,10 @@ fn updates_state() -> gh0st_core::update::State {
         packages,
         ..State::default()
     }
+}
+
+/// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
+fn sized(p: theme::Palette) -> Theme {
+    let (w, h) = gh0st_app::gfx::display::sim_size();
+    Theme::sized(p, w, h)
 }

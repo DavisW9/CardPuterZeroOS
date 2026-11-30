@@ -14,7 +14,7 @@ use gh0st_app::gfx::widgets::{
     self, Battery, Chip, Field, Hint, Look, Net, Row, Status, Trailing, soft, text_in,
 };
 use gh0st_app::gfx::{Canvas, Rect};
-use gh0st_app::testing::Driver;
+use gh0st_app::testing::{self, Driver};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
 use gh0st_settings::model::{self, Cursor, Dialog, PageId};
@@ -261,7 +261,9 @@ fn settings_page(c: &mut Canvas, t: &Theme, id: PageId, selected: usize) {
     let page = pages::build(&id, &sample_state());
     let mut cur = Cursor { selected, top: 0 };
     cur.fit(page.len(), model::rows(t).1);
-    model::draw(c, t, &page, cur, None);
+    testing::draw(c, t, widgets::body(t), |ui| {
+        model::draw(ui, &page, cur, None)
+    });
 }
 
 fn country(t: &Theme) -> Canvas {
@@ -278,7 +280,9 @@ fn country(t: &Theme) -> Canvas {
         top: 0,
     };
     cur.fit(page.len(), model::rows(t).1);
-    model::draw(&mut c, t, &page, cur, None);
+    testing::draw(&mut c, t, widgets::body(t), |ui| {
+        model::draw(ui, &page, cur, None)
+    });
     widgets::search_bar(&mut c, t, &st.country_query);
     c
 }
@@ -560,7 +564,7 @@ fn main() {
         }
     }
     for palette in theme::PALETTES.iter().chain(theme::EARNED) {
-        let t = Theme::new(*palette);
+        let t = sized(*palette);
         let tag = palette.name.to_lowercase();
         let screens: Vec<(&str, &str, Canvas)> = SCREENS
             .iter()
@@ -584,7 +588,7 @@ fn main() {
 fn every_step_keeps_the_design_rules() {
     let mut found = Vec::new();
     for palette in theme::PALETTES.iter().chain(theme::EARNED) {
-        let t = Theme::new(*palette);
+        let t = sized(*palette);
         for &(name, _, draw) in SCREENS {
             gh0st_app::gfx::lint::start();
             draw(&t);
@@ -672,3 +676,9 @@ const SCREENS: &[Screen] = &[
     ("31-starting", "the shell comes up", starting),
     ("32-help", "Fn h on a step", help),
 ];
+
+/// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
+fn sized(p: theme::Palette) -> Theme {
+    let (w, h) = gh0st_app::gfx::display::sim_size();
+    Theme::sized(p, w, h)
+}
