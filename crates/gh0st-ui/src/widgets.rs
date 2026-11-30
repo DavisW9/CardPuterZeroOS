@@ -442,6 +442,30 @@ impl Count {
     }
 }
 
+/// The box the cursor covers with its tip at `(x, y)`.
+pub fn cursor_rect(x: i32, y: i32) -> Rect {
+    let w = theme::CURSOR.iter().map(|r| r.len()).max().unwrap_or(0);
+    Rect::new(x, y, w as i32, theme::CURSOR.len() as i32)
+}
+
+/// The cursor with its tip at `(x, y)`, clipped to the canvas.
+pub fn cursor(c: &mut Canvas, x: i32, y: i32) {
+    let b = c.bounds();
+    for (dy, row) in theme::CURSOR.iter().enumerate() {
+        for (dx, px) in row.bytes().enumerate() {
+            let (px_x, px_y) = (x + dx as i32, y + dy as i32);
+            let ink = match px {
+                b'#' => theme::CURSOR_EDGE,
+                b'.' => theme::CURSOR_FILL,
+                _ => continue,
+            };
+            if b.contains(px_x, px_y) {
+                c.set(px_x, px_y, ink);
+            }
+        }
+    }
+}
+
 /// Four rising bars, `level` of them lit, bottom at `y + h`.
 pub fn signal_bars(c: &mut Canvas, x: i32, y: i32, h: i32, level: u8, on: Color, off: Color) {
     for i in 0..4 {

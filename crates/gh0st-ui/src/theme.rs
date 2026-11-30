@@ -1461,6 +1461,16 @@ pub const TRACK_REST: u8 = 90;
 pub const FINDER_GRID: u8 = 90;
 pub const SHUTTER_FLASH: u8 = 200;
 
+/// A mouse's cursor, row by row from its tip at the top left: `#` its
+/// edge, `.` its fill. Light with a dark edge reads on every palette and
+/// over a picture, so it is the same on all.
+pub const CURSOR: &[&str] = &[
+    "#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#", "#....###", "#.#..#",
+    "## #..#", "    #..#", "     ##",
+];
+pub const CURSOR_EDGE: Color = crate::color::rgb(0, 0, 0);
+pub const CURSOR_FILL: Color = crate::color::rgb(255, 255, 255);
+
 /// A QR code is dark on light on every palette: that is what cameras read.
 pub const QR_DARK: Color = crate::color::rgb(0, 0, 0);
 pub const QR_LIGHT: Color = crate::color::rgb(255, 255, 255);
