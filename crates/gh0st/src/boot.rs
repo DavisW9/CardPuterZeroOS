@@ -604,8 +604,11 @@ mod tests {
         assert!((bar.x * 2 + bar.w - t.m.width).abs() <= 1);
         let below = t.m.height - bar.bottom();
         assert!((y0 - below).abs() <= 1, "top {y0}, bottom {below}");
-        let accent = (bar.x..bar.right()).filter(|&x| c.get(x, bar.y + 1) == t.c.accent);
-        assert_eq!(accent.count(), 0, "the rest frame has no segment");
+        let lit = (bar.x..bar.right()).filter(|&x| c.get(x, bar.y + 1) == t.c.fg);
+        assert_eq!(lit.count(), 0, "the rest frame has no segment");
+        widgets::splash_bar(&mut c, &t, bar, Some(128));
+        let lit = (bar.x..bar.right()).filter(|&x| c.get(x, bar.y + 1) == t.c.fg);
+        assert!(lit.count() > 0, "the segment is white");
     }
 
     #[cfg(target_os = "linux")]

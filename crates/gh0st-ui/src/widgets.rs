@@ -1819,12 +1819,19 @@ pub fn progress(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: Option<u
         t.c.fg,
     );
     let bar = Rect::new(r.x, line.bottom() + 3, r.w, t.m.progress_h);
-    progress_bar(c, t, bar, value, phase);
+    progress_bar(c, t, bar, value, phase, t.c.accent);
 }
 
 /// The bar alone: filled to `value` percent, or with None a quarter-width
-/// segment at `phase` (0 left, 255 right).
-pub fn progress_bar(c: &mut Canvas, t: &Theme, bar: Rect, value: Option<u8>, phase: u8) {
+/// segment at `phase` (0 left, 255 right), in `fill`.
+pub fn progress_bar(
+    c: &mut Canvas,
+    t: &Theme,
+    bar: Rect,
+    value: Option<u8>,
+    phase: u8,
+    fill: Color,
+) {
     let r = bar.h / 2;
     c.round_rect(bar, r, t.c.border);
     let part = match value {
@@ -1835,7 +1842,7 @@ pub fn progress_bar(c: &mut Canvas, t: &Theme, bar: Rect, value: Option<u8>, pha
         }
     };
     if part.w > 0 {
-        c.round_rect(part, r, t.c.accent);
+        c.round_rect(part, r, fill);
     }
 }
 
@@ -1866,7 +1873,7 @@ pub fn splash(c: &mut Canvas, t: &Theme, phase: Option<u8>) -> Rect {
 pub fn splash_bar(c: &mut Canvas, t: &Theme, bar: Rect, phase: Option<u8>) {
     c.fill(bar, t.c.bg);
     match phase {
-        Some(p) => progress_bar(c, t, bar, None, p),
+        Some(p) => progress_bar(c, t, bar, None, p, t.c.fg),
         None => c.round_rect(bar, bar.h / 2, t.c.border),
     }
 }
