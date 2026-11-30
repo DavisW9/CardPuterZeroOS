@@ -8,19 +8,34 @@
 //! down esc          press and hold
 //! up esc            release
 //! wait 3500         let time pass, in milliseconds
+//! move 40 60        the pointer to x 40, y 60, in screen pixels
+//! click 40 60       move there, press the button and let it go
+//! press 40 60       move there and press; `release X Y` lets go there
+//! wheel 40 60 2     turn the wheel over it: 2 notches down, -2 up
 //! # comment
 //! ```
+//!
+//! The shell takes keys alone: it skips pointer lines.
 
 use crate::keys::{self, code};
+use crate::pointer::{self, Kind};
 use std::collections::VecDeque;
 use std::os::fd::RawFd;
+
+/// One step of a script, due at its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A key event: code and value, as evdev's.
+    Key(u16, i32),
+    Pointer(pointer::Event),
+}
 
 const TAP_GAP_MS: u64 = 30;
 
 pub struct Script {
     fd: RawFd,
     buf: Vec<u8>,
-    queue: VecDeque<(u64, u16, i32)>,
+    queue: VecDeque<(u64, Step)>,
     /// When the last queued event happens; later lines follow it.
     cursor: u64,
     eof: bool,
@@ -53,9 +68,9 @@ impl Script {
         s
     }
 
-    /// Every queued event, in order, without times.
-    pub fn drain_all(&mut self) -> Vec<(u16, i32)> {
-        self.queue.drain(..).map(|(_, c, v)| (c, v)).collect()
+    /// Every queued step, in order, without times.
+    pub fn drain_all(&mut self) -> Vec<Step> {
+        self.queue.drain(..).map(|(_, s)| s).collect()
     }
 
     /// Stdin until it ends, then nothing (poll ignores a negative fd).
@@ -115,8 +130,46 @@ impl Script {
     }
 
     fn push(&mut self, now: u64, code: u16, value: i32) {
+        self.step(now, Step::Key(code, value));
+    }
+
+    fn step(&mut self, now: u64, s: Step) {
         let t = self.at(now);
-        self.queue.push_back((t, code, value));
+        self.queue.push_back((t, s));
+    }
+
+    /// `move`, `click`, `press`, `release` and `wheel`, or false if `verb`
+    /// is none of them.
+    fn pointer(&mut self, now: u64, verb: &str, rest: &str) -> bool {
+        let n: Vec<i32> = rest
+            .split_whitespace()
+            .map_while(|w| w.parse().ok())
+            .collect();
+        let kinds: &[Kind] = match (verb, n.len()) {
+            ("move", 2) => &[Kind::Move],
+            ("click", 2) => &[Kind::Move, Kind::Press, Kind::Release],
+            ("press", 2) => &[Kind::Move, Kind::Press],
+            ("release", 2) => &[Kind::Move, Kind::Release],
+            ("wheel", 3) => &[Kind::Move, Kind::Wheel(n[2])],
+            ("move" | "click" | "press" | "release" | "wheel", _) => {
+                eprintln!(
+                    "sim: {verb} wants x and y{}",
+                    if verb == "wheel" { " and notches" } else { "" }
+                );
+                return true;
+            }
+            _ => return false,
+        };
+        for &kind in kinds {
+            let e = pointer::Event {
+                kind,
+                x: n[0],
+                y: n[1],
+                cursor: true,
+            };
+            self.step(now, Step::Pointer(e));
+        }
+        true
     }
 
     fn tap(&mut self, now: u64, code: u16) {
@@ -129,6 +182,9 @@ impl Script {
             return;
         }
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+        if self.pointer(now, verb, rest) {
+            return;
+        }
         match verb {
             "wait" => self.cursor = self.cursor.max(now) + rest.trim().parse::<u64>().unwrap_or(0),
             "type" => {
@@ -177,14 +233,28 @@ impl Script {
         }
     }
 
-    /// Events whose time has come.
+    /// Key events whose time has come. Pointer steps are dropped: for the
+    /// shell, which takes no pointer yet.
     pub fn due(&mut self, now: u64, out: &mut Vec<(u16, i32)>) {
-        while let Some(&(at, c, v)) = self.queue.front() {
+        while let Some(&(at, s)) = self.queue.front() {
             if at > now {
                 break;
             }
             self.queue.pop_front();
-            out.push((c, v));
+            if let Step::Key(c, v) = s {
+                out.push((c, v));
+            }
+        }
+    }
+
+    /// Steps whose time has come.
+    pub fn steps(&mut self, now: u64, out: &mut Vec<Step>) {
+        while let Some(&(at, s)) = self.queue.front() {
+            if at > now {
+                break;
+            }
+            self.queue.pop_front();
+            out.push(s);
         }
     }
 }
@@ -204,7 +274,13 @@ mod tests {
         for l in text.lines() {
             s.parse(l.trim(), 0);
         }
-        s.queue.into_iter().map(|(_, c, v)| (c, v)).collect()
+        s.queue
+            .into_iter()
+            .filter_map(|(_, s)| match s {
+                Step::Key(c, v) => Some((c, v)),
+                Step::Pointer(_) => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -232,5 +308,38 @@ mod tests {
         s.parse("up esc", 1000);
         let times: Vec<u64> = s.queue.iter().map(|e| e.0).collect();
         assert_eq!(times[1] - times[0], 3500 + TAP_GAP_MS);
+    }
+
+    #[test]
+    fn pointer_lines_move_and_press_where_they_say() {
+        let mut s = Script::from_text("click 40 60\nwheel 1 2 -3\nrelease 5\nesc");
+        let steps = s.drain_all();
+        let kinds: Vec<(Kind, i32, i32)> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some((e.kind, e.x, e.y)),
+                Step::Key(..) => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (Kind::Move, 40, 60),
+                (Kind::Press, 40, 60),
+                (Kind::Release, 40, 60),
+                (Kind::Move, 1, 2),
+                (Kind::Wheel(-3), 1, 2),
+            ]
+        );
+        assert_eq!(
+            steps.last(),
+            Some(&Step::Key(code::ESC, 0)),
+            "a short line is not a key"
+        );
+        // The shell's keys skip them.
+        let mut s = Script::from_text("move 1 1\ns");
+        let mut keys = Vec::new();
+        s.due(u64::MAX, &mut keys);
+        assert_eq!(keys, [(31, 1), (31, 0)]);
     }
 }

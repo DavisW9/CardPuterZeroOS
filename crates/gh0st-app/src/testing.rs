@@ -27,7 +27,7 @@ use crate::page::Page;
 use crate::run::Options;
 use crate::runtime::Runtime;
 use crate::ui::Ui;
-use gh0st_core::script::Script;
+use gh0st_core::script::{Script, Step};
 use gh0st_ui::{Canvas, Rect, Theme};
 use std::path::Path;
 
@@ -111,10 +111,12 @@ impl Driver {
     /// Presses keys, one script line each: `down`, `enter`, `esc`, `6`,
     /// `fn+z`, `type hello`. The format is `gh0st_core::script`'s.
     pub fn keys(&mut self, script: &str) -> &mut Driver {
-        for (code, value) in Script::from_text(script).drain_all() {
-            self.now += 30;
-            self.rt.raw_key(code, value, self.now);
-            self.rt.tick(self.now);
+        for step in Script::from_text(script).drain_all() {
+            if let Step::Key(code, value) = step {
+                self.now += 30;
+                self.rt.raw_key(code, value, self.now);
+                self.rt.tick(self.now);
+            }
         }
         self
     }
