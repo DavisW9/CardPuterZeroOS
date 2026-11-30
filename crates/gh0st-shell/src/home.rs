@@ -1486,6 +1486,28 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_scrolls_the_list_by_rows_and_the_grid_by_pages() {
+        let mut h = home(&TEN, Layout::List);
+        // Three rows on screen: four on, the selection is pushed along.
+        assert!(h.scroll_to(0, 4));
+        assert_eq!((h.top, h.selected), (4, 4));
+        // Past the end it stops with the last row at the foot.
+        h.scroll_to(0, 40);
+        assert_eq!((h.top, h.selected), (7, 7));
+        // Back to the top: the selection stays in view at the foot.
+        h.scroll_to(7, -9);
+        assert_eq!((h.top, h.selected), (0, 2));
+        assert!(!h.scroll_to(0, -1), "nothing above the first");
+        let mut g = home(&TEN, Layout::Grid);
+        let per = g.per_screen();
+        g.select(1);
+        assert!(g.scroll_to(0, 1));
+        assert_eq!((g.top, g.selected), (per, (per + 1).min(9)));
+        g.scroll_to(per, 5);
+        assert_eq!(g.top, 9 / per * per, "the last page");
+    }
+
+    #[test]
     fn search_ranks_a_prefix_first_and_esc_brings_everything_back() {
         let mut h = home(&TEN, Layout::Grid);
         h.start_search();
