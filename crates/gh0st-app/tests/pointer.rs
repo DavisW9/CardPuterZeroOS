@@ -276,7 +276,10 @@ impl Page for Files {
         "Files"
     }
 
-    fn key(&mut self, key: Key, _: &mut Cx) {
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Delete {
+            cx.ask(1, Dialog::confirm("Delete?", "It can't be undone."));
+        }
         self.list.key(key);
     }
 
@@ -312,6 +315,25 @@ fn the_detail_panel_shows_only_where_there_is_room() {
     assert!(
         t < 240 - 34 - 2 * 18,
         "and keeps two lines under it for the detail: {t}"
+    );
+}
+
+#[test]
+fn a_dialog_covers_the_list_over_a_detail_panel() {
+    let mut d = Driver::sized(Files { list: List::new() }, 320, 240);
+    let rows = |d: &mut Driver| -> Vec<u16> {
+        let c = d.frame();
+        (60..120)
+            .flat_map(|y| (0..320).map(move |x| (x, y)))
+            .map(|(x, y)| c.get(x, y))
+            .collect()
+    };
+    let page = rows(&mut d);
+    d.keys("delete");
+    assert!(d.dialog().is_some());
+    assert!(
+        rows(&mut d) != page,
+        "the card and the dim are over the rows"
     );
 }
 

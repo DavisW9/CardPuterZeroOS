@@ -2078,6 +2078,7 @@ impl Runtime {
         }
         // The menu, Help and dialogs cover the detail panel too.
         let area = bars.content(&t);
+        self.canvas.set_clip(area);
         // Above the action bar the menu and Help draw.
         let panel_h = (t.m.height - t.m.hint_h - area.y).min(area.h);
         let panel = Rect::new(area.x, area.y, area.w, panel_h);
