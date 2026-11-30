@@ -2667,8 +2667,8 @@ impl Shell {
             self.saved_raw = raw.filter(|&r| r > 1);
             let _ = bl.off();
         }
-        // The backlight never goes fully out (see Backlight::off), so the
-        // panel shows black, not the last frame.
+        // With M5's driver the backlight never goes fully out (see
+        // Backlight::off), so the panel shows black, not the last frame.
         self.canvas
             .fill(self.canvas.bounds(), gh0st_ui::theme::PANEL_OFF);
         self.display.flush_all(&self.canvas);

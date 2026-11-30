@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct Backlight {
     dir: PathBuf,
     pub max: u32,
+    /// The driver keeps the PWM running at 0, so 0 is dark.
+    zero_dark: bool,
 }
 
 impl Backlight {
@@ -25,7 +27,13 @@ impl Backlight {
         let max = read(&dir.join("max_brightness"))
             .filter(|&m| m > 0)
             .unwrap_or(100);
-        Some(Backlight { dir, max })
+        let version = std::fs::read_to_string(dir.join("device/driver/module/version"));
+        let zero_dark = version.is_ok_and(|v| v.trim() == "gh0st-dark");
+        Some(Backlight {
+            dir,
+            max,
+            zero_dark,
+        })
     }
 
     pub fn get(&self) -> Option<u32> {
@@ -37,12 +45,13 @@ impl Backlight {
         self.get().unwrap_or(self.max)
     }
 
-    /// As dark as the panel goes. On the CardputerZero the m5stack
-    /// pwm-backlight switches its PWM off at 0, and the LED then runs at
-    /// full: 0 draws as much as 90. The lowest level, 1, is a 1% duty and
-    /// the least current of all. Measured 2026-11-22.
+    /// As dark as the panel goes. M5's pwm-backlight stops the PWM at 0,
+    /// and the CardputerZero LED then runs at full. Our build of it
+    /// (`os/kernel/m5-patches`) keeps the PWM running at 0% duty and says so
+    /// in its module version. With M5's, or ours before a reboot loads it,
+    /// 1 is the darkest: a 1% duty that still glows.
     pub fn off(&self) -> std::io::Result<()> {
-        self.set(1)
+        self.set(if self.zero_dark { 0 } else { 1 })
     }
 
     pub fn set(&self, raw: u32) -> std::io::Result<()> {
@@ -79,9 +88,27 @@ mod tests {
         let b = Backlight {
             dir: PathBuf::new(),
             max: 255,
+            zero_dark: true,
         };
         assert_eq!(b.percent(b.step(b.raw(50), true)), 60);
         assert_eq!(b.percent(b.step(b.raw(10), false)), 10);
         assert_eq!(b.percent(b.step(b.raw(100), true)), 100);
+    }
+
+    #[test]
+    fn off_is_zero_only_on_our_driver() {
+        let root = std::env::temp_dir().join(format!("gh0st-bl-{}", std::process::id()));
+        let dir = root.join("backlight");
+        std::fs::create_dir_all(dir.join("device/driver/module")).unwrap();
+        std::fs::write(dir.join("max_brightness"), "100").unwrap();
+        std::fs::write(dir.join("brightness"), "80").unwrap();
+        let off = || {
+            Backlight::find(&root).unwrap().off().unwrap();
+            std::fs::read_to_string(dir.join("brightness")).unwrap()
+        };
+        assert_eq!(off(), "1", "M5's driver lights the LED at 0");
+        std::fs::write(dir.join("device/driver/module/version"), "gh0st-dark\n").unwrap();
+        assert_eq!(off(), "0");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

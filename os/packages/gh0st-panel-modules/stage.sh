@@ -9,6 +9,9 @@ build=$WORK/build/panel-modules
 rm -rf "$build"
 mkdir -p "$build"
 cp -a "$CACHE/git/m5stack-linux-dtoverlays/modules" "$build/m5"
+for p in "$OS"/kernel/m5-patches/*.patch; do
+    git -C "$build/m5" apply "$p"
+done
 cp -a "$OS/kernel/panel-mipi-dbi-m" "$build/panel"
 cp -a "$OS/kernel/gh0st-power" "$build/power"
 

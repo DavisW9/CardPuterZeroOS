@@ -1,0 +1,38 @@
+--- a/st7789v-1.0/pwm_bl_m5stack.c
++++ b/st7789v-1.0/pwm_bl_m5stack.c
+@@ -126,7 +126,8 @@
+ 
+         pwm_get_state(pb->pwm, &state);
+         state.duty_cycle = 0;
+-        state.enabled = !pb->power_supply && !pb->enable_gpio;
++        /* The CardputerZero LED runs at full on a stopped PWM: 0% duty is dark. */
++        state.enabled = true;
+         pwm_apply_might_sleep(pb->pwm, &state);
+     }
+ 
+@@ -556,7 +557,7 @@
+ 
+     pwm_get_state(pb->pwm, &state);
+     state.duty_cycle = 0;
+-    state.enabled = false;
++    state.enabled = true;
+     pwm_apply_might_sleep(pb->pwm, &state);
+ }
+ 
+@@ -574,7 +575,7 @@
+ 
+     pwm_get_state(pb->pwm, &state);
+     state.duty_cycle = 0;
+-    state.enabled = false;
++    state.enabled = true;
+     pwm_apply_might_sleep(pb->pwm, &state);
+ 
+     if (pb->notify_after)
+@@ -618,4 +619,5 @@
+ MODULE_DESCRIPTION("PWM based Backlight Driver with M5Stack support");
+ MODULE_LICENSE("GPL v2");
+ MODULE_ALIAS("platform:pwm-backlight");
+-MODULE_AUTHOR("Your Name");
+\ No newline at end of file
++MODULE_AUTHOR("Your Name");
++MODULE_VERSION("gh0st-dark");

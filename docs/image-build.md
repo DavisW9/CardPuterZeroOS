@@ -79,7 +79,8 @@ both install from it.
      (`docs/camera.md`).
    - The media helper (C++), against the container's ffmpeg, libheif,
      LibRaw, libwebp and libass (`docs/media.md`).
-   - The M5 drivers and our panel driver, against the pinned kernel headers.
+   - The M5 drivers, with our patches in `os/kernel/m5-patches`, and our panel
+     driver, against the pinned kernel headers.
      M5's `make install` writes to absolute paths, so only `make all` runs
      and an explicit file list goes into the package. Every module's
      vermagic must match the pinned kernel.
