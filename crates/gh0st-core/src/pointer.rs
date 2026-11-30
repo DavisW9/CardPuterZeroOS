@@ -546,10 +546,12 @@ impl Pointers {
         self.tracker.lost(&mut o.dev, out);
     }
 
-    /// The fds to poll: the watch, then each device.
+    /// The fds to poll: each device, then the watch. Handled in this
+    /// order, a node gone and a new one made in the same wake can't swap
+    /// fds under the caller.
     pub fn fds(&self, out: &mut Vec<RawFd>) {
-        out.extend(self.watch.as_ref().map(|w| w.as_raw_fd()));
         out.extend(self.devs.iter().map(Open::fd));
+        out.extend(self.watch.as_ref().map(|w| w.as_raw_fd()));
     }
 
     /// `fd` polled with `revents`: read all it has, so poll doesn't wake
