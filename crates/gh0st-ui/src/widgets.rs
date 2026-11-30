@@ -1939,6 +1939,79 @@ pub fn banner(c: &mut Canvas, t: &Theme, text: &str, tone: Tone) -> Rect {
     r
 }
 
+/// What the shell's strip says over an app, in the top bar's place.
+pub struct Strip<'a> {
+    /// The app it is about, or a symbol in the tone's colour, where the
+    /// bar's icon sits.
+    pub lead: &'a Visual<'a>,
+    /// The words, with `key` in a pill between `before` and `after`. No
+    /// pill when `key` is empty.
+    pub before: &'a str,
+    pub key: &'a str,
+    pub after: &'a str,
+    /// The line's colour.
+    pub tone: Tone,
+    /// How far the line has run, 0 to 1000. None draws no line.
+    pub line: Option<u16>,
+}
+
+/// How many pixels of the strip's line `line` fills.
+pub fn strip_line_w(t: &Theme, line: u16) -> i32 {
+    t.m.width * line.min(1000) as i32 / 1000
+}
+
+/// The shell's strip over any app: its lead and words where the bar's
+/// icon and title sit, so the bar seems to change its words, and a line
+/// along its foot for a hold or a countdown. It takes the top bar's place,
+/// so the page under it neither moves nor hides.
+pub fn strip(c: &mut Canvas, t: &Theme, s: &Strip) -> Rect {
+    let r = Rect::new(0, 0, t.m.width, t.m.bar_h);
+    c.fill(r, t.c.surface);
+    let foot = r.bottom() - t.m.strip_line;
+    let inner = Rect::new(t.m.pad, 0, r.w - 2 * t.m.pad, foot);
+    let side = (t.m.slot_w - t.m.slot_icon) / 2;
+    let slot = Rect::new(
+        t.m.pad - side,
+        (inner.h - t.m.slot_h) / 2,
+        t.m.slot_w,
+        t.m.slot_h,
+    );
+    slot_visual(c, t, slot, s.lead);
+    // Where an app's bar starts its title.
+    let mut x = t.m.pad + t.m.slot_icon + t.m.slot_gap + side + t.m.slot_gap;
+    let right = inner.right();
+    let words = |c: &mut Canvas, x: i32, text: &str| -> i32 {
+        if text.is_empty() || x >= right {
+            return x;
+        }
+        let w = t.f.small_bold.measure(text).min(right - x);
+        text_in(c, t.f.small_bold, Rect::new(x, 0, w, inner.h), text, t.c.fg)
+    };
+    x = words(c, x, s.before);
+    if !s.key.is_empty() {
+        let px = x + t.m.strip_gap;
+        if px + pills_w(t, s.key) <= right {
+            // On the words' baseline, as `pills` centres its key's capitals.
+            let cap = t.f.small_bold.cap();
+            let face = t.m.pill_h - t.m.chip_lift - 1;
+            let y = (inner.h + cap) / 2 - (face + cap) / 2;
+            x = pills(c, t, px, y, s.key, Pill::Normal);
+        }
+    }
+    if !s.after.is_empty() {
+        let lead = s.before.is_empty() && s.key.is_empty();
+        words(c, if lead { x } else { x + t.m.strip_gap }, s.after);
+    }
+    if let Some(line) = s.line {
+        c.fill(Rect::new(0, foot, r.w, t.m.strip_line), t.c.border);
+        let w = strip_line_w(t, line);
+        if w > 0 {
+            c.fill(Rect::new(0, foot, w, t.m.strip_line), t.c.tone(s.tone));
+        }
+    }
+    r
+}
+
 /// The volume or brightness level in the top bar's place.
 pub fn level_bar(c: &mut Canvas, t: &Theme, icon_name: &str, label: &str, level: u8) -> Rect {
     let r = Rect::new(0, 0, t.m.width, t.m.bar_h);

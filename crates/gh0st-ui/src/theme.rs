@@ -284,6 +284,11 @@ pub struct Metrics {
     /// A key pill in the hint bar, a card or a message.
     pub pill_h: i32,
     pub toast_h: i32,
+    /// The shell's strip in the top bar's place: the line along its foot
+    /// that a hold fills or a countdown drains, and the space either side
+    /// of a key pill in its words.
+    pub strip_line: i32,
+    pub strip_gap: i32,
     /// A card's space from its edge to the ink, top and bottom, and between
     /// its blocks: title, text, field, keys.
     pub card_pad: i32,
@@ -1286,6 +1291,8 @@ pub const CARDPUTER: Metrics = Metrics {
     chip_inset: 4,
     pill_h: 15,
     toast_h: 20,
+    strip_line: 2,
+    strip_gap: 4,
     card_pad: 10,
     card_gap: 6,
     card_inset: 12,
