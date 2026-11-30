@@ -125,3 +125,46 @@ fn an_idle_search_wakes_no_more_than_the_page() {
     plain.wait(100);
     assert_eq!(d.idle_wakes(600_000), plain.idle_wakes(600_000));
 }
+
+#[test]
+fn a_press_on_the_search_bars_esc_leaves_search() {
+    let (mut d, picked) = start();
+    d.keys("6\ntype zz").wait(100);
+    let esc = d
+        .hits()
+        .into_iter()
+        .find(|(_, t)| *t == Target::Key(gh0st_core::keys::code::ESC))
+        .map(|(r, _)| r)
+        .expect("the search bar marks its Esc");
+    d.click(esc.x + esc.w / 2, esc.y + esc.h / 2).wait(100);
+    d.keys("enter");
+    assert_eq!(*picked.borrow(), ["Apple"], "search was left");
+}
+
+#[test]
+fn a_raw_key_types_deletes_and_submits() {
+    use gh0st_core::keys::{Key as Raw, State, code};
+    let k = |code, ch| Raw {
+        code,
+        state: State::Press,
+        ch,
+        text: ch,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        fn_: false,
+    };
+    let mut s = Search::new();
+    assert_eq!(s.raw(&k(30, Some('a'))), None, "not active");
+    s.start();
+    s.raw(&k(30, Some('a')));
+    s.raw(&k(48, Some('b')));
+    s.raw(&k(code::BACKSPACE, None));
+    assert_eq!(s.query(), "a");
+    assert_eq!(s.raw(&k(code::ENTER, None)), Some(Edit::Submit));
+    assert_eq!(s.raw(&k(code::UP, None)), None);
+    let mut up = k(code::C, Some('c'));
+    up.state = State::Release;
+    assert_eq!(s.raw(&up), None);
+    assert_eq!(s.query(), "a");
+}

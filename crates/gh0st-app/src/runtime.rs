@@ -1894,7 +1894,21 @@ impl Runtime {
             Overlay::None if !bars.bottom => {}
             Overlay::None if page.typing() && bars.search.is_some() => {
                 let q = bars.search.as_deref().unwrap_or_default();
-                widgets::search_bar(&mut self.canvas, &t, q);
+                let mut keys: Vec<Hint> = bars
+                    .hints
+                    .iter()
+                    .map(|(key, label)| Hint { key, label })
+                    .collect();
+                if keys.is_empty() {
+                    keys.push(Hint {
+                        key: "Esc",
+                        label: "cancel",
+                    });
+                }
+                let hits = &mut self.hits;
+                widgets::find_bar(&mut self.canvas, &t, q, &keys, &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, k)
+                });
             }
             // A mode with no chips, such as moving a row, explains its keys.
             Overlay::None
@@ -1923,7 +1937,10 @@ impl Runtime {
                     key: "Fn h",
                     label: "help",
                 };
-                widgets::hint_bar(&mut self.canvas, &t, &h, Some(help));
+                let hits = &mut self.hits;
+                widgets::hint_bar_marked(&mut self.canvas, &t, &h, Some(help), &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, k)
+                });
             }
             Overlay::None => {
                 let found = self.chips_of(top, &bars);

@@ -770,6 +770,12 @@ impl Page for Apps {
 }
 ```
 
+The same bar finds text in a page of its own, as Text and the terminal
+do. Give it the keys that step through matches with `Bars::hints`: with a
+search active they go on the bar's right in place of `Esc cancel`, as many
+as leave the query room. A page that takes raw keys types the query with
+`search.raw(&k)`.
+
 `score` takes the fields to search, best first: a match in a later field
 ranks one step lower. It ranks a match at the start of a field first, then
 at the start of a word, then anywhere, then the letters in order. Home
@@ -840,7 +846,7 @@ built from these takes a pointer with no code of its own:
 | Press on a row or a tile | Selects it, as Up and Down, or Left and Right, would |
 | Release on the same one | Opens it, as Enter |
 | Press on a chip | Presses its key; the release lets it go, so a hold chip wants a hold |
-| Press on a printed key (`ui.keys`, `ui.notice`, a header's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
+| Press on a printed key (`ui.keys`, `ui.notice`, a header's, the hint bar's, the search bar's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
 | Press over the menu or Help, off the chips | Goes back, as Esc |
 | The wheel | Up or Down, a notch a step |
 

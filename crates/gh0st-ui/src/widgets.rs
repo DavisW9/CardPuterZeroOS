@@ -465,10 +465,28 @@ fn hint_rect(t: &Theme) -> Rect {
 /// filled, as a main chip is. `right` goes on the far side while it fits:
 /// "Fn h help".
 pub fn hint_bar(c: &mut Canvas, t: &Theme, hints: &[Hint], right: Option<Hint>) {
+    hint_bar_marked(c, t, hints, right, &mut |_, _| {});
+}
+
+/// [`hint_bar`], telling `mark` where each key it drew landed, pills and
+/// label, and the key it names: so a pointer press there presses it.
+pub fn hint_bar_marked(
+    c: &mut Canvas,
+    t: &Theme,
+    hints: &[Hint],
+    right: Option<Hint>,
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     let r = hint_rect(t);
     c.clear(r, t.c.bg);
     let y = r.y + (r.h - t.m.pill_h) / 2;
     let end = key_row(c, t, t.m.pad, y, hints);
+    let mut x = t.m.pad;
+    for h in hints {
+        let w = key_row_w(t, std::slice::from_ref(h));
+        mark(Rect::new(x, y, w, t.m.pill_h), h.key);
+        x += w + KEY_ROW_GAP;
+    }
     if let Some(h) = right {
         let lw = t.f.small.measure(h.label);
         let lx = r.right() - t.m.pad - lw;
@@ -482,6 +500,7 @@ pub fn hint_bar(c: &mut Canvas, t: &Theme, hints: &[Hint], right: Option<Hint>) 
                 h.label,
                 t.c.muted,
             );
+            mark(Rect::new(kx, y, lx + lw - kx, t.m.pill_h), h.key);
         }
     }
 }
@@ -737,6 +756,24 @@ pub fn corner_chip(c: &mut Canvas, t: &Theme, ch: &Chip) {
 
 /// Search replaces the hint bar: the query, a caret, and how to leave.
 pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
+    let esc = Hint {
+        key: "Esc",
+        label: "cancel",
+    };
+    find_bar(c, t, query, &[esc], &mut |_, _| {});
+}
+
+/// The search bar with the keys that act on what it finds, on its right:
+/// a find's `Enter next`, or `Esc cancel`. Keys go from the last while the
+/// query would have less than `m.find_query_w`. `mark` hears where each
+/// key drawn landed, as in [`hint_bar_marked`].
+pub fn find_bar(
+    c: &mut Canvas,
+    t: &Theme,
+    query: &str,
+    keys: &[Hint],
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     let r = hint_rect(t);
     c.clear(r, t.c.bg);
     let field = Rect::new(2, r.y + 1, r.w - 4, r.h - 2);
@@ -749,20 +786,45 @@ pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
     let iy = cap_top + t.f.body.cap() / 2 - s / 2;
     icon::draw(c, "search", IconSize::Small, x, iy, t.c.accent);
     let tx = x + s + 6;
-    let right = r.right() - t.m.pad;
-    let cancel = Rect::new(0, r.y + 1, 0, r.h - 1);
-    let lx = text_right(c, t.f.small, right, cancel, "cancel", t.c.muted);
-    let pill = pills_w(t, "Esc");
-    pills(
-        c,
-        t,
-        lx - 4 - pill,
-        r.y + (r.h - t.m.pill_h + 1) / 2,
-        "Esc",
-        Pill::Normal,
-    );
-    let field = Rect::new(tx, r.y + 1, lx - pill - 16 - tx, r.h - 1);
-    let end = text_in(c, t.f.body, field, query, t.c.fg);
+    // The query's field ends this far before the first key's pill.
+    const QUERY_GAP: i32 = 12;
+    let mut right = r.right() - t.m.pad;
+    let mut n = keys.len();
+    while n > 0 && right - key_row_w(t, &keys[..n]) - QUERY_GAP - tx < t.m.find_query_w {
+        n -= 1;
+    }
+    let label = Rect::new(0, r.y + 1, 0, r.h - 1);
+    let py = r.y + (r.h - t.m.pill_h + 1) / 2;
+    let mut keys_x = right + KEY_ROW_GAP;
+    for h in keys[..n].iter().rev() {
+        let lx = text_right(c, t.f.small, right, label, h.label, t.c.muted);
+        let px = lx - 4 - pills_w(t, h.key);
+        let style = if h.key == "Enter" {
+            Pill::Main
+        } else {
+            Pill::Normal
+        };
+        pills(c, t, px, py, h.key, style);
+        mark(Rect::new(px, py, right - px, t.m.pill_h), h.key);
+        keys_x = px;
+        right = px - KEY_ROW_GAP;
+    }
+    let field = Rect::new(tx, r.y + 1, keys_x - QUERY_GAP - tx, r.h - 1);
+    let f = t.f.body;
+    let end = if f.measure(query) > field.w {
+        // Typing goes on at the end, so a long query shows its tail.
+        let tail = tail_fit(f, query, field.w - f.measure("\u{2026}"));
+        let x = text_in(c, f, field, "\u{2026}", t.c.fg);
+        text_in(
+            c,
+            f,
+            Rect::new(x, field.y, field.right() - x, field.h),
+            tail,
+            t.c.fg,
+        )
+    } else {
+        text_in(c, f, field, query, t.c.fg)
+    };
     caret(c, t, end + t.m.caret_gap, r.y + 4, r.h - 7, true);
 }
 

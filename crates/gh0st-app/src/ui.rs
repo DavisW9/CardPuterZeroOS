@@ -235,36 +235,11 @@ impl<'a> Ui<'a> {
         for (k, h) in keys.iter().zip(hints) {
             let kw = widgets::key_row_w(t, std::slice::from_ref(h));
             let whole = Rect::new(x, y, kw, t.m.pill_h);
-            if let Some(id) = k.command {
-                self.hit(whole, Target::Command(id));
-            } else if let Some(code) = crate::command::printed(k.key) {
-                self.hit(whole, Target::Key(code));
-            } else {
-                self.pill_hits(x, y, k.key);
+            match k.command {
+                Some(id) => self.hit(whole, Target::Command(id)),
+                None => mark_key(self.hits, t, whole.intersect(&self.area), k.key),
             }
             x += kw + widgets::KEY_ROW_GAP;
-        }
-    }
-
-    /// Marks each pill of `keys` drawn from `x` as its key. All or none:
-    /// in `Fn h` the h alone is another key.
-    fn pill_hits(&mut self, x: i32, y: i32, keys: &str) {
-        let t = self.t;
-        let pills: Vec<(&str, Option<u16>)> = keys
-            .split(' ')
-            .filter(|p| !p.is_empty())
-            .map(|p| (p, crate::command::printed(p)))
-            .collect();
-        if !pills.iter().all(|p| p.1.is_some()) {
-            return;
-        }
-        let mut px = x;
-        for (p, code) in pills {
-            let pw = widgets::pills_w(t, p);
-            if let Some(code) = code {
-                self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
-            }
-            px += pw + widgets::PILL_GAP;
         }
     }
 
@@ -273,7 +248,8 @@ impl<'a> Ui<'a> {
     /// each names one. Returns where they end.
     pub fn pills(&mut self, x: i32, y: i32, keys: &str) -> i32 {
         let end = widgets::pills(self.c, self.t, x, y, keys, widgets::Pill::Normal);
-        self.pill_hits(x, y, keys);
+        let r = Rect::new(x, y, end - x, self.t.m.pill_h).intersect(&self.area);
+        mark_key(self.hits, self.t, r, keys);
         end
     }
 
@@ -634,6 +610,29 @@ impl<'a> Ui<'a> {
             let r = Rect::new(x - 3, self.y, w + 6, 0);
             self.y += widgets::form_field(self.c, t, r, &f) + t.m.field_gap;
         }
+    }
+}
+
+/// Marks a printed key at `r`, its pills from `r.x` and maybe a label
+/// after: the whole as the key it names, or each pill as its own key when
+/// all do. All or none: in `Fn h` the h alone is another key. A bar draws
+/// keys outside the page, so this takes the map, not a [`Ui`].
+pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, key: &str) {
+    if let Some(code) = crate::command::printed(key) {
+        return hits.add(r, Target::Key(code));
+    }
+    let pills = key.split(' ').filter(|p| !p.is_empty());
+    if !pills.clone().all(|p| crate::command::printed(p).is_some()) {
+        return;
+    }
+    let mut px = r.x;
+    for p in pills {
+        let pw = widgets::pills_w(t, p);
+        if let Some(code) = crate::command::printed(p) {
+            let pill = Rect::new(px, r.y, pw, t.m.pill_h).intersect(&r);
+            hits.add(pill, Target::Key(code));
+        }
+        px += pw + widgets::PILL_GAP;
     }
 }
 

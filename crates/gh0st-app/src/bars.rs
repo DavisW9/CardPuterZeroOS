@@ -223,7 +223,8 @@ impl Bars {
     }
 
     /// While `search` is active the action bar shows its query, a caret and
-    /// how to leave, in place of the hints. The page must be typing then.
+    /// how to leave. The page must be typing then. Its `hints`, if any, go
+    /// on the bar's right in place of `Esc cancel`: a find's next and back.
     pub fn search(mut self, search: &Search) -> Bars {
         self.search = search.active().then(|| search.query().to_string());
         self
