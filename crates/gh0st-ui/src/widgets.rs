@@ -488,11 +488,14 @@ pub fn hint_bar(c: &mut Canvas, t: &Theme, hints: &[Hint], right: Option<Hint>) 
 
 /// Key pills with what they do, from `x`, top at `y`: in the hint bar, in a
 /// card, under a message. Enter's pill is filled. Returns the right edge.
+/// The space between two keys of a key row.
+pub const KEY_ROW_GAP: i32 = 12;
+
 pub fn key_row(c: &mut Canvas, t: &Theme, x: i32, y: i32, hints: &[Hint]) -> i32 {
     let mut x = x;
     for (i, h) in hints.iter().enumerate() {
         if i > 0 {
-            x += 12;
+            x += KEY_ROW_GAP;
         }
         let style = if h.key == "Enter" {
             Pill::Main
@@ -512,7 +515,7 @@ pub fn key_row_w(t: &Theme, hints: &[Hint]) -> i32 {
         .iter()
         .map(|h| pills_w(t, h.key) + 4 + t.f.small.measure(h.label))
         .sum::<i32>()
-        + 12 * (hints.len() as i32 - 1).max(0)
+        + KEY_ROW_GAP * (hints.len() as i32 - 1).max(0)
 }
 
 /// How a chip looks. docs/design.md says when each is used.

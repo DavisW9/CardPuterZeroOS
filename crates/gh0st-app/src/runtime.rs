@@ -1277,7 +1277,7 @@ impl Runtime {
         let t = &self.s.theme;
         let about = self.stack.get(i).map(|p| p.about()).unwrap_or("");
         let w = t.m.width - 2 * t.m.margin - t.m.scrollbar_w - 18;
-        let about = crate::ui::wrap(t.f.small, about, w);
+        let about = gh0st_ui::text::wrap(t.f.small, about, w);
         Sheet::new(about, under, keys, listed.into_iter(), menu)
     }
 

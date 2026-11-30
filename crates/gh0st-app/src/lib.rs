@@ -55,7 +55,7 @@ pub use run::{Options, run, run_with};
 pub use search::Search;
 pub use steps::Steps;
 pub use tiles::Tiles;
-pub use ui::Ui;
+pub use ui::{KeyHint, Size, Ui};
 
 /// The D-Bus codec, for an app that serves or calls on the session bus
 /// (MPRIS, a portal client).
@@ -68,7 +68,7 @@ pub use gh0st_ui as gfx;
 pub mod prelude {
     pub use crate::{
         Action, Answer, Bars, Chip, Command, Commands, Cx, Dialog, Edit, Form, Grid, Job, JobEvent,
-        Key, List, Page, Pointer, PointerKind, Row, Scroll, Search, Sound, Step, Steps, Target,
-        TextField, Timer, Tone, Ui, Watch,
+        Key, KeyHint, List, Page, Pointer, PointerKind, Row, Scroll, Search, Size, Sound, Step,
+        Steps, Target, TextField, Timer, Tone, Ui, Watch,
     };
 }

@@ -2,7 +2,6 @@
 //! `Cx::ask` opens one; `Page::answer` hears how it ended.
 
 use gh0st_core::keys::{Key as RawKey, State, code};
-use gh0st_ui::font::Font;
 use gh0st_ui::widgets::{self, Hint};
 use gh0st_ui::{Canvas, Rect, Theme};
 
@@ -293,7 +292,7 @@ impl Dialog {
         let lines = if self.line.is_empty() {
             Vec::new()
         } else {
-            wrap(font, &self.line, w - 2 * t.m.card_inset, MAX_LINES)
+            gh0st_ui::text::wrap_max(font, &self.line, w - 2 * t.m.card_inset, MAX_LINES)
         };
         let lines_h = lines.len() as i32 * t.m.line_h;
         // The blocks, top to bottom: a field and what is wrong with it, text,
@@ -357,30 +356,6 @@ impl Dialog {
 /// ellipsis.
 const MAX_LINES: usize = 3;
 
-/// Wraps `s` in `font` to `w`, at most `max` lines: the rest joins the last,
-/// which then elides.
-fn wrap(font: Font, s: &str, w: i32, max: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in s.split(' ') {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if font.measure(&next) > w && !line.is_empty() && lines.len() + 1 < max {
-            lines.push(std::mem::take(&mut line));
-            line = word.to_string();
-        } else {
-            line = next;
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,7 +387,7 @@ mod tests {
     fn text_past_three_lines_joins_the_last() {
         let t = Theme::default();
         let long = "word ".repeat(80);
-        let lines = wrap(t.f.small, &long, 200, MAX_LINES);
+        let lines = gh0st_ui::text::wrap_max(t.f.small, &long, 200, MAX_LINES);
         assert_eq!(lines.len(), MAX_LINES);
         assert!(
             t.f.small.measure(&lines[2]) > 200,

@@ -267,3 +267,65 @@ fn the_detail_panel_shows_only_where_there_is_room() {
         "and keeps two lines under it for the detail: {t}"
     );
 }
+
+const SAVE: u32 = 3;
+
+struct Split {
+    left: List,
+    right: List,
+    log: Log,
+}
+
+impl Page for Split {
+    fn title(&self) -> &str {
+        "Split"
+    }
+
+    fn command(&mut self, id: u32, _: Step, _: &mut Cx) {
+        self.log.borrow_mut().push(format!("command {id}"));
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        if let Some(Action::Open(i)) = self.left.key(key) {
+            self.log.borrow_mut().push(format!("left {i}"));
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.keys(&[
+            KeyHint::new("Enter", "open"),
+            KeyHint::new("s", "save").runs(SAVE),
+        ]);
+        ui.columns(&[Size::Share(2), Size::Px(100)], |ui, i| {
+            let rows: Vec<Row> = NAMES.iter().map(|n| Row::text(n)).collect();
+            ui.list(if i == 0 { &self.left } else { &self.right }, &rows);
+        });
+    }
+}
+
+#[test]
+fn columns_split_the_rest_and_keys_run_their_commands() {
+    let log = Log::default();
+    let mut d = Driver::new(Split {
+        left: List::new(),
+        right: List::new(),
+        log: log.clone(),
+    });
+    let hits = d.hits();
+    let rows = |list| {
+        hits.iter()
+            .filter(|(_, t)| matches!(t, Target::Row { list: l, .. } if *l == list))
+            .map(|(r, _)| *r)
+            .collect::<Vec<Rect>>()
+    };
+    let (left, right) = (rows(0), rows(1));
+    assert!(!left.is_empty() && !right.is_empty(), "{hits:?}");
+    assert!(left[0].right() <= right[0].x, "side by side");
+    assert!(right[0].w < 100 && left[0].w > right[0].w);
+    let (x, y) = spot(&mut d, |t| t == Target::Command(SAVE));
+    d.click(x, y);
+    let (x, y) = centre(left[1]);
+    d.click(x, y);
+    assert_eq!(*log.borrow(), [format!("command {SAVE}"), "left 1".into()]);
+    assert!(d.lint().is_empty());
+}

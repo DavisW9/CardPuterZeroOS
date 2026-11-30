@@ -60,6 +60,17 @@ pub struct Pointer {
     pub rect: Rect,
 }
 
+impl Pointer {
+    /// How far across its target the pointer is, 0 at the left edge to 1
+    /// at the right: where a slider's value goes.
+    pub fn fraction(&self) -> f32 {
+        if self.rect.w <= 1 {
+            return 0.0;
+        }
+        ((self.x - self.rect.x) as f32 / (self.rect.w - 1) as f32).clamp(0.0, 1.0)
+    }
+}
+
 /// The frame's spots. Cleared at the start of every frame and refilled as
 /// it draws; its storage is kept, so a frame allocates nothing.
 #[derive(Default)]

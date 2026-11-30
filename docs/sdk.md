@@ -839,6 +839,19 @@ margins, fonts and colours:
 | `qr` | A QR code for a phone camera, with labelled values beside it |
 | `space` | A gap, in pixels |
 
+### Layout
+
+Calls stack down the page. To place things otherwise:
+
+| Call | Does |
+|---|---|
+| `ui.columns(&[Size::Share(2), Size::Px(100)], \|ui, i\| ..)` | The rest of the page side by side; each part stacks on its own, and a list in it fills it |
+| `ui.region(rect, \|ui\| ..)` | Any rect as a page of its own |
+| `ui.take(h)` | `h` rows of the flow as a rect, to draw by hand |
+| `ui.keys(&[KeyHint::new("Enter", "open"), KeyHint::new("s", "save").runs(SAVE)])` | Keys and what they do, centred; one with a command runs it on a pointer press |
+
+Text wraps with `gh0st_app::gfx::text::wrap`, the same wrap `ui.text` uses.
+
 For anything else, draw pixels yourself. `ui.area()` is the page's rect in
 screen coordinates, `ui.canvas()` is clipped to it, and `ui.theme()` has the
 palette and fonts. `gh0st_app::gfx` has the canvas, colours, fonts and icons:

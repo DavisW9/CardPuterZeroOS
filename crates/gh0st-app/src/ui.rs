@@ -8,6 +8,7 @@ use crate::hit::{HitMap, Target};
 use crate::list::{List, Row, Scroll, Trail};
 use gh0st_ui::font::Font;
 use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::text::wrap;
 use gh0st_ui::theme::Tone;
 use gh0st_ui::widgets::{self, Trailing};
 use gh0st_ui::{Canvas, Color, Rect, Theme};
@@ -134,6 +135,96 @@ impl<'a> Ui<'a> {
             value,
         );
         self.y += self.t.m.line_h;
+    }
+
+    /// `h` rows of the page, the whole width, for drawing by hand. What is
+    /// drawn next stacks under them.
+    pub fn take(&mut self, h: i32) -> Rect {
+        let r = Rect::new(self.area.x, self.y, self.area.w, h.max(0));
+        self.y += r.h;
+        r
+    }
+
+    /// Draws `f` into `r` as a page of its own: its calls stack inside `r`
+    /// from the top, a list in it fills it, and its spots are marked as
+    /// usual. Clipped to this page.
+    pub fn region<R>(&mut self, r: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let r = r.intersect(&self.area);
+        self.c.set_clip(r);
+        let out = {
+            let mut sub = Ui {
+                c: &mut *self.c,
+                t: self.t,
+                hits: &mut *self.hits,
+                area: r,
+                y: r.y + self.t.m.margin_v,
+            };
+            f(&mut sub)
+        };
+        self.c.set_clip(self.area);
+        out
+    }
+
+    /// The rest of the page side by side, each part a [`region`](Ui::region)
+    /// as wide as its [`Size`]. `f` hears each part and its index.
+    pub fn columns(&mut self, sizes: &[Size], mut f: impl FnMut(&mut Ui, usize)) {
+        let rest = self.rest();
+        let fixed: i32 = sizes
+            .iter()
+            .map(|s| if let Size::Px(px) = s { *px } else { 0 })
+            .sum();
+        let shares: i32 = sizes
+            .iter()
+            .map(|s| if let Size::Share(n) = s { *n as i32 } else { 0 })
+            .sum();
+        let spare = (rest.w - fixed).max(0);
+        let mut x = rest.x;
+        let (mut given, mut used) = (0, 0);
+        for (i, size) in sizes.iter().enumerate() {
+            let w = match *size {
+                Size::Px(px) => px,
+                // The last share takes what rounding left of the spare.
+                Size::Share(n) if shares > 0 => {
+                    given += n as i32;
+                    let w = if given == shares {
+                        spare - used
+                    } else {
+                        spare * n as i32 / shares
+                    };
+                    used += w;
+                    w
+                }
+                Size::Share(_) => 0,
+            };
+            self.region(Rect::new(x, rest.y, w, rest.h), |ui| f(ui, i));
+            x += w;
+        }
+        self.y = rest.bottom();
+    }
+
+    /// Keys and what they do, centred on a line: `Enter open`, `Esc back`.
+    /// A key with a command runs it when pressed with a pointer.
+    pub fn keys(&mut self, keys: &[KeyHint]) {
+        let t = self.t;
+        let hints: Vec<widgets::Hint> = keys
+            .iter()
+            .map(|k| widgets::Hint {
+                key: k.key,
+                label: k.label,
+            })
+            .collect();
+        let w = widgets::key_row_w(t, &hints);
+        let mut x = self.area.x + (self.area.w - w) / 2;
+        let y = self.y;
+        widgets::key_row(self.c, t, x, y, &hints);
+        for (k, h) in keys.iter().zip(&hints) {
+            let kw = widgets::key_row_w(t, std::slice::from_ref(h));
+            if let Some(id) = k.command {
+                self.hit(Rect::new(x, y, kw, t.m.pill_h), Target::Command(id));
+            }
+            x += kw + widgets::KEY_ROW_GAP;
+        }
+        self.y += t.m.pill_h + t.m.margin_v;
     }
 
     /// Empty space, in pixels.
@@ -415,42 +506,37 @@ impl<'a> Ui<'a> {
     }
 }
 
-/// Greedy word wrap. A word wider than the line is left to elide.
-pub(crate) fn wrap(f: Font, s: &str, w: i32) -> Vec<String> {
-    let mut lines = Vec::new();
-    for para in s.split('\n') {
-        let mut line = String::new();
-        for word in para.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if f.measure(&candidate) <= w || line.is_empty() {
-                line = candidate;
-            } else {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            }
-        }
-        lines.push(line);
-    }
-    lines
+/// How wide a part of [`Ui::columns`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// This many pixels.
+    Px(i32),
+    /// A share of what the fixed parts leave: two `Share(1)` halve it.
+    Share(u16),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A key and what it does, for [`Ui::keys`].
+#[derive(Clone, Copy, Debug)]
+pub struct KeyHint<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub command: Option<u32>,
+}
 
-    #[test]
-    fn wraps_on_spaces() {
-        let t = Theme::default();
-        let lines = wrap(t.f.body, "one two three four five six seven", 80);
-        assert!(lines.len() > 1);
-        assert!(
-            lines
-                .iter()
-                .all(|l| t.f.body.measure(l) <= 80 || !l.contains(' '))
-        );
-        assert_eq!(wrap(t.f.body, "a\nb", 300), ["a", "b"]);
+impl<'a> KeyHint<'a> {
+    pub fn new(key: &'a str, label: &'a str) -> KeyHint<'a> {
+        KeyHint {
+            key,
+            label,
+            command: None,
+        }
+    }
+
+    /// A pointer press on it runs command `id`.
+    pub fn runs(self, id: u32) -> KeyHint<'a> {
+        KeyHint {
+            command: Some(id),
+            ..self
+        }
     }
 }

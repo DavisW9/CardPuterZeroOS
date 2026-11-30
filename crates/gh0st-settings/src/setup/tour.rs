@@ -416,28 +416,10 @@ fn message(ui: &mut Ui, icon: &str, tone: Tone, text: &str, note: &str, keys: &[
 #[allow(clippy::too_many_arguments)]
 fn para(c: &mut Canvas, t: &Theme, x: i32, y: i32, w: i32, s: &str, f: Font, lh: i32) -> i32 {
     let mut y = y;
-    let mut line = String::new();
-    let flush = |c: &mut Canvas, line: &mut String, y: &mut i32| {
-        let lr = Rect::new(x + 3, *y, w - 6, lh);
-        widgets::text_in(c, f, lr, line, widgets::soft(t));
-        *y += lh;
-        line.clear();
-    };
-    for word in s.split(' ') {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if f.measure(&next) > w - 6 && !line.is_empty() {
-            flush(c, &mut line, &mut y);
-            line.push_str(word);
-        } else {
-            line = next;
-        }
-    }
-    if !line.is_empty() {
-        flush(c, &mut line, &mut y);
+    for line in gh0st_app::gfx::text::wrap_max(f, s, w - 6, usize::MAX) {
+        let lr = Rect::new(x + 3, y, w - 6, lh);
+        widgets::text_in(c, f, lr, &line, widgets::soft(t));
+        y += lh;
     }
     y
 }
