@@ -65,7 +65,14 @@ pub fn pills(f: Flags) -> Vec<(&'static str, Tone)> {
     .collect()
 }
 
-/// A category's Lucide icon and its short name for a tile.
+/// The most letters a tile's name shows whole, in its 73 px.
+pub const TILE_LETTERS: usize = 8;
+
+/// What the Installed tile is called: "Installed" would lose its end.
+pub const INSTALLED_TILE: &str = "My apps";
+
+/// A category's Lucide icon and its short name for a tile, of at most
+/// [`TILE_LETTERS`].
 pub fn category(name: &str) -> (&'static str, &str) {
     match name {
         "Games" => ("gamepad-2", "Games"),
@@ -75,11 +82,11 @@ pub fn category(name: &str) -> (&'static str, &str) {
         "Media" => ("music", "Media"),
         "Creative & Office" => ("palette", "Creative"),
         "Security" => ("shield", "Security"),
-        "Lifestyle" => ("heart", "Lifestyle"),
+        "Lifestyle" => ("heart", "Life"),
         "AI" => ("sparkles", "AI"),
         "Development" => ("code-xml", "Dev"),
         "Education" => ("graduation-cap", "Learn"),
-        "Emulators" => ("joystick", "Emulators"),
+        "Emulators" => ("joystick", "Retro"),
         other => ("package", other),
     }
 }
@@ -188,6 +195,29 @@ pub fn age(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tile_s_name_fits_its_tile() {
+        let names = [
+            "Games",
+            "Radio & Comms",
+            "Hardware & IoT",
+            "System Tools",
+            "Media",
+            "Creative & Office",
+            "Security",
+            "Lifestyle",
+            "AI",
+            "Development",
+            "Education",
+            "Emulators",
+        ];
+        for n in names {
+            let short = category(n).1;
+            assert!(short.len() <= TILE_LETTERS, "{short}");
+        }
+        assert!(INSTALLED_TILE.len() <= TILE_LETTERS);
+    }
 
     #[test]
     fn flags_split_risks_from_uses() {

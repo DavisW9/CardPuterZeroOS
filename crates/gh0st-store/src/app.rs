@@ -962,7 +962,11 @@ impl Store {
                         Visual::System {
                             icon: "circle-check",
                         },
-                        "Installed",
+                        if grid {
+                            words::INSTALLED_TILE
+                        } else {
+                            "Installed"
+                        },
                     ),
                     Filter::All => (
                         Visual::System {
