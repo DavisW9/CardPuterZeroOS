@@ -106,7 +106,7 @@ the same. Lay a page out from `ui.area()` and `theme().m`, never from 320
 or 170.
 
 Where no keys sit under the screen (`m.keys_under` is false), the chips
-spread evenly across the bar. Help still names each chip's key.
+spread evenly across a taller bar, each with its key's number over it.
 
 `GH0ST_SIZE=320x240` runs `--sim` and the test driver at that size, so a
 page can be checked at a size no device has yet:

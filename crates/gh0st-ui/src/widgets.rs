@@ -705,8 +705,20 @@ fn action_chips(c: &mut Canvas, t: &Theme, chips: &[Chip; 5], shadow: bool) {
     let w = bar_widths(t, chips);
     for (i, ch) in chips.iter().enumerate().filter(|(_, ch)| !ch.is_empty()) {
         chip_on(c, t, t.m.softkey_x[i], top, ch, w[i], shadow);
+        // No key sits under the chip to say which it is: name it above.
+        if !t.m.keys_under {
+            let key = Rect::new(
+                t.m.softkey_x[i] - w[i] / 2,
+                t.m.height - t.m.hint_h,
+                w[i],
+                top - (t.m.height - t.m.hint_h),
+            );
+            text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.muted);
+        }
     }
 }
+
+const KEY_DIGITS: [&str; 5] = ["4", "5", "6", "7", "8"];
 
 /// The one chip of a full-screen page: over the right rail's foot, on the
 /// page's own background there.

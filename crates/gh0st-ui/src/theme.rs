@@ -1356,9 +1356,14 @@ pub const FONTS: Fonts = Fonts {
     clock: &font::SANS_50_BOLD,
 };
 
+/// The row over the chips that names their keys, where none sit under the
+/// screen: the chip face's height and a gap.
+const KEY_ROW_H: i32 = 14;
+
 /// The narrowest home tile, and the shortest: what decides how many fit.
+/// A tile's badge and name take 51 px; the rest is their room.
 const TILE_MIN_W: i32 = 73;
-const TILE_MIN_H: i32 = 61;
+const TILE_MIN_H: i32 = 56;
 
 impl Metrics {
     /// The metrics for a screen of `w` by `h`. Sizes stay as they are, since
@@ -1372,6 +1377,8 @@ impl Metrics {
         m.width = w;
         m.height = h;
         m.keys_under = false;
+        // Room over each chip for its key's number.
+        m.hint_h = CARDPUTER.hint_h + KEY_ROW_H;
         // Five even slots, as no key sits under any of them.
         let mut i = 0;
         while i < 5 {
@@ -1428,6 +1435,7 @@ mod tests {
         assert!(!m.keys_under);
         assert_eq!(m.softkey_x, [32, 96, 160, 224, 288]);
         assert_eq!((m.row_h, m.bar_h), (CARDPUTER.row_h, CARDPUTER.bar_h));
+        assert!(m.hint_h > CARDPUTER.hint_h, "room to name the keys");
         assert_eq!(Metrics::for_display(640, 480).cols, 8);
     }
 
