@@ -540,3 +540,46 @@ fn a_press_on_either_half_of_a_shot_steps_and_on_the_bar_seeks() {
     drv.click(bar.x + bar.w * 4 / 5, y).pump(100);
     assert_eq!(drv.frame().get(x, y), accent, "it went four fifths in");
 }
+
+#[test]
+fn a_press_on_the_light_slider_sets_the_light() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "slider");
+    drv.keys("7").pump(100);
+    let r = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the light's slider takes a pointer");
+    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
+    assert_ne!(
+        drv.frame().get(end, y),
+        accent,
+        "at 0 the knob is in the middle"
+    );
+    drv.click(r.right() - 1, y).pump(100);
+    assert_eq!(drv.frame().get(end, y), accent, "+2, at the end");
+    drv.click(r.x, y).pump(100);
+    assert_eq!(
+        drv.frame().get(r.x + 1, y),
+        accent,
+        "\u{2212}2, at the start"
+    );
+    assert!(drv.lint().is_empty());
+    // Its Esc pill closes it.
+    let esc = gh0st_app::codes::ESC;
+    let pill = drv
+        .hits()
+        .into_iter()
+        .find(|h| h.1 == gh0st_app::Target::Key(esc))
+        .map(|h| h.0)
+        .expect("Esc takes a pointer");
+    drv.click(pill.x + 2, pill.y + 2).pump(100);
+    let raw = drv
+        .hits()
+        .into_iter()
+        .any(|h| matches!(h.1, gh0st_app::Target::Raw(_)));
+    assert!(!raw, "the slider is gone");
+}

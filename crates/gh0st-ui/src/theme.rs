@@ -329,6 +329,13 @@ pub struct Metrics {
     /// A video's progress line over the buttons, and its room to them.
     pub track_h: i32,
     pub track_lift: i32,
+    /// A slider's row, its track, the tick at its default and its knob.
+    pub slider_h: i32,
+    pub slider_track_h: i32,
+    pub slider_tick_h: i32,
+    pub knob_r: i32,
+    /// Between a slider's track and what sits either side of it.
+    pub slider_gap: i32,
     /// Setup's training, a game drawn on the design system.
     pub lesson: Lesson,
 }
@@ -1273,6 +1280,11 @@ pub const CARDPUTER: Metrics = Metrics {
     map_h: 30,
     track_h: 3,
     track_lift: 6,
+    slider_h: 23,
+    slider_track_h: 2,
+    slider_tick_h: 8,
+    knob_r: 5,
+    slider_gap: 8,
     lesson: Lesson {
         small_h: 15,
         text_h: 18,
@@ -1387,6 +1399,11 @@ pub const PANEL_OFF: Color = crate::color::rgb(0, 0, 0);
 /// palette, since the picture's colours are its own.
 pub const ON_PICTURE: Color = crate::color::rgb(255, 255, 255);
 pub const PICTURE_PLATE: Color = crate::color::rgb(0, 0, 0);
+/// How strongly a control over a picture darkens it, out of 255: darker
+/// than a mark's plate, as its keys must read.
+pub const CONTROL_PLATE: u8 = 190;
+/// A slider's track, of its ink.
+pub const SLIDER_TRACK: u8 = 110;
 
 /// A QR code is dark on light on every palette: that is what cameras read.
 pub const QR_DARK: Color = crate::color::rgb(0, 0, 0);

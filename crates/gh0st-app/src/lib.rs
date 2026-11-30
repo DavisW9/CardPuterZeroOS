@@ -22,6 +22,7 @@ mod runtime;
 mod search;
 pub mod secret;
 pub mod sidecar;
+mod slider;
 mod steps;
 pub mod system;
 mod tiles;
@@ -53,6 +54,7 @@ pub use page::{Cx, Handler, Job, JobEvent, Page, Pick, Post, Settings, Timer, Wa
 pub use portal::{PickMode, PickSpec};
 pub use run::{Options, run, run_with};
 pub use search::Search;
+pub use slider::Slider;
 pub use steps::Steps;
 pub use tiles::Tiles;
 pub use ui::{Header, KeyHint, Size, Ui};

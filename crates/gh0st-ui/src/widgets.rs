@@ -1524,6 +1524,32 @@ pub fn scrollbar(c: &mut Canvas, t: &Theme, r: Rect, first: usize, visible: usiz
     c.fill(Rect::new(track.x, y, 2, h), t.c.muted);
 }
 
+/// A level across `r`: a faint track in `ink`, a tick in `ink` at stop
+/// `tick`, and the knob in the accent at stop `at` of `stops`, all on the
+/// line through `r`'s middle.
+pub fn slider(
+    c: &mut Canvas,
+    t: &Theme,
+    r: Rect,
+    at: usize,
+    stops: usize,
+    tick: Option<usize>,
+    ink: Color,
+) {
+    let last = stops.saturating_sub(1).max(1) as i32;
+    let x_of = |i: usize| r.x + r.w * i as i32 / last;
+    let th = t.m.slider_track_h;
+    let y = r.y + r.h / 2;
+    c.fill_alpha(Rect::new(r.x, y, r.w, th), ink, theme::SLIDER_TRACK);
+    // The tick and the knob are centred on the track.
+    if let Some(i) = tick {
+        let h = t.m.slider_tick_h;
+        c.fill(Rect::new(x_of(i), y + th / 2 - h / 2, 1, h), ink);
+    }
+    let cy = y as f32 + th as f32 / 2.0;
+    c.circle(x_of(at) as f32, cy, t.m.knob_r as f32, t.c.accent);
+}
+
 /// The selected tile of a grid: a ring in `accent` just outside it, two
 /// pixels thick, so the picture inside stays whole.
 pub fn tile_focus(c: &mut Canvas, t: &Theme, r: Rect) {

@@ -916,6 +916,8 @@ Calls stack down the page. To place things otherwise:
 | `ui.region(rect, \|ui\| ..)` | Any rect as a page of its own |
 | `ui.take(h)` | `h` rows of the flow as a rect, to draw by hand |
 | `ui.keys(&[KeyHint::new("Enter", "open"), KeyHint::new("s", "save").runs(SAVE)])` | Keys and what they do, centred; a pointer press runs one's command, or presses the key |
+| `ui.pills(x, y, "z c")` | Key pills where a control prints the keys that move it; a pointer press on one presses its key |
+| `ui.slider(rect, &slider, ink, id)` | A `Slider` across `rect`: a track, a tick at its default and a knob. Its keys step it (`Slider::step`, `Slider::key`); a pointer press comes to `Page::pointer` as `Target::Raw(id)`, and `Slider::point` puts the knob there |
 
 Text wraps with `gh0st_app::gfx::text::wrap`, the same wrap `ui.text` uses.
 

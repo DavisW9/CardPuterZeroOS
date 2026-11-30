@@ -9,8 +9,9 @@
 use crate::files::{self, Kind, Shot};
 use crate::helper::{Helper, Source};
 use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
+use gh0st_app::Slider;
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
+use gh0st_app::gfx::theme::{CONTROL_PLATE, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
 use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
 use gh0st_app::media::{
     self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer, clock, plate, plate_text,
@@ -70,6 +71,8 @@ const SOUNDS: u32 = 29;
 const LOOK: u32 = 30;
 /// A pointer press on a video's seek bar, as `Target::Raw`.
 const SEEK: u32 = 31;
+/// A pointer press on the light's slider.
+const EV_SLIDER: u32 = 32;
 
 /// How long recording waits for its start sound, so the film doesn't catch
 /// it: the shell's sound player takes up to 190 ms to open, and the beep
@@ -796,6 +799,12 @@ impl Camera {
         self.send(Cmd::PlaySeek(at));
     }
 
+    /// Sets the light to stop `i` of EVS.
+    fn set_ev(&mut self, i: usize) {
+        self.ev = i;
+        self.send(Cmd::Set("ev".into(), EVS[self.ev].0.to_string()));
+    }
+
     /// Goes to `frac` of the way through, where a pointer pressed the bar.
     fn seek_to(&mut self, frac: f32) {
         let Some(p) = &mut self.play else {
@@ -970,8 +979,11 @@ fn preview_rect(t: &Theme, video: bool) -> Rect {
 }
 
 impl Camera {
-    fn draw_finder(&self, c: &mut Canvas, t: &Theme) {
+    fn draw_finder(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let t = &t;
         let p = preview_rect(t, self.video);
+        let c = ui.canvas();
         c.fill(p, PANEL_OFF);
         self.frame.draw(c, p);
         if self.frame.w == 0 && self.phase == Phase::Starting {
@@ -1001,7 +1013,7 @@ impl Camera {
             self.draw_rails(c, t);
         }
         if self.light {
-            self.draw_light(c, t, p);
+            self.draw_light(ui, p);
         }
     }
 
@@ -1167,41 +1179,34 @@ impl Camera {
 
     /// The light control over the foot of the picture: − and + are on the
     /// chips below it, Esc closes it.
-    fn draw_light(&self, c: &mut Canvas, t: &Theme, p: Rect) {
+    fn draw_light(&self, ui: &mut Ui, p: Rect) {
+        let t = *ui.theme();
         let m = t.m.margin;
+        let (pad, gap) = (t.m.plate_pad, t.m.slider_gap);
         let s = IconSize::Small as i32;
-        let h = t.m.pill_h + 8;
+        let h = t.m.slider_h;
         let r = Rect::new(p.x + m, foot(&t.m) - m - h, p.w - 2 * m, h);
-        c.fill_alpha(r, PICTURE_PLATE, 190);
+        let c = ui.canvas();
+        c.fill_alpha(r, PICTURE_PLATE, CONTROL_PLATE);
         let cy = r.y + h / 2;
-        icon::draw(c, "sun", IconSize::Small, r.x + 5, cy - s / 2, ON_PICTURE);
+        icon::draw(c, "sun", IconSize::Small, r.x + pad, cy - s / 2, ON_PICTURE);
         let value = EVS[self.ev].1;
-        let vw = t.f.small_bold.measure("\u{2212}1.7") + 8;
-        let ew = widgets::pills_w(t, "Esc");
-        widgets::pills(
-            c,
-            t,
-            r.right() - 5 - ew,
-            cy - t.m.pill_h / 2,
-            "Esc",
-            widgets::Pill::Normal,
-        );
-        let vx = r.right() - 5 - ew - 6 - vw;
-        widgets::text_centre(
-            c,
-            t.f.small_bold,
-            Rect::new(vx, r.y, vw, h),
-            value,
-            ON_PICTURE,
-        );
-        // The track: −2 to +2, a tick at 0, the knob at the value.
-        let x1 = r.x + 5 + s + 8;
-        let x2 = vx - 8;
-        c.fill_alpha(Rect::new(x1, cy, x2 - x1, 2), ON_PICTURE, 110);
-        let mid = (x1 + x2) / 2;
-        c.fill(Rect::new(mid, cy - 3, 1, 8), ON_PICTURE);
-        let kx = x1 + (x2 - x1) * self.ev as i32 / (EVS.len() as i32 - 1);
-        c.circle(kx as f32, cy as f32 + 1.0, 5.0, t.c.accent);
+        let vw = t.f.small_bold.measure("\u{2212}1.7") + gap;
+        let ew = widgets::pills_w(&t, "Esc");
+        let esc_x = r.right() - pad - ew;
+        ui.pills(esc_x, cy - t.m.pill_h / 2, "Esc");
+        let vx = esc_x - t.m.block_gap - vw;
+        let words = Rect::new(vx, r.y, vw, h);
+        widgets::text_centre(ui.canvas(), t.f.small_bold, words, value, ON_PICTURE);
+        // −2 to +2, a tick at 0.
+        let x1 = r.x + pad + s + gap;
+        let track = Rect::new(x1, r.y, vx - gap - x1, h);
+        ui.slider(track, &self.ev_slider(), ON_PICTURE, EV_SLIDER);
+    }
+
+    /// The light as a slider: −2 to +2, its tick at 0.
+    fn ev_slider(&self) -> Slider {
+        Slider::new(EVS.len(), self.ev).tick(EV_ZERO)
     }
 
     fn draw_video_marks(&self, c: &mut Canvas, t: &Theme, p: Rect) {
@@ -1552,10 +1557,19 @@ impl Page for Camera {
     }
 
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
-        if e.kind != PointerKind::Press || e.target != Some(Target::Raw(SEEK)) {
+        if e.kind != PointerKind::Press {
             return false;
         }
-        self.seek_to(e.fraction());
+        match e.target {
+            Some(Target::Raw(SEEK)) => self.seek_to(e.fraction()),
+            Some(Target::Raw(EV_SLIDER)) => {
+                let mut ev = self.ev_slider();
+                if ev.point(e) {
+                    self.set_ev(ev.at());
+                }
+            }
+            _ => return false,
+        }
         true
     }
 
@@ -1710,14 +1724,11 @@ impl Page for Camera {
                     MORE => true,
                     _ => fwd,
                 };
-                self.ev = if up {
-                    (self.ev + 1).min(EVS.len() - 1)
-                } else {
-                    self.ev.saturating_sub(1)
-                };
+                let mut ev = self.ev_slider();
+                ev.step(up);
                 // The arrows show the control too, so you see what moved.
                 self.light = true;
-                self.send(Cmd::Set("ev".into(), EVS[self.ev].0.to_string()));
+                self.set_ev(ev.at());
             }
             LIGHT => self.light = true,
             GALLERY => self.open_review(cx),
@@ -1835,7 +1846,6 @@ impl Page for Camera {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
         if let Phase::Failed(why) = self.phase {
             if self.view == View::Finder {
                 ui.message("camera", why);
@@ -1843,7 +1853,7 @@ impl Page for Camera {
             }
         }
         match self.view {
-            View::Finder => self.draw_finder(ui.canvas(), &t),
+            View::Finder => self.draw_finder(ui),
             View::Gallery => self.draw_gallery(ui),
             View::Full => self.draw_full(ui),
         }

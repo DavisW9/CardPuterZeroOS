@@ -240,26 +240,51 @@ impl<'a> Ui<'a> {
             } else if let Some(code) = crate::command::printed(k.key) {
                 self.hit(whole, Target::Key(code));
             } else {
-                // All or none: in `Fn h` the h alone is another key.
-                let pills: Vec<(&str, Option<u16>)> = k
-                    .key
-                    .split(' ')
-                    .filter(|p| !p.is_empty())
-                    .map(|p| (p, crate::command::printed(p)))
-                    .collect();
-                if pills.iter().all(|p| p.1.is_some()) {
-                    let mut px = x;
-                    for (p, code) in pills {
-                        let pw = widgets::pills_w(t, p);
-                        if let Some(code) = code {
-                            self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
-                        }
-                        px += pw + widgets::PILL_GAP;
-                    }
-                }
+                self.pill_hits(x, y, k.key);
             }
             x += kw + widgets::KEY_ROW_GAP;
         }
+    }
+
+    /// Marks each pill of `keys` drawn from `x` as its key. All or none:
+    /// in `Fn h` the h alone is another key.
+    fn pill_hits(&mut self, x: i32, y: i32, keys: &str) {
+        let t = self.t;
+        let pills: Vec<(&str, Option<u16>)> = keys
+            .split(' ')
+            .filter(|p| !p.is_empty())
+            .map(|p| (p, crate::command::printed(p)))
+            .collect();
+        if !pills.iter().all(|p| p.1.is_some()) {
+            return;
+        }
+        let mut px = x;
+        for (p, code) in pills {
+            let pw = widgets::pills_w(t, p);
+            if let Some(code) = code {
+                self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
+            }
+            px += pw + widgets::PILL_GAP;
+        }
+    }
+
+    /// Key pills from `x` on the line at `y`, as a control prints the keys
+    /// that move it: `z c`. A pointer press on one presses its key, when
+    /// each names one. Returns where they end.
+    pub fn pills(&mut self, x: i32, y: i32, keys: &str) -> i32 {
+        let end = widgets::pills(self.c, self.t, x, y, keys, widgets::Pill::Normal);
+        self.pill_hits(x, y, keys);
+        end
+    }
+
+    /// A [`Slider`](crate::Slider) across `r`, in `ink`: `theme().c.fg` on
+    /// a page, `ON_PICTURE` over a picture. A pointer press on it comes to
+    /// [`Page::pointer`](crate::Page::pointer) as `Target::Raw(id)`, and
+    /// [`Slider::point`](crate::Slider::point) sets it there.
+    pub fn slider(&mut self, r: Rect, s: &crate::Slider, ink: Color, id: u32) {
+        widgets::slider(self.c, self.t, r, s.at(), s.stops(), s.ticked(), ink);
+        // The knob's last stop is at the right edge: one more pixel takes it.
+        self.hit(Rect::new(r.x, r.y, r.w + 1, r.h), Target::Raw(id));
     }
 
     /// A header: the title in bold, with a picture and a meta line beside
