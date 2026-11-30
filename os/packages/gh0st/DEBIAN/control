@@ -17,7 +17,7 @@ Description: the Gh0st OS shell and Settings
  (gh0st-settings), Updates (gh0st-update and the update engine), the
  Store (gh0st-store and its engine), the keyring and session services
  (gh0st keyring, gh0st session) with the Keyring app (gh0st-keyring), and
- the root helper. Static binaries;
+ the root helper, and the boot splash (gh0st boot). Static binaries;
  the Depends are the commands they run: nmcli, wpctl, pactl, pacat, rfkill,
  pkexec, vcgencmd, unix_chkpwd, passwd, iw, and systemd's systemctl,
  timedatectl and hostnamectl. Settings and Keyboard talk to bluetoothd

@@ -4,6 +4,7 @@
 
 use std::io;
 use std::os::fd::RawFd;
+use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Milliseconds on the monotonic clock.
@@ -329,9 +330,49 @@ pub fn pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
     })
 }
 
+/// Tells systemd a state change, such as `READY=1`, when it runs us as
+/// `Type=notify`. Dropped when nobody listens.
+pub fn notify(msg: &str) {
+    if let Some(p) = std::env::var_os("NOTIFY_SOCKET") {
+        let _ = notify_to(&p, msg);
+    }
+}
+
+/// `notify` to a given socket: a path, or `@name` for an abstract one.
+pub fn notify_to(socket: &std::ffi::OsStr, msg: &str) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::UnixDatagram;
+    let s = UnixDatagram::unbound()?;
+    match socket.as_bytes() {
+        #[cfg(target_os = "linux")]
+        [b'@', name @ ..] => {
+            use std::os::linux::net::SocketAddrExt;
+            let addr = std::os::unix::net::SocketAddr::from_abstract_name(name)?;
+            s.send_to_addr(msg.as_bytes(), &addr)?;
+        }
+        _ => {
+            s.send_to(msg.as_bytes(), Path::new(socket))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notify_reaches_the_socket() {
+        use std::os::unix::net::UnixDatagram;
+        let path = std::env::temp_dir().join(format!("gh0st-notify-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let rx = UnixDatagram::bind(&path).unwrap();
+        notify_to(path.as_os_str(), "READY=1").unwrap();
+        let mut buf = [0u8; 16];
+        let n = rx.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], b"READY=1");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn wait_times_out_at_the_deadline() {

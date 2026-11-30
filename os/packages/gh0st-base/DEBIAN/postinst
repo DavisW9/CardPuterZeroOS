@@ -25,6 +25,17 @@ if [ "$1" = configure ]; then
             rm -f "$c.new"
         fi
     fi
+    # /boot/firmware mounts on first use, as on a new image: mounted at
+    # boot it held every unit for 2.5 s. From the next boot.
+    f=/etc/fstab
+    if awk '$2 == "/boot/firmware" && $3 == "vfat" && $4 !~ /x-systemd\.automount/ {n++} END {exit !n}' "$f"; then
+        if awk '$2 == "/boot/firmware" && $3 == "vfat" { $4 = $4 ",x-systemd.automount" } { print }' "$f" >"$f.new" &&
+            [ -s "$f.new" ]; then
+            mv "$f.new" "$f"
+        else
+            rm -f "$f.new"
+        fi
+    fi
     # The data partition's grow unit is gone. Its card keeps the old
     # layout, and the enable link would point at nothing.
     rm -f /etc/systemd/system/local-fs.target.wants/gh0st-grow-data.service

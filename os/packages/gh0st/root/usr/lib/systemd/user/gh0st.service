@@ -11,9 +11,12 @@ ConditionUser=1000
 StartLimitIntervalSec=0
 
 [Service]
+# Ready at the first frame on the panel.
+Type=notify
 # No desktop session runs xdg-user-dirs-update, and stock apps save to
-# ~/Music, ~/Pictures and the rest.
-ExecStartPre=-/usr/bin/xdg-user-dirs-update
+# ~/Music, ~/Pictures and the rest. Only when its file is missing: cold at
+# boot it took 1.3 s before the shell could start.
+ExecStartPre=-/bin/sh -c 'test -s %h/.config/user-dirs.dirs || exec /usr/bin/xdg-user-dirs-update'
 ExecStart=/usr/bin/gh0st shell
 WorkingDirectory=/usr/share/APPLaunch
 # The shell gives each app a cgroup of its own, which names it to the

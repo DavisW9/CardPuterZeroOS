@@ -88,6 +88,34 @@ struct gh0st_fb_overlay {
 fbdev waits one jiffy (4 ms) after a write before it sends, not 50 ms. Stock apps get the faster
 path without changes.
 
+### Boot
+
+`gh0st boot` runs as `fb_load.service`, through gh0st's drop-in. It shows the mark with a moving
+bar until setup or the shell takes the panel.
+
+- It finds the panel's fbdev and DRM nodes through sysfs, with inotify on `/dev`. udev's
+  names for them (`/dev/fb_lcd`) come seconds later on a busy boot.
+- It writes the first frame into fbdev, then opens and closes the DRM node once. The close makes
+  the kernel restore fbdev's mode, which turns the pipe on, so the first send is the splash. No
+  other logo shows.
+- systemd hears ready once that frame is on the glass, or at 20 s with no panel. Setup and the
+  shell's session (`user@1000.service`) start after it.
+- After that it redraws only the bar, 25 frames a second. Each frame waits for the present ioctl
+  before it lets go of the lock.
+
+**Handoff.** Every `Framebuffer::open` holds a shared `flock` on the device. The splash takes it
+alone for each frame and shares it again after the present. A drawer's open waits out at most one
+frame, so its first write lands after the splash's last. The splash stops when:
+
+- its next frame finds the lock held;
+- inotify reports another open of `/dev/fb_lcd`;
+- SIGTERM;
+- 60 s pass. The bar then rests empty.
+
+Its last frame stays on the glass until the drawer's first full write. The unit stays active once
+it exits, so it runs once a boot. If `gh0st boot` crashes, the unit runs `fb_load` once so the
+panel still turns on.
+
 ## Reference
 
 ### Module parameters

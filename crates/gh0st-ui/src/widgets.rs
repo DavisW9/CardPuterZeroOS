@@ -1818,8 +1818,22 @@ pub fn progress(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: Option<u
         label,
         t.c.fg,
     );
-    let bar = Rect::new(r.x, line.bottom() + 3, r.w, 4);
-    c.round_rect(bar, 2, t.c.border);
+    let bar = Rect::new(r.x, line.bottom() + 3, r.w, t.m.progress_h);
+    progress_bar(c, t, bar, value, phase, t.c.accent);
+}
+
+/// The bar alone: filled to `value` percent, or with None a quarter-width
+/// segment at `phase` (0 left, 255 right), in `fill`.
+pub fn progress_bar(
+    c: &mut Canvas,
+    t: &Theme,
+    bar: Rect,
+    value: Option<u8>,
+    phase: u8,
+    fill: Color,
+) {
+    let r = bar.h / 2;
+    c.round_rect(bar, r, t.c.border);
     let part = match value {
         Some(v) => Rect::new(bar.x, bar.y, bar.w * v.min(100) as i32 / 100, bar.h),
         None => {
@@ -1828,7 +1842,39 @@ pub fn progress(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: Option<u
         }
     };
     if part.w > 0 {
-        c.round_rect(part, 2, t.c.accent);
+        c.round_rect(part, r, fill);
+    }
+}
+
+/// The boot splash, the whole screen: the mark and under it a bar, centred
+/// as one group. With a phase the bar moves; without it, it rests empty.
+/// Returns the bar, the only part that changes between frames.
+pub fn splash(c: &mut Canvas, t: &Theme, phase: Option<u8>) -> Rect {
+    let s = IconSize::Splash as i32;
+    let (w, h) = (c.width(), c.height());
+    let (top, bottom) = icon::icon(LOGO, IconSize::Splash).map_or((0, s), |m| m.ink_rows());
+    let group = bottom - top + t.m.splash_gap + t.m.progress_h;
+    let y = (h - group) / 2 - top;
+    let all = c.bounds();
+    c.fill(all, t.c.bg);
+    icon::draw(c, LOGO, IconSize::Splash, (w - s) / 2, y, t.c.fg);
+    let bw = t.m.splash_bar_w;
+    let bar = Rect::new(
+        (w - bw) / 2,
+        y + bottom + t.m.splash_gap,
+        bw,
+        t.m.progress_h,
+    );
+    splash_bar(c, t, bar, phase);
+    bar
+}
+
+/// Redraws only the splash's bar, for the next frame.
+pub fn splash_bar(c: &mut Canvas, t: &Theme, bar: Rect, phase: Option<u8>) {
+    c.fill(bar, t.c.bg);
+    match phase {
+        Some(p) => progress_bar(c, t, bar, None, p, t.c.fg),
+        None => c.round_rect(bar, bar.h / 2, t.c.border),
     }
 }
 

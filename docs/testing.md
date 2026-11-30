@@ -25,7 +25,7 @@ cargo test --workspace
 | Store mirror | `os/store/test_mirror.py` | CI's mirror of M5's catalog, from a fixture registry |
 | Sandbox | `crates/gh0st-core/tests/sandbox_run.rs` | an app in a real bwrap keeps its files and reaches no secret, start file, process or network; runs where bwrap and user namespaces work (CI sets the sysctl Ubuntu's AppArmor needs) |
 | Compat suites | `crates/gh0st-keyringd/tests/compat.sh`, `crates/gh0st-session/tests/compat.sh`, `crates/gh0st/tests/keyring_sim.sh` | real D-Bus clients against our session services on a private bus, and the shell with both daemons |
-| Device | `scripts/measure.sh` | PSS, wakeups and CPU at idle, before a release |
+| Device | `scripts/measure.sh` | PSS, wakeups and CPU at idle, before a release; `boot` gives the last boot, from the kernel to the shell's first frame |
 
 ## On a device
 

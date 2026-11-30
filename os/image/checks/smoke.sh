@@ -82,9 +82,8 @@ else
     printf 'ok    SSH off\n'
 fi
 expect "system reached multi-user" 'Reached target multi-user.target'
-# Failures QEMU causes are expected: no keyboard for gh0st and setup, no
-# panel for fb_load, which waits for it until its timeout. Any other failed
-# unit is not.
+# Failures QEMU causes are expected: no keyboard for gh0st and setup, and
+# no panel for the splash, which gives up. Any other failed unit is not.
 other=$(grep -E 'Failed to start|failed with result' "$s/journal.txt" | grep -vE '(gh0st|gh0st-setup|fb_load).service' | head -5)
 if [ -z "$other" ]; then printf 'ok    no failed units beyond what QEMU lacks\n'; else printf 'FAIL  failed units:\n%s\n' "$other"; fails=$((fails + 1)); fi
 echo
