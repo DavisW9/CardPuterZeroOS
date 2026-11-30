@@ -963,7 +963,9 @@ Terminus, the face both use: the cell's width and height, its baseline,
 the regular, bold and icon faces. `fit(w, h)` is the columns and rows that
 fit a rect, `cell(x, y, col, row)` a cell's rect, and `at(x, y, px, py)`
 the cell under a point, for a pointer press. A bigger screen fits more
-cells, never bigger ones.
+cells, never bigger ones. Text runs to the page's edge, so leave
+`theme().m.scrollbar_w` on the right for `widgets::scrollbar`, the scroll
+mark every list draws.
 
 Where text goes, draw the caret with `gfx::widgets::caret(c, t, x, top, h,
 typing)`: `theme().m.caret_w` wide, in the accent while keys type there and

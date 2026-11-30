@@ -232,7 +232,10 @@ pub struct Editor {
     numbers: bool,
     /// The undo state the file on disk has.
     saved: u64,
+    /// The page's rect and the scroll mark's room on its right, from the
+    /// theme on every event.
     area: Rect,
+    mark_w: i32,
     index: Option<Timer>,
     budget: u64,
     /// A find under way, and the text's version it searches.
@@ -346,8 +349,8 @@ impl Editor {
             size: 0,
             numbers: true,
             saved: 0,
-            // Set from the theme on start.
-            area: gh0st_app::Bars::top_only().content(&gh0st_app::gfx::Theme::default()),
+            area: Rect::default(),
+            mark_w: 0,
             index: None,
             budget: 1 << 20,
             finder: None,
@@ -1111,9 +1114,14 @@ impl Editor {
         n.ilog10() + 2
     }
 
+    /// Columns of text: the width less the line numbers and, on the
+    /// right, the scroll mark's room.
     fn cols(&self) -> u32 {
         let look = self.look();
-        let w = self.area.w - self.gutter_cells() as i32 * look.cw - theme::TEXT_GUTTER_GAP;
+        let w = self.area.w
+            - self.gutter_cells() as i32 * look.cw
+            - theme::TEXT_GUTTER_GAP
+            - self.mark_w;
         look.fit(w, look.ch).0 as u32
     }
 
@@ -1891,6 +1899,7 @@ impl Editor {
         }
         let t = *cx.theme();
         self.area = self.bars().content(&t);
+        self.mark_w = t.m.scrollbar_w;
         self.reveal();
         self.refresh();
         self.pair = self.find_pair();
@@ -2747,6 +2756,11 @@ impl Page for Editor {
         let d = &mut *d;
         if self.binary {
             draw_hex(ui, &t, area, look, &mut d.buf, self.top, self.cursor);
+            let rows = look.fit(area.w, area.h).1;
+            let per = self.hex_per() as usize;
+            let track = Rect::new(area.x, area.y, area.w - self.mark_w, rows as i32 * look.ch);
+            let len = d.buf.len() as usize;
+            widgets::scrollbar(ui.canvas(), &t, track, self.top as usize, rows * per, len);
             return;
         }
         let x0 = area.x
@@ -2772,11 +2786,14 @@ impl Page for Editor {
         let mut run = String::new();
         let mut r = 0usize;
         let mut line_no = first_line;
+        // Where the text on screen ends, for the scroll mark.
+        let mut shown_end = self.top;
         while r < rows {
             if start > len {
                 break;
             }
             let end = d.buf.line_end(start).unwrap_or(len);
+            shown_end = end;
             // Measured as `bounds` does, without a CR LF's CR.
             let cr = end > start && d.buf.bytes(end - 1..end).ok().as_deref() == Some(b"\r");
             let long = end - start - cr as u64 > LONG;
@@ -2973,6 +2990,11 @@ impl Page for Editor {
             }
             start = end + 1;
         }
+        // By bytes, not lines: until the index is done the line count is
+        // a guess.
+        let track = Rect::new(area.x, area.y, area.w - self.mark_w, rows as i32 * look.ch);
+        let shown = (shown_end - self.top) as usize;
+        widgets::scrollbar(c, &t, track, self.top as usize, shown, len as usize);
     }
 }
 

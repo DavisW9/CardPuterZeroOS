@@ -68,6 +68,11 @@ cargo run --release -p gh0st-text --example bench -- FILE   # timings
   new file asks for a name on its first save.
 - Files the shell hands over open the same way.
 
+## Scrolling
+
+The mark on the right edge is where the screen is in the file, by bytes:
+the line count is a guess until the index is done.
+
 ## Wrap
 
 Wrap long lines, in the menu, breaks a line into rows the screen's width;
