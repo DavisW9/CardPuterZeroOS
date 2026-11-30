@@ -465,10 +465,10 @@ impl crate::display::Display for Drm {
             .is_some_and(|fb| fb.overlay_set(slot, area, px, mask))
     }
 
-    fn overlay_clear(&mut self, slot: u8) {
-        if let Some(fb) = &mut self.overlay {
-            fb.overlay_clear(slot);
-        }
+    fn overlay_clear(&mut self, slot: u8) -> bool {
+        self.overlay
+            .as_mut()
+            .is_some_and(|fb| fb.overlay_clear(slot))
     }
 
     fn device(&self) -> String {

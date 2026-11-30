@@ -19,6 +19,11 @@ const GH0ST_FBIO_PRESENT: libc::c_ulong = 0x46C0;
 /// driver lays over every send. Stock fbdev answers ENOTTY.
 const GH0ST_FBIO_OVERLAY: libc::c_ulong = 0x4020_46C1;
 
+/// The driver's slot for the shell's mouse cursor, laid on last. It holds
+/// [`CURSOR_MAX_PX`] at most; a driver from before it answers EINVAL.
+pub const CURSOR_SLOT: u8 = 2;
+pub const CURSOR_MAX_PX: usize = 1024;
+
 /// `struct gh0st_fb_overlay` in the panel driver. w or h 0 clears the slot.
 #[repr(C)]
 struct OverlayArg {
@@ -290,10 +295,11 @@ impl Framebuffer {
     }
 
     /// Takes a slot off. Asked once even before a set, so a shell that
-    /// starts after a crash clears what it left.
-    pub fn overlay_clear(&mut self, slot: u8) {
+    /// starts after a crash clears what it left. False if the driver has
+    /// no such slot: a clear of [`CURSOR_SLOT`] tells whether it has one.
+    pub fn overlay_clear(&mut self, slot: u8) -> bool {
         if self.bpp != 16 || self.can_overlay == Some(false) {
-            return;
+            return false;
         }
         let arg = OverlayArg {
             slot: slot as u32,
@@ -305,7 +311,7 @@ impl Framebuffer {
             pixels: 0,
             mask: 0,
         };
-        self.overlay_ioctl(&arg);
+        self.overlay_ioctl(&arg)
     }
 
     fn overlay_ioctl(&mut self, arg: &OverlayArg) -> bool {

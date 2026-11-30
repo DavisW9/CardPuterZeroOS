@@ -173,13 +173,47 @@ pub fn soft(t: &Theme) -> Color {
 /// the title does not fit, the context goes first, then Bluetooth, then the
 /// title shortens; the clock and battery always stay.
 pub fn status_bar(c: &mut Canvas, t: &Theme, s: &Status) {
-    if !draw_status(c, t, s, s.bluetooth) {
-        draw_status(c, t, s, false);
+    if !draw_status(c, t, s, s.bluetooth, None) {
+        draw_status(c, t, s, false, None);
     }
 }
 
+/// What a pointer can press on the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarSpot {
+    /// Slot 0 is the mark or the page's icon; slot `n` the dock's `n`th
+    /// app.
+    Slot(usize),
+    /// The bell and its count.
+    Notices,
+}
+
+/// Where [`status_bar`] puts what a pointer can press, each the bar's
+/// full height, for `s` as it would draw it.
+pub fn status_spots(t: &Theme, s: &Status) -> Vec<(Rect, BarSpot)> {
+    let mut c = Canvas::new(t.m.width, t.m.bar_h);
+    let mut spots = Vec::new();
+    if !draw_status(&mut c, t, s, s.bluetooth, Some(&mut spots)) {
+        spots.clear();
+        draw_status(&mut c, t, s, false, Some(&mut spots));
+    }
+    spots
+}
+
 /// False when the title needs Bluetooth's room and `bluetooth` may give it.
-fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
+/// `spots` gets what a pointer can press.
+fn draw_status(
+    c: &mut Canvas,
+    t: &Theme,
+    s: &Status,
+    bluetooth: bool,
+    mut spots: Option<&mut Vec<(Rect, BarSpot)>>,
+) -> bool {
+    let mut spot = |x: i32, w: i32, what: BarSpot| {
+        if let Some(v) = spots.as_deref_mut() {
+            v.push((Rect::new(x, 0, w, t.m.bar_h), what));
+        }
+    };
     let r = Rect::new(0, 0, t.m.width, t.m.bar_h);
     c.clear(r, t.c.bg);
     let inner = Rect::new(t.m.pad, 0, r.w - 2 * t.m.pad, r.h - 1);
@@ -212,8 +246,10 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     }
     if s.notices > 0 {
         let n = Count::new(s.notices);
+        let right = x;
         x = text_right(c, t.f.small_bold, x, inner, n.as_str(), t.c.accent) - 13;
         icon::draw(c, "bell", IconSize::Tiny, x, inner.y + 2, t.c.accent);
+        spot(x, right - x, BarSpot::Notices);
         x -= 8;
     }
     if bluetooth {
@@ -260,6 +296,7 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     if home {
         front_mark(c, t, t.m.pad - side, t.m.slot_w);
     }
+    spot(t.m.pad - side, t.m.slot_w, BarSpot::Slot(0));
     // Ink to ink, the mark and every icon are the same distance apart.
     let mut sx = t.m.pad + logo + t.m.slot_gap + side;
 
@@ -271,6 +308,7 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     for (i, v) in s.dock.iter().take(shown).enumerate() {
         let r = Rect::new(sx, y, t.m.slot_w, t.m.slot_h);
         slot_visual(c, t, r, v);
+        spot(sx, t.m.slot_w, BarSpot::Slot(i + 1));
         if s.front == Some(i + 1) {
             front_mark(c, t, r.x, r.w);
         } else {
@@ -448,22 +486,29 @@ pub fn cursor_rect(x: i32, y: i32) -> Rect {
     Rect::new(x, y, w as i32, theme::CURSOR.len() as i32)
 }
 
-/// The cursor with its tip at `(x, y)`, clipped to the canvas.
-pub fn cursor(c: &mut Canvas, x: i32, y: i32) {
-    let b = c.bounds();
-    for (dy, row) in theme::CURSOR.iter().enumerate() {
-        for (dx, px) in row.bytes().enumerate() {
-            let (px_x, px_y) = (x + dx as i32, y + dy as i32);
-            let ink = match px {
-                b'#' => theme::CURSOR_EDGE,
-                b'.' => theme::CURSOR_FILL,
-                _ => continue,
+/// The cursor with its tip at `(x, y)`, as an overlay takes it: its rect
+/// inside `screen`, its pixels row by row, and a mask that is 1 where it
+/// shows. None if none of it is on the screen.
+pub fn cursor_image(x: i32, y: i32, screen: Rect) -> Option<(Rect, Vec<Color>, Vec<u8>)> {
+    let r = cursor_rect(x, y).intersect(&screen);
+    if r.w <= 0 || r.h <= 0 {
+        return None;
+    }
+    let n = (r.w * r.h) as usize;
+    let (mut px, mut mask) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for py in r.y..r.bottom() {
+        let row = theme::CURSOR[(py - y) as usize].as_bytes();
+        for qx in r.x..r.right() {
+            let (ink, on) = match row.get((qx - x) as usize) {
+                Some(b'#') => (theme::CURSOR_EDGE, 1),
+                Some(b'.') => (theme::CURSOR_FILL, 1),
+                _ => (0, 0),
             };
-            if b.contains(px_x, px_y) {
-                c.set(px_x, px_y, ink);
-            }
+            px.push(ink);
+            mask.push(on);
         }
     }
+    Some((r, px, mask))
 }
 
 /// Four rising bars, `level` of them lit, bottom at `y + h`.
@@ -2349,6 +2394,65 @@ mod tests {
         };
         status_bar(&mut c, t, &s);
         c
+    }
+
+    #[test]
+    fn the_bars_spots_are_where_it_draws_them() {
+        let t = Theme::new(PALETTES[0]);
+        let dock = [
+            Visual::System { icon: "settings" },
+            Visual::System { icon: "folder" },
+        ];
+        let s = Status {
+            dock: &dock,
+            front: Some(0),
+            icon: "",
+            title: "",
+            context: "",
+            tabs: &[],
+            front_tab: 0,
+            item: None,
+            clock: "12:00",
+            battery: None,
+            net: Net::None,
+            bluetooth: false,
+            notices: 3,
+        };
+        let spots = status_spots(&t, &s);
+        let kinds: Vec<BarSpot> = spots.iter().map(|s| s.1).collect();
+        assert_eq!(
+            kinds,
+            [
+                BarSpot::Notices,
+                BarSpot::Slot(0),
+                BarSpot::Slot(1),
+                BarSpot::Slot(2)
+            ]
+        );
+        let mut c = Canvas::new(t.m.width, t.m.bar_h);
+        status_bar(&mut c, &t, &s);
+        for (r, what) in &spots {
+            assert_eq!((r.y, r.h), (0, t.m.bar_h), "{what:?}");
+            let inked = (r.x..r.right()).any(|x| (0..r.h).any(|y| c.get(x, y) != t.c.bg));
+            assert!(inked, "{what:?} at {r:?} covers what it names");
+        }
+        // Left to right, apart.
+        let slots: Vec<Rect> = spots.iter().skip(1).map(|s| s.0).collect();
+        assert!(slots.windows(2).all(|w| w[0].right() <= w[1].x));
+    }
+
+    #[test]
+    fn the_cursor_image_is_clipped_and_masked() {
+        let screen = Rect::new(0, 0, 320, 170);
+        let (r, px, mask) = cursor_image(10, 20, screen).unwrap();
+        assert_eq!(r, cursor_rect(10, 20));
+        assert_eq!((px.len(), mask.len()), ((r.w * r.h) as usize, px.len()));
+        assert_eq!((mask[0], px[0]), (1, theme::CURSOR_EDGE), "the tip");
+        assert_eq!(mask[1], 0, "beside the tip is see-through");
+        assert!(r.w * r.h <= crate::fb::CURSOR_MAX_PX as i32);
+        let (r, ..) = cursor_image(318, 165, screen).unwrap();
+        assert_eq!((r.right(), r.bottom()), (320, 170), "cut at the edges");
+        assert!(cursor_image(400, 20, screen).is_none());
     }
 
     #[test]
