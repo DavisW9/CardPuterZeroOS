@@ -846,6 +846,7 @@ margins, fonts and colours:
 | Call | Draws |
 |---|---|
 | `heading`, `text`, `note` | A title line, body text, smaller grey text. Text wraps |
+| `styled` | Text in a face, colour and leading of the page's own, wrapped: a page with a voice, as setup's training |
 | `header` | A bold title, with an app's picture and a line beside it, a tag or keys on its right, and tags under it: `Header::new(name).picture(v).meta(line).tag("Installed", Tone::Ok)`. A key with a command runs it on a pointer press |
 | `section`, `readout` | A small accent label, then label and value pairs |
 | `list`, `field` | A list or a text field, as above |
@@ -870,7 +871,7 @@ Calls stack down the page. To place things otherwise:
 Text wraps with `gh0st_app::gfx::text::wrap`, the same wrap `ui.text` uses.
 
 For anything else, draw pixels yourself. `ui.area()` is the page's rect in
-screen coordinates, `ui.canvas()` is clipped to it, and `ui.theme()` has the
+screen coordinates, `ui.column()` where text starts and how wide it wraps, `ui.canvas()` is clipped to it, and `ui.theme()` has the
 palette and fonts. `gh0st_app::gfx` has the canvas, colours, fonts and icons:
 
 ```rust

@@ -317,6 +317,48 @@ pub struct Metrics {
     /// A video's progress line over the buttons, and its room to them.
     pub track_h: i32,
     pub track_lift: i32,
+    /// Setup's training, a game drawn on the design system.
+    pub lesson: Lesson,
+}
+
+/// Setup's training: its text, and the pieces of its games.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lesson {
+    /// The leading of its small text and of its body text.
+    pub small_h: i32,
+    pub text_h: i32,
+    /// The space under the text: over the word to type, the board and the
+    /// rows.
+    pub word_gap: i32,
+    pub board_gap: i32,
+    pub rows_gap: i32,
+    /// The caret after what is typed: its gap, width, and how far it
+    /// stands over and under the capitals.
+    pub caret_gap: i32,
+    pub caret_w: i32,
+    pub caret_above: i32,
+    pub caret_below: i32,
+    /// The moving lesson's board: in from the margin, a square's pitch,
+    /// the space round each square and its corners, the ring's and the
+    /// dot's radius, and the gap to the legend of keys beside it, whose
+    /// key column is `legend_key_w`.
+    pub board_in: i32,
+    pub cell: i32,
+    pub cell_pad: i32,
+    pub cell_r: i32,
+    pub ring_r: i32,
+    pub dot_r: i32,
+    pub legend_gap: i32,
+    pub legend_key_w: i32,
+    /// The bars lesson's callouts up to the top bar: how far in from the
+    /// left and the right, how long, their labels' top and height, and the
+    /// height of the whole, which the text follows.
+    pub callout_in: i32,
+    pub callout_end: i32,
+    pub callout_len: i32,
+    pub callout_label_y: i32,
+    pub callout_label_h: i32,
+    pub callout_h: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -1213,6 +1255,31 @@ pub const CARDPUTER: Metrics = Metrics {
     map_h: 30,
     track_h: 3,
     track_lift: 6,
+    lesson: Lesson {
+        small_h: 15,
+        text_h: 18,
+        word_gap: 10,
+        board_gap: 4,
+        rows_gap: 2,
+        caret_gap: 1,
+        caret_w: 2,
+        caret_above: 2,
+        caret_below: 4,
+        board_in: 4,
+        cell: 20,
+        cell_pad: 2,
+        cell_r: 3,
+        ring_r: 7,
+        dot_r: 5,
+        legend_gap: 1,
+        legend_key_w: 22,
+        callout_in: 10,
+        callout_end: 30,
+        callout_len: 7,
+        callout_label_y: 6,
+        callout_label_h: 14,
+        callout_h: 28,
+    },
 };
 
 /// Which of the six tints a common icon takes. The order of Settings' first

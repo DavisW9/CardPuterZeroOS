@@ -103,6 +103,18 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// Text in face `f` and `color`, its lines `h` apart, wrapped to the
+    /// width: for a page with a voice of its own, as setup's training.
+    pub fn styled(&mut self, s: &str, f: Font, h: i32, color: Color) {
+        self.wrapped(f, h, s, color);
+    }
+
+    /// The text column: where text starts, and how wide it wraps. For what
+    /// a page draws by hand in line with its text.
+    pub fn column(&self) -> (i32, i32) {
+        self.inner()
+    }
+
     /// Secondary text, smaller and softer, wrapped.
     pub fn note(&mut self, s: &str) {
         let t = self.t;
