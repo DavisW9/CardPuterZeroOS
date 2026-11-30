@@ -191,6 +191,18 @@ fn sandboxed(
     sandbox::argv_with(&host, grants, app.id, &user, inner, &extra)
 }
 
+/// What a device app on the TV gets beyond the shell's env.
+fn panel_env(stem: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("PULSE_PROP", format!("gh0st.app={stem}")),
+        // No keys sit under a window: chips say which is theirs.
+        ("GH0ST_KEYS", "apart".to_string()),
+        // Sway owns the mouse here. Outside a sandbox the app would see it
+        // in /dev/input and read it as well.
+        (gh0st_core::pointer::ENV, String::new()),
+    ]
+}
+
 /// The user's switches for a TV app, by its desktop id, else everything on.
 pub fn grants_for(c: &gh0st_core::config::Config, id: &str) -> sandbox::Grants {
     let file = format!("{id}.desktop");
@@ -1016,11 +1028,7 @@ impl Tv for Real {
         };
         let extra = child::Extra {
             cgroup: cgroup.as_deref(),
-            env: vec![
-                ("PULSE_PROP", format!("gh0st.app={stem}")),
-                // No keys sit under a window: chips say which is theirs.
-                ("GH0ST_KEYS", "apart".to_string()),
-            ],
+            env: panel_env(&stem),
             keep_fd: None,
             // Killed outright, the Desktop can't end its device apps: the
             // kernel does.
@@ -1282,6 +1290,13 @@ impl Tv for Real {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_app_on_the_tv_reads_no_mouse() {
+        let env = panel_env("gh0st-text");
+        assert!(env.contains(&(gh0st_core::pointer::ENV, String::new())));
+        assert!(env.contains(&("GH0ST_KEYS", "apart".into())));
+    }
 
     #[test]
     fn windows_on_the_tv_get_no_display_or_uinput() {

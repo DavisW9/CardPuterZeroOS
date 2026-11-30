@@ -108,6 +108,7 @@ An entry without a field code opens no files.
   | `CAMERA_APP_KEYBOARD_GRAB` | `false`: the stock camera grabs the keyboard otherwise |
   | `GH0ST_SHELL_FD` | The app's end of the shell link (Shell link) |
   | `PULSE_PROP` | `gh0st.app=<desktop file stem>`, which names the app's sound streams |
+  | `GH0ST_POINTER_DEVICE` | Set by the Desktop on the TV, empty: an SDK app reads no mouse there, as sway owns it. Unset, it reads every pointer in `/dev/input`; a path, that one alone |
 
 - The shell never grabs the keyboard while the app is in front. The app reads
   it directly. An app must not grab it either, or Fn+K, ESC held, the volume
