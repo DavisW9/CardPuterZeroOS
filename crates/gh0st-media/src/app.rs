@@ -123,6 +123,9 @@ struct Playback {
     id: u32,
     path: PathBuf,
     bar: SeekBar,
+    /// Where a drag on the bar is: the bar shows it, and the helper seeks
+    /// there once, on the release.
+    drag_ms: Option<u64>,
     state: PlayState,
     speed: usize,
     /// A set, waiting for B.
@@ -698,6 +701,7 @@ impl Media {
             id,
             path,
             bar: SeekBar::default(),
+            drag_ms: None,
             state: PlayState::Playing,
             speed: 2,
             mark: None,
@@ -782,17 +786,23 @@ impl Media {
         self.send(&Cmd::Seek(at));
     }
 
-    /// Goes to `frac` of the way through, where a pointer pressed the bar.
-    fn seek_to(&mut self, frac: f32) {
+    /// Goes to `at`, where a drag on the bar was let go.
+    fn seek_to(&mut self, at: u64) {
         let Some(p) = &mut self.play else {
             return;
         };
-        if p.bar.dur_ms == 0 {
-            return;
-        }
-        p.bar.pos_ms = (p.bar.dur_ms as f32 * frac) as u64;
+        p.bar.pos_ms = at.min(p.bar.dur_ms);
         let at = p.bar.pos_ms;
         self.send(&Cmd::Seek(at));
+    }
+
+    /// The bar as it shows: at the drag while there is one.
+    fn shown_bar(p: &Playback) -> SeekBar {
+        let mut bar = p.bar;
+        if let Some(at) = p.drag_ms {
+            bar.pos_ms = at;
+        }
+        bar
     }
 
     /// The file on screen or playing.
@@ -1556,7 +1566,7 @@ impl Media {
                 v = v.mark(name, Target::Command(PLAY));
             }
             if let Some(p) = &self.play {
-                v = v.seek(p.bar, SEEK);
+                v = v.seek(Self::shown_bar(p), SEEK);
             }
         }
         ui.viewer(&v);
@@ -1656,7 +1666,7 @@ impl Media {
         );
         if let Some(p) = &self.play {
             let bar = Rect::new(x, cover.bottom() - SeekBar::height_in(&t), w, line);
-            p.bar.draw_in(c, &t, bar);
+            Self::shown_bar(p).draw_in(c, &t, bar);
             if p.bar.dur_ms > 0 {
                 ui.hit(p.bar.spot_in(&t, bar), Target::Raw(SEEK));
             }
@@ -1866,6 +1876,10 @@ impl Page for Media {
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
+        // A pause ends a drag on the bar with no release: it seeks nowhere.
+        if let Some(p) = self.play.as_mut().filter(|_| !front) {
+            p.drag_ms = None;
+        }
         self.now_playing(cx);
         if front {
             // A moving picture paused as the app left goes on.
@@ -2069,12 +2083,33 @@ impl Page for Media {
         }
     }
 
+    /// The seek bar follows a drag, and the helper seeks once, on the
+    /// release: one seek a drag, not one a mouse report.
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
-        if e.kind != PointerKind::Press || e.target != Some(Target::Raw(SEEK)) {
+        let on_bar = e.target == Some(Target::Raw(SEEK));
+        let Some(p) = self.play.as_mut() else {
             return false;
+        };
+        // A drag whose release went elsewhere, under the menu, ends here.
+        if e.kind == PointerKind::Press {
+            p.drag_ms = None;
         }
-        self.seek_to(e.fraction());
-        true
+        match e.kind {
+            PointerKind::Press | PointerKind::Move if on_bar && p.bar.dur_ms > 0 => {
+                p.drag_ms = Some((p.bar.dur_ms as f32 * e.fraction()) as u64);
+                true
+            }
+            // The release lands wherever the pointer is: it ends the drag
+            // on or off the bar.
+            PointerKind::Release => match p.drag_ms.take() {
+                Some(at) => {
+                    self.seek_to(at);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
     }
 
     fn commands(&self, c: &mut Commands) {

@@ -59,8 +59,9 @@ draws each into `mockups/media`.
   a folder opens.
 - A pointer: a press on a tile selects it and the release opens it. On a
   picture or a video, either half goes to the one before or after, as Left
-  and Right. The play mark plays and pauses. A press on the seek bar, over
-  a video or on a song's page, goes to that place.
+  and Right. The play mark plays and pauses. On the seek bar, over a
+  video or on a song's page, the bar follows a press and a drag, and the
+  release goes there: one seek for the drag.
 - Any screen. Tiles keep their size, so a bigger screen shows more of
   them; pictures, videos and covers are asked of the helper at the
   screen's size. Where there is room, the grid shows the selected file's

@@ -542,6 +542,31 @@ fn a_press_on_either_half_of_a_shot_steps_and_on_the_bar_seeks() {
 }
 
 #[test]
+fn the_light_slider_follows_a_drag() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "slider-drag");
+    drv.keys("7").pump(100);
+    let r = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the light's slider takes a pointer");
+    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
+    drv.press(r.x + r.w / 2, y).pump(100);
+    assert_ne!(drv.frame().get(end, y), accent);
+    drv.move_to(r.right() + 30, y).pump(100);
+    assert_eq!(
+        drv.frame().get(end, y),
+        accent,
+        "past the end it stops there"
+    );
+    drv.release(r.right() + 30, y).pump(100);
+    assert_eq!(drv.frame().get(end, y), accent);
+}
+
+#[test]
 fn a_press_on_the_light_slider_sets_the_light() {
     let _one = serial();
     let (mut drv, _d) = start(Source::Fake { camera: true }, "slider");

@@ -143,6 +143,36 @@ fn a_press_on_the_seek_bar_goes_to_that_place() {
     assert_eq!(d.frame().get(x, y), accent, "it went four fifths in");
 }
 
+#[test]
+fn a_drag_on_the_seek_bar_shows_where_it_goes_and_seeks_on_the_release() {
+    let h = home("drag", 0);
+    let film = h.join("Pictures/walk.mp4");
+    std::fs::write(&film, b"x").unwrap();
+    let mut d = Driver::new(Media::with(Source::Fake, h, Some(film)));
+    d.pump(300);
+    d.frame();
+    step(&mut d, "enter");
+    let bar = d
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the bar takes a pointer");
+    let accent = MINT.accent;
+    let (x, y) = (bar.x + bar.w * 3 / 4, bar.y + bar.h / 2);
+    d.press(bar.x + 1, y)
+        .move_to(bar.x + bar.w * 4 / 5, y)
+        .pump(100);
+    assert_eq!(d.frame().get(x, y), accent, "the bar follows the drag");
+    // A pause cuts it short: back where it plays, no seek.
+    d.pause().resume().pump(100);
+    assert_ne!(d.frame().get(x, y), accent, "a cut drag seeks nowhere");
+    // Let go off the bar, it still seeks where the drag was.
+    d.press(bar.x + 1, y).move_to(bar.x + bar.w * 4 / 5, y);
+    d.release(bar.x + bar.w * 4 / 5, 0).pump(100);
+    assert_eq!(d.frame().get(x, y), accent, "it went four fifths in");
+}
+
 /// Where the screen has room, the grid shows the selected file's date and
 /// size under it.
 #[test]

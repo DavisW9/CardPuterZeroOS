@@ -180,6 +180,9 @@ struct Rec {
 struct Playback {
     pos_ms: u64,
     dur_ms: u64,
+    /// Where a drag on the bar is: the bar shows it, and the helper seeks
+    /// there once, on the release.
+    drag_ms: Option<u64>,
     state: Playing,
 }
 
@@ -770,6 +773,7 @@ impl Camera {
                 self.play = Some(Playback {
                     pos_ms: 0,
                     dur_ms: 0,
+                    drag_ms: None,
                     state: Playing::Playing,
                 });
             }
@@ -808,15 +812,12 @@ impl Camera {
         self.send(Cmd::Set("ev".into(), EVS[self.ev].0.to_string()));
     }
 
-    /// Goes to `frac` of the way through, where a pointer pressed the bar.
-    fn seek_to(&mut self, frac: f32) {
+    /// Goes to `at`, where a drag on the bar was let go.
+    fn seek_to(&mut self, at: u64) {
         let Some(p) = &mut self.play else {
             return;
         };
-        if p.dur_ms == 0 {
-            return;
-        }
-        p.pos_ms = (p.dur_ms as f32 * frac) as u64;
+        p.pos_ms = at.min(p.dur_ms);
         let at = p.pos_ms;
         self.send(Cmd::PlaySeek(at));
     }
@@ -1286,7 +1287,7 @@ impl Camera {
             }
             if let Some(p) = &self.play {
                 let bar = SeekBar {
-                    pos_ms: p.pos_ms,
+                    pos_ms: p.drag_ms.unwrap_or(p.pos_ms),
                     dur_ms: p.dur_ms,
                     repeat: None,
                 };
@@ -1540,21 +1541,42 @@ impl Page for Camera {
         }
     }
 
+    /// The light's slider follows a drag, and the helper hears each new
+    /// stop. The seek bar follows one too, and the helper seeks once, on
+    /// the release: one seek a drag, not one a mouse report.
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
-        if e.kind != PointerKind::Press {
-            return false;
+        let held = matches!(e.kind, PointerKind::Press | PointerKind::Move);
+        // A drag whose release went elsewhere, under the menu, ends here.
+        if let Some(p) = self.play.as_mut().filter(|_| e.kind == PointerKind::Press) {
+            p.drag_ms = None;
         }
-        match e.target {
-            Some(Target::Raw(SEEK)) => self.seek_to(e.fraction()),
-            Some(Target::Raw(EV_SLIDER)) => {
+        match (e.kind, e.target) {
+            (_, Some(Target::Raw(EV_SLIDER))) if held => {
                 let mut ev = self.ev_slider();
-                if ev.point(e) {
+                let moved = ev.point(e);
+                if moved {
                     self.set_ev(ev.at());
                 }
+                e.kind == PointerKind::Press || moved
             }
-            _ => return false,
+            (_, Some(Target::Raw(SEEK))) if held => {
+                let Some(p) = self.play.as_mut().filter(|p| p.dur_ms > 0) else {
+                    return false;
+                };
+                p.drag_ms = Some((p.dur_ms as f32 * e.fraction()) as u64);
+                true
+            }
+            // The release lands wherever the pointer is: it ends the drag
+            // on or off the bar.
+            (PointerKind::Release, _) => match self.play.as_mut().and_then(|p| p.drag_ms.take()) {
+                Some(at) => {
+                    self.seek_to(at);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
         }
-        true
     }
 
     fn commands(&self, c: &mut Commands) {
