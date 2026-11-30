@@ -237,7 +237,7 @@ impl<'a> Ui<'a> {
             let whole = Rect::new(x, y, kw, t.m.pill_h);
             match k.command {
                 Some(id) => self.hit(whole, Target::Command(id)),
-                None => mark_key(self.hits, t, whole.intersect(&self.area), k.key),
+                None => mark_key(self.hits, t, whole, self.area, k.key),
             }
             x += kw + widgets::KEY_ROW_GAP;
         }
@@ -248,8 +248,8 @@ impl<'a> Ui<'a> {
     /// each names one. Returns where they end.
     pub fn pills(&mut self, x: i32, y: i32, keys: &str) -> i32 {
         let end = widgets::pills(self.c, self.t, x, y, keys, widgets::Pill::Normal);
-        let r = Rect::new(x, y, end - x, self.t.m.pill_h).intersect(&self.area);
-        mark_key(self.hits, self.t, r, keys);
+        let r = Rect::new(x, y, end - x, self.t.m.pill_h);
+        mark_key(self.hits, self.t, r, self.area, keys);
         end
     }
 
@@ -614,12 +614,13 @@ impl<'a> Ui<'a> {
 }
 
 /// Marks a printed key at `r`, its pills from `r.x` and maybe a label
-/// after: the whole as the key it names, or each pill as its own key when
-/// all do. All or none: in `Fn h` the h alone is another key. A bar draws
-/// keys outside the page, so this takes the map, not a [`Ui`].
-pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, key: &str) {
+/// after, within `clip`: the whole as the key it names, or each pill as
+/// its own key when all do. All or none: in `Fn h` the h alone is another
+/// key. A bar draws keys outside the page, so this takes the map, not a
+/// [`Ui`].
+pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, clip: Rect, key: &str) {
     if let Some(code) = crate::command::printed(key) {
-        return hits.add(r, Target::Key(code));
+        return hits.add(r.intersect(&clip), Target::Key(code));
     }
     let pills = key.split(' ').filter(|p| !p.is_empty());
     if !pills.clone().all(|p| crate::command::printed(p).is_some()) {
@@ -629,8 +630,8 @@ pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, key: &str) {
     for p in pills {
         let pw = widgets::pills_w(t, p);
         if let Some(code) = crate::command::printed(p) {
-            let pill = Rect::new(px, r.y, pw, t.m.pill_h).intersect(&r);
-            hits.add(pill, Target::Key(code));
+            let pill = Rect::new(px, r.y, pw, t.m.pill_h);
+            hits.add(pill.intersect(&r).intersect(&clip), Target::Key(code));
         }
         px += pw + widgets::PILL_GAP;
     }

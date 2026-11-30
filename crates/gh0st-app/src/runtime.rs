@@ -1906,8 +1906,9 @@ impl Runtime {
                     });
                 }
                 let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
                 widgets::find_bar(&mut self.canvas, &t, q, &keys, &mut |r, k| {
-                    crate::ui::mark_key(hits, &t, r, k)
+                    crate::ui::mark_key(hits, &t, r, screen, k)
                 });
             }
             // A mode with no chips, such as moving a row, explains its keys.
@@ -1938,8 +1939,9 @@ impl Runtime {
                     label: "help",
                 };
                 let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
                 widgets::hint_bar_marked(&mut self.canvas, &t, &h, Some(help), &mut |r, k| {
-                    crate::ui::mark_key(hits, &t, r, k)
+                    crate::ui::mark_key(hits, &t, r, screen, k)
                 });
             }
             Overlay::None => {
