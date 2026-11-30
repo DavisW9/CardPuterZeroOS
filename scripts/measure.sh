@@ -6,6 +6,7 @@
 #   GH0ST_HOST=pi@cardputer.local scripts/measure.sh system     # the whole OS
 #   GH0ST_HOST=pi@cardputer.local scripts/measure.sh "gh0st keyring"
 #   GH0ST_HOST=pi@cardputer.local scripts/measure.sh "gh0st session"
+#   GH0ST_HOST=pi@cardputer.local scripts/measure.sh boot       # the last boot
 # The keyring can't be traced or dumped, so its /proc files are root's: the
 # script reads them through sudo -n when it must.
 set -euo pipefail
@@ -13,6 +14,42 @@ set -euo pipefail
 host=${GH0ST_HOST:?set GH0ST_HOST}
 name=${1:?process name, for example gh0st or M5CardputerZero-APPLaunch, or system}
 secs=${2:-60}
+
+if [ "$name" = boot ]; then
+    # Read only. Seconds since the kernel started, from systemd's monotonic
+    # timestamps, so it works with the journal off. The firmware's time
+    # before the kernel doesn't show here.
+    ssh "$host" bash -s <<'REMOTE'
+at() {
+    v=$(systemctl $3 show -p "$2" --value "$1" 2>/dev/null)
+    if [ -n "$v" ] && [ "$v" != 0 ]; then awk -v u="$v" 'BEGIN {printf "%6.2f s", u / 1e6}'; else printf '     -'; fi
+}
+row() { printf '%-30s %s\n' "$1" "$2"; }
+echo "== $(systemd-analyze 2>/dev/null | head -1)"
+panel=$( { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; } |
+    awk -F'[][]' '/Initialized panel-mipi-dbi/ {printf "%6.2f s", $2; exit}')
+row "panel DRM device"             "${panel:-     - (dmesg needs root)}"
+row "splash start"                 "$(at fb_load.service ExecMainStartTimestampMonotonic)"
+row "splash on the glass"          "$(at fb_load.service ActiveEnterTimestampMonotonic)"
+row "splash exit"                  "$(at fb_load.service ExecMainExitTimestampMonotonic)"
+row "NetworkManager start"         "$(at NetworkManager.service InactiveExitTimestampMonotonic)"
+row "NetworkManager ready"         "$(at NetworkManager.service ActiveEnterTimestampMonotonic)"
+row "network.target"               "$(at network.target ActiveEnterTimestampMonotonic)"
+row "systemd-user-sessions"        "$(at systemd-user-sessions.service ActiveEnterTimestampMonotonic)"
+row "user@1000 start"              "$(at user@1000.service InactiveExitTimestampMonotonic)"
+row "user@1000 ready"              "$(at user@1000.service ActiveEnterTimestampMonotonic)"
+row "setup start"                  "$(at gh0st-setup.service ExecMainStartTimestampMonotonic)"
+row "shell start"                  "$(at gh0st.service ExecMainStartTimestampMonotonic --user)"
+row "shell first frame"            "$(at gh0st.service ActiveEnterTimestampMonotonic --user)"
+echo "== critical chain to the shell's session"
+systemd-analyze critical-chain --no-pager user@1000.service 2>/dev/null | tail -n +3
+echo "== slowest system units"
+systemd-analyze blame --no-pager 2>/dev/null | head -15
+echo "== slowest user units"
+systemd-analyze --user blame --no-pager 2>/dev/null | head -8
+REMOTE
+    exit 0
+fi
 
 if [ "$name" = system ]; then
     # Read only: nothing here changes the system being measured. Root reads
