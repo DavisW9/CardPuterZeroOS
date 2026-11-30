@@ -159,17 +159,17 @@ installed.
 | `gh0st-base` | Config only: apt sources and deny pins, dpkg excludes, unit presets, journald off, zram, sysctl, rfkill default, `/tmp` cap, the first-boot grow, udev rules in place of `raspberrypi-sys-mods`, NetworkManager privacy defaults, PipeWire realtime limits without rtkit, Bluetooth audio without a logind seat, the default volume, ALSA's mixer restore masked, the one-time migrations |
 | `gh0st-kernel` | Exact-version Depends on the kernel, drivers and firmware, so they move together |
 | `gh0st-no-initramfs` | Provides `linux-initramfs-tool`: the kernel has ext4 and the SD driver built in |
-| `gh0st-panel-modules` | The 15 M5 drivers and our panel driver, overlays, udev rules, firmware files, keymap, `fb_load` |
-| `gh0st`, `gh0st-term` | Our binaries, `.desktop` files, polkit files, the `gh0st.service` user unit, `gh0st-setup.service` |
+| `gh0st-panel-modules` | The 15 M5 drivers and our panel driver, overlays, udev rules, firmware files, keymap, `fb_load` (the fallback if the splash fails) |
+| `gh0st`, `gh0st-term` | Our binaries, `.desktop` files, polkit files, the `gh0st.service` user unit, `gh0st-setup.service`, the boot splash's drop-in for `fb_load.service` |
 | `gh0st-camera` | Camera and its libcamera helper, `gh0st-camd`, built against the pinned libcamera |
 | `gh0st-media` | Media and its decoding helper, `gh0st-mediad` |
 | `gh0st-wifi` | The built-in Wi-Fi chip's boot retry (a udev rule binds it again when its firmware load fails), and firmware for USB adapters with monitor mode, from Raspberry Pi's `firmware-atheros`, `firmware-mediatek` and `firmware-realtek` |
 
 **Services.** System: NetworkManager and its on-demand dispatcher,
-timesyncd, bluetoothd, `fb_load` (a oneshot, so setup draws after the logo),
-the first-boot grow and first-boot setup while its marker exists. sshd
-starts only once the user turns SSH on. User: gh0st, and
-PipeWire's sockets. One timer, the daily update check
+timesyncd, bluetoothd, `fb_load` running the boot splash (setup and the
+shell's session start once it is up), the first-boot grow and first-boot
+setup while its marker exists. sshd starts only once the user turns SSH on.
+User: gh0st, and PipeWire's sockets. One timer, the daily update check
 (`gh0st-update-daily.timer`, off from Settings); the tmpfiles timer is
 masked, `/tmp` is a tmpfs. `units-*.expected` in each variant is the list the checks hold it to.
 
@@ -192,7 +192,7 @@ kernel pointers are root-only, and core dumps go nowhere. The hostname is
   CM0's firmware, kernel and dtb, and all overlays. Our four overlays are
   copied in by `gh0st-panel-modules`.
 - Stock Raspberry Pi firmware, not M5's custom `start.elf` with its LCD
-  splash. `fb_load` draws the logo once the kernel is up.
+  splash. `gh0st boot` turns the panel on with ours once the kernel is up.
 - `config.txt` is the stock one minus the Pi 4/5 sections, `auto_initramfs`
   and the splash. `gpu_mem=64` stays first, where Settings edits it.
 - Under KMS the GPU and the camera draw from the 64 MB CMA pool
@@ -276,8 +276,8 @@ writes, which a real card finishes in seconds. It checks: root mounted without a
 initramfs, root and its filesystem grown once (the stamp is written),
 `/home` bind-mounted, no ext4 errors and no emergency mode, zram on, setup started, no user
 session, SSH off, multi-user reached, and no failed unit but setup and
-gh0st (no keyboard) and `fb_load` (no panel). SSH host keys made on first
-start is a device test.
+gh0st (no keyboard). With no panel the splash gives up and exits cleanly.
+SSH host keys made on first start is a device test.
 
 ## Changing things
 

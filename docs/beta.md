@@ -40,7 +40,7 @@ scripts/flash.sh gh0st-release-DATE.img.xz /dev/diskN
 
 ## First boot
 
-Put the card in and power on. The M5Stack logo shows, then setup, within
+Put the card in and power on. The Gh0st OS mark shows, then setup, within
 about 15 seconds. On the first boot the device grows its one partition to
 fill the card. Cards flashed with an early alpha keep a separate home
 partition: reflash to get the space (back up your home folder first).

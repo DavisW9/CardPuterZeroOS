@@ -275,6 +275,11 @@ pub struct Metrics {
     /// A video's progress line over the buttons, and its room to them.
     pub track_h: i32,
     pub track_lift: i32,
+    /// A progress bar's height.
+    pub progress_h: i32,
+    /// The boot splash: the mark, this gap, then a bar this wide.
+    pub splash_gap: i32,
+    pub splash_bar_w: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -1109,6 +1114,9 @@ pub const CARDPUTER: Metrics = Metrics {
     map_h: 30,
     track_h: 3,
     track_lift: 6,
+    progress_h: 4,
+    splash_gap: 20,
+    splash_bar_w: 96,
 };
 
 /// Which of the six tints a common icon takes. The order of Settings' first

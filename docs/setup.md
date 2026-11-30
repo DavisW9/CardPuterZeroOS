@@ -253,8 +253,8 @@ has the screen; `apps.md`, Pausing, has what happens to the app in front.
 - One image, no dev variant: a device under test runs setup too.
 - A cable connects on its own: NetworkManager makes the wired profile. The privacy
   defaults (a stable address, no hostname sent, no connectivity check) cover it.
-- `fb_load.service` is `Type=oneshot` with a 10 s timeout, so the logo is done before
-  setup draws.
+- `fb_load.service` runs the boot splash. It is ready once the splash is on the glass, and
+  setup starts then. The splash stops when setup opens the panel (docs/panel-driver.md, Boot).
 - `exec.list` adds `useradd`, `usermod` and `chpasswd`.
 
 ## Tests
@@ -273,7 +273,7 @@ has the screen; `apps.md`, Pausing, has what happens to the app in front.
   step.
 - The image's checks: the marker, no UID 1000, the unit enabled; the QEMU smoke test sees
   setup start and no `user@1000`.
-- On the device, from a fresh flash: setup after the logo; no traffic before step 4, Network; the
+- On the device, from a fresh flash: setup after the splash; no traffic before step 4, Network; the
   chosen Wi-Fi address policy on join; the shell as the new user with sound; a power cut at
   each step resumes; SSH with the new password once turned on; the lock screen with and
   without **Unlock with password**.

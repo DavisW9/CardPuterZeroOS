@@ -1,4 +1,5 @@
-# Set up the panel, show the ghost, then hand it to Gh0st OS.
+# The boot logo on the LCD, from M5's st7789v driver repo. It draws once and
+# exits: gh0st takes the panel next.
 [Unit]
 Description=Boot logo on the CardputerZero LCD
 DefaultDependencies=no
@@ -6,12 +7,13 @@ After=systemd-udev-trigger.service systemd-udevd.service systemd-modules-load.se
 ConditionPathExists=/usr/sbin/fb_load
 ConditionVirtualization=!container
 
-# Setup draws after the animation. The timeout bounds any display failure.
+# A oneshot, so setup draws only after the logo; without --keep-open it
+# draws and exits at once. The timeout keeps a hung one from holding boot.
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/gh0st-boot-start
+ExecStart=/usr/sbin/fb_load
 RemainAfterExit=yes
-TimeoutStartSec=25
+TimeoutStartSec=10
 
 [Install]
 WantedBy=sysinit.target
