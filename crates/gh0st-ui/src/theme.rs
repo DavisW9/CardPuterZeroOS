@@ -262,6 +262,13 @@ pub struct Metrics {
     pub block_gap: i32,
     /// A row of steps, as `widgets::stepper` draws them.
     pub stepper_h: i32,
+    /// A page's header (`widgets::header`): how far its title's caps sit
+    /// under its top, the space from its picture to its text and before a
+    /// tag or keys on its right, and between the tags under it.
+    pub header_top: i32,
+    pub header_gap: i32,
+    pub header_end: i32,
+    pub tag_gap: i32,
     /// An action chip, a pill over its key: its height, its corners, the
     /// space each side of its ink, and the room under it to the screen's
     /// edge.
@@ -1174,6 +1181,10 @@ pub const CARDPUTER: Metrics = Metrics {
     progress_h: 23,
     block_gap: 6,
     stepper_h: 26,
+    header_top: 2,
+    header_gap: 9,
+    header_end: 8,
+    tag_gap: 5,
     // A 16 px pill two rows above the edge, 48 px wide over a 56 px key.
     chip_h: 16,
     chip_r: 4,

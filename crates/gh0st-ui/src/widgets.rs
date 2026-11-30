@@ -1812,7 +1812,7 @@ pub fn header(c: &mut Canvas, t: &Theme, r: Rect, h: &Header) -> i32 {
         Some(v) => {
             let b = t.m.badge;
             badge(c, t, Rect::new(r.x, top, b, b), v, false);
-            r.x + b + 9
+            r.x + b + t.m.header_gap
         }
         None => r.x,
     };
@@ -1820,14 +1820,14 @@ pub fn header(c: &mut Canvas, t: &Theme, r: Rect, h: &Header) -> i32 {
     let mut right = r.right();
     if !h.keys.is_empty() {
         key_row(c, t, keys_x, top, h.keys);
-        right = keys_x - 8;
+        right = keys_x - t.m.header_end;
     }
+    // The title's caps, a little under the top: level with a badge's face.
+    let caps = Rect::new(r.x, top + t.m.header_top, r.w, f.cap());
     if let Some((word, tone)) = h.tag {
-        let row = Rect::new(r.x, top, r.w, f.cap() + 6);
-        right = tag(c, t, right, row, word, tone) - 8;
+        right = tag(c, t, right, caps, word, tone) - t.m.header_end;
     }
-    // Caps just under the top, so the title sits level with a badge's face.
-    f.draw_elided(c, tx, top + f.cap() + 2, h.title, right - tx, t.c.fg);
+    f.draw_elided(c, tx, caps.bottom(), h.title, right - tx, t.c.fg);
     if !h.meta.is_empty() {
         let line = t.f.small.line;
         let mr = Rect::new(tx, top + block - line, r.right() - tx, line);
@@ -1842,7 +1842,7 @@ pub fn header(c: &mut Canvas, t: &Theme, r: Rect, h: &Header) -> i32 {
                 break;
             }
             tag(c, t, x + w, row, word, tone);
-            x += w + 5;
+            x += w + t.m.tag_gap;
         }
     }
     keys_x
