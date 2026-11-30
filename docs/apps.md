@@ -101,6 +101,8 @@ An entry without a field code opens no files.
   | `APPLAUNCH_LINUX_KEYBOARD_MAP` | The symbol-layer map file |
   | `GH0ST_SYSPLAUSE` | `1` when a terminal should wait for a key after its command exits |
   | `CAMERA_APP_KEYBOARD_GRAB` | `false`: the stock camera grabs the keyboard otherwise |
+  | `GH0ST_SHELL_FD` | The app's end of the shell link (Shell link) |
+  | `PULSE_PROP` | `gh0st.app=<desktop file stem>`, which names the app's sound streams |
 
 - The shell never grabs the keyboard while the app is in front. The app reads
   it directly. An app must not grab it either, or Fn+K, ESC held, the volume

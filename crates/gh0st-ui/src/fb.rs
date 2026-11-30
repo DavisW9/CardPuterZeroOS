@@ -191,21 +191,7 @@ impl Framebuffer {
         let (bpp, var) = (self.bpp, self.var);
         for y in area.y..area.bottom() {
             let src = c.row(y);
-            let dst = self.row_mut(y);
-            let changed = if bpp == 16 {
-                // SAFETY: the row holds at least width u16 pixels and the
-                // mapping is page aligned, so u16 alignment holds.
-                let dst16 = unsafe {
-                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut u16, src.len())
-                };
-                copy_changed(src, dst16)
-            } else {
-                // SAFETY: as above, for u32 pixels.
-                let dst32 = unsafe {
-                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut u32, src.len())
-                };
-                copy_changed_32(src, dst32, &var)
-            };
+            let changed = write_row(src, self.row_mut(y), bpp, &var, false);
             written += changed as usize;
         }
         if written > 0 {
@@ -219,22 +205,7 @@ impl Framebuffer {
         let (bpp, var) = (self.bpp, self.var);
         for y in 0..self.height.min(c.height()) {
             let src = c.row(y);
-            let dst = self.row_mut(y);
-            if bpp == 16 {
-                // SAFETY: as in `flush`.
-                let dst16 = unsafe {
-                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut u16, src.len())
-                };
-                dst16.copy_from_slice(src);
-            } else {
-                // SAFETY: as in `flush`.
-                let dst32 = unsafe {
-                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut u32, src.len())
-                };
-                for (d, &p) in dst32.iter_mut().zip(src) {
-                    *d = to_32(p, &var);
-                }
-            }
+            write_row(src, self.row_mut(y), bpp, &var, true);
         }
         self.sync();
     }
@@ -355,6 +326,39 @@ impl Drop for Framebuffer {
     }
 }
 
+/// Writes a canvas row into a framebuffer row as far as both reach, so a
+/// panel narrower or wider than the canvas is never written past its row.
+/// `all` writes every pixel, else only what changed. True if anything was
+/// written.
+fn write_row(src: &[u16], dst: &mut [u8], bpp: u32, var: &VarInfo, all: bool) -> bool {
+    if bpp == 16 {
+        // SAFETY: every bit pattern is a valid u16.
+        let (head, px, _) = unsafe { dst.align_to_mut::<u16>() };
+        if !head.is_empty() {
+            return false;
+        }
+        let n = src.len().min(px.len());
+        if all {
+            px[..n].copy_from_slice(&src[..n]);
+            return n > 0;
+        }
+        return copy_changed(&src[..n], &mut px[..n]);
+    }
+    // SAFETY: every bit pattern is a valid u32.
+    let (head, px, _) = unsafe { dst.align_to_mut::<u32>() };
+    if !head.is_empty() {
+        return false;
+    }
+    let n = src.len().min(px.len());
+    if all {
+        for (d, &p) in px[..n].iter_mut().zip(&src[..n]) {
+            *d = to_32(p, var);
+        }
+        return n > 0;
+    }
+    copy_changed_32(&src[..n], &mut px[..n], var)
+}
+
 /// Writes the span of `dst` that differs from `src`, first changed pixel to
 /// last. True if anything was written.
 pub fn copy_changed(src: &[u16], dst: &mut [u16]) -> bool {
@@ -434,5 +438,66 @@ mod tests {
         };
         assert_eq!(to_32(0xffff, &var), 0x00ff_ffff);
         assert_eq!(to_32(crate::color::rgb(255, 0, 0), &var), 0x00ff_0000);
+    }
+
+    /// Two framebuffer rows of `w` pixels, as `u16`s so the bytes are aligned.
+    fn two_rows(w: usize) -> Vec<u16> {
+        vec![0; 2 * w]
+    }
+
+    fn bytes(v: &mut [u16]) -> &mut [u8] {
+        // SAFETY: u16s viewed as their bytes, within the same allocation.
+        unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, v.len() * 2) }
+    }
+
+    #[test]
+    fn a_narrow_panel_keeps_each_row_to_itself() {
+        let var = VarInfo::default();
+        let src = [7u16; 320];
+        let mut fb = two_rows(240);
+        let row = &mut bytes(&mut fb)[..240 * 2];
+        assert!(write_row(&src, row, 16, &var, false));
+        assert!(fb[..240].iter().all(|&p| p == 7));
+        assert!(
+            fb[240..].iter().all(|&p| p == 0),
+            "the next row is untouched"
+        );
+        let row = &mut bytes(&mut fb)[..240 * 2];
+        assert!(write_row(&src, row, 16, &var, true));
+        assert!(fb[240..].iter().all(|&p| p == 0));
+    }
+
+    #[test]
+    fn a_wide_panel_takes_the_canvas_row_and_keeps_the_rest() {
+        let var = VarInfo::default();
+        let src = [7u16; 320];
+        let mut fb = vec![3u16; 480];
+        assert!(write_row(&src, bytes(&mut fb), 16, &var, true));
+        assert!(fb[..320].iter().all(|&p| p == 7));
+        assert!(fb[320..].iter().all(|&p| p == 3));
+    }
+
+    #[test]
+    fn a_narrow_32_bit_panel_keeps_each_row_to_itself() {
+        let field = |offset| Bitfield {
+            offset,
+            length: 8,
+            msb_right: 0,
+        };
+        let var = VarInfo {
+            red: field(16),
+            green: field(8),
+            blue: field(0),
+            ..Default::default()
+        };
+        let src = [0xffffu16; 320];
+        let mut fb = two_rows(2 * 240);
+        let row = &mut bytes(&mut fb)[..240 * 4];
+        assert!(write_row(&src, row, 32, &var, true));
+        let white = bytes(&mut fb)[..240 * 4]
+            .chunks(4)
+            .all(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]) == 0x00ff_ffff);
+        assert!(white);
+        assert!(fb[2 * 240..].iter().all(|&p| p == 0));
     }
 }

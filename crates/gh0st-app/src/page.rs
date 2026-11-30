@@ -451,18 +451,21 @@ impl Shared {
     }
 }
 
-/// The app's id: `$GH0ST_APP_ID` if set (the shell will set it once the
-/// shell link lands), else the program's file name.
+/// The app's id: `$GH0ST_APP_ID` if set, else the program's file name. The
+/// shell doesn't set it: the id names `data_dir`, so a new one would move
+/// every app's files.
 fn app_id() -> String {
-    std::env::var("GH0ST_APP_ID").ok().unwrap_or_else(|| {
-        std::env::args()
-            .next()
-            .and_then(|a| {
-                std::path::Path::new(&a)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "app".into())
+    std::env::var("GH0ST_APP_ID")
+        .ok()
+        .unwrap_or_else(|| program().unwrap_or_else(|| "app".into()))
+}
+
+/// The program's file name, as a desktop file's `Exec` names it.
+fn program() -> Option<String> {
+    std::env::args().next().and_then(|a| {
+        std::path::Path::new(&a)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
     })
 }
 
@@ -800,7 +803,7 @@ impl Cx<'_> {
             return;
         }
         let mime = gh0st_core::mime::of_path(path).unwrap_or("application/octet-stream");
-        let exec = format!("gh0st-{} %u", self.s.app_id);
+        let exec = format!("{} %u", program().unwrap_or_else(|| self.s.app_id.clone()));
         let _ = gh0st_core::recent::add(&self.s.home, path, mime, &self.s.app_id, &exec);
     }
 
