@@ -46,6 +46,10 @@ pub enum PointerKind {
     Press,
     /// It came up.
     Release,
+    /// It moved with the button down: a drag. The target and its rect are
+    /// what the press landed on, wherever the pointer is now. Bare motion
+    /// moves only the cursor.
+    Move,
     /// The wheel turned: positive is down, a notch a step.
     Wheel(i32),
 }

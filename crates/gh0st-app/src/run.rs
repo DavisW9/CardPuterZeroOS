@@ -1,13 +1,14 @@
-//! The event loop: one `poll` over the keyboard, signals and job output.
-//! On the device frames go to the panel; with `--sim DIR` keys come from a
-//! script on stdin and frames land in DIR as PNGs.
+//! The event loop: one `poll` over the keyboard, pointers, signals and job
+//! output. On the device frames go to the panel; with `--sim DIR` keys and
+//! pointer steps come from a script on stdin and frames land in DIR as PNGs.
 
 use crate::page::Page;
 use crate::runtime::Runtime;
 use gh0st_core::evdev;
 use gh0st_core::link::Link;
+use gh0st_core::pointer::{self, Pointers};
 use gh0st_core::rt::{self, Signals};
-use gh0st_core::script::Script;
+use gh0st_core::script::{Script, Step};
 use gh0st_ui::display::{Display, Frames};
 use gh0st_ui::fb::{self, Framebuffer};
 use std::path::PathBuf;
@@ -111,6 +112,16 @@ fn main_loop(
             (Box::new(fb), Input::Keyboard(Some(dev), kb), size)
         }
     };
+    // Mice and touchscreens on the device. A sim takes the script's alone:
+    // it must not read the host's.
+    let mut pointers = match &input {
+        Input::Keyboard(_, kb) => {
+            let mut p = Pointers::new(pointer::Source::from_env(), Some(kb), size.0, size.1);
+            p.open();
+            Some(p)
+        }
+        Input::Script(_) => None,
+    };
     let mut rt_ = Runtime::new(page, None, size);
     rt_.s.closable = opts.closable;
     rt_.files = files;
@@ -147,6 +158,9 @@ fn main_loop(
         rt_.s.clip.offline = true;
     }
     let mut raw = Vec::new();
+    let mut steps = Vec::new();
+    let mut moves = Vec::new();
+    let mut pointer_fds = Vec::new();
     let mut full = false;
     // GH0ST_LOG=debug: what woke the loop, as the shell logs it.
     let debug = std::env::var("GH0ST_LOG").is_ok_and(|v| v == "debug");
@@ -180,6 +194,13 @@ fn main_loop(
         });
         #[cfg(not(target_os = "linux"))]
         let net_at: Option<usize> = None;
+        // Closed while paused: none then.
+        pointer_fds.clear();
+        if let Some(p) = &pointers {
+            p.fds(&mut pointer_fds);
+        }
+        let pointers_at = fds.len();
+        fds.extend(pointer_fds.iter().map(|&fd| rt::pollfd(fd)));
         let jobs_at = fds.len();
         fds.extend(jobs.iter().map(|&(_, fd)| rt::pollfd(fd)));
         let watch_at = fds.len();
@@ -202,6 +223,7 @@ fn main_loop(
                 i if Some(i) == input_at => "keys",
                 i if Some(i) == portal_at => "portal",
                 i if Some(i) == net_at => "net",
+                i if (pointers_at..jobs_at).contains(&i) => "pointer",
                 i if i >= watch_at => "watch",
                 i if i >= jobs_at => "job",
                 _ => "?",
@@ -234,6 +256,12 @@ fn main_loop(
                         if let Input::Keyboard(dev, _) = &mut input {
                             *dev = None;
                         }
+                        // A button held goes up with them; the pause
+                        // drops any drag anyway.
+                        if let Some(p) = &mut pointers {
+                            p.close(&mut moves);
+                            moves.clear();
+                        }
                         rt_.pause_input(now);
                         if let Some(l) = &rt_.link {
                             l.send(&["paused"]);
@@ -242,6 +270,9 @@ fn main_loop(
                     Some("resume") => {
                         if let Input::Keyboard(dev, path) = &mut input {
                             *dev = evdev::Device::open(path).ok();
+                        }
+                        if let Some(p) = &mut pointers {
+                            p.open();
                         }
                         rt_.resume_input(now);
                         full = true;
@@ -291,6 +322,7 @@ fn main_loop(
             }
         }
         raw.clear();
+        steps.clear();
         match &mut input {
             Input::Keyboard(d, _) => {
                 if let (Some(d), Some(i)) = (d.as_mut(), input_at) {
@@ -303,11 +335,31 @@ fn main_loop(
                 // Always try: stdin is non-blocking, and macOS poll answers
                 // POLLNVAL for /dev/null instead of readable.
                 s.read(now);
-                s.due(now, &mut raw);
+                s.steps(now, &mut steps);
             }
         }
         for &(code, value) in &raw {
-            rt_.raw_key(code, value, now);
+            rt_.input_key(code, value, now);
+        }
+        // Every ready device is read to the end, even while the cursor
+        // waits for its frame: unread events would wake poll again.
+        if let Some(p) = &mut pointers {
+            moves.clear();
+            for (i, &fd) in pointer_fds.iter().enumerate() {
+                let revents = fds[pointers_at + i].revents;
+                if revents != 0 {
+                    p.ready(fd, revents, &mut moves);
+                }
+            }
+            for &e in &moves {
+                rt_.pointer_event(e, now);
+            }
+        }
+        for &step in &steps {
+            match step {
+                Step::Key(code, value) => rt_.input_key(code, value, now),
+                Step::Pointer(e) => rt_.pointer_event(e, now),
+            }
         }
         for (i, &(id, _)) in jobs.iter().enumerate() {
             if rt::readable(&fds[jobs_at + i]) {
@@ -332,9 +384,14 @@ fn main_loop(
                 display.flush(&rt_.canvas, rt_.canvas.bounds());
             }
             rt_.last_frame = now;
+        } else if rt_.cursor_due(now) {
+            // The page's frame stays: only the rows the cursor left and
+            // reached go to the panel.
+            let rows = rt_.draw_cursor(now);
+            display.flush(&rt_.canvas, rows);
         }
         if let Input::Script(s) = &input {
-            if s.finished(now) && raw.is_empty() {
+            if s.finished(now) && steps.is_empty() && !rt_.cursor_waiting() {
                 break;
             }
         }

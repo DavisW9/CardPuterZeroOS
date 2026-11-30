@@ -27,6 +27,25 @@ cargo test --workspace
 | Compat suites | `crates/gh0st-keyringd/tests/compat.sh`, `crates/gh0st-session/tests/compat.sh`, `crates/gh0st/tests/keyring_sim.sh` | real D-Bus clients against our session services on a private bus, and the shell with both daemons |
 | Device | `scripts/measure.sh` | PSS, wakeups and CPU at idle, before a release |
 
+## Sim scripts
+
+`--sim DIR` on the shell or an SDK app reads one step a line from stdin
+(`crates/gh0st-core/src/script.rs`), and `Driver::keys` takes the same:
+
+| Line | Does |
+|---|---|
+| `s`, `enter`, `fn+z` | Taps a key, with a modifier held |
+| `type notes` | Taps each character |
+| `down esc`, `up esc` | Presses a key and holds it, or lets it go |
+| `wait 3500` | Lets time pass, in ms |
+| `move 40 60` | Moves the pointer to x 40, y 60, in screen pixels |
+| `click 40 60` | Moves there, presses the button and lets it go |
+| `press 40 60`, `release 40 60` | Moves there, then presses or lets go: a `move` between them drags |
+| `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
+
+A pointer line draws the cursor where it lands. The shell skips pointer
+lines.
+
 ## On a device
 
 The suite runs on the device too, where the Linux-only paths are real. Build

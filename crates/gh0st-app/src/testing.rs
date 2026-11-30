@@ -109,16 +109,44 @@ impl Driver {
     }
 
     /// Presses keys, one script line each: `down`, `enter`, `esc`, `6`,
-    /// `fn+z`, `type hello`. The format is `gh0st_core::script`'s.
+    /// `fn+z`, `type hello`, and moves a mouse: `move 10 20`,
+    /// `click 10 20`. The format is `gh0st_core::script`'s.
     pub fn keys(&mut self, script: &str) -> &mut Driver {
         for step in Script::from_text(script).drain_all() {
-            if let Step::Key(code, value) = step {
-                self.now += 30;
-                self.rt.raw_key(code, value, self.now);
-                self.rt.tick(self.now);
+            match step {
+                Step::Key(code, value) => {
+                    self.now += 30;
+                    self.rt.input_key(code, value, self.now);
+                    self.rt.tick(self.now);
+                }
+                Step::Pointer(e) => self.mouse(e),
             }
         }
         self
+    }
+
+    /// A mouse moved to `(x, y)`: the cursor shows there, and with the
+    /// button down (from [`press`](Driver::press) or a `press` line) the
+    /// page hears a drag.
+    pub fn move_to(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.mouse(gh0st_core::pointer::Event {
+            kind: gh0st_core::pointer::Kind::Move,
+            x,
+            y,
+            cursor: true,
+        });
+        self
+    }
+
+    fn mouse(&mut self, e: gh0st_core::pointer::Event) {
+        // A press lands on what is on screen: the latest frame. A move
+        // finds no spot, so it draws nothing the loop wouldn't.
+        if e.kind != gh0st_core::pointer::Kind::Move {
+            self.rt.render();
+        }
+        self.now += 30;
+        self.rt.pointer_event(e, self.now);
+        self.rt.tick(self.now);
     }
 
     /// A pointer pressed and let go at `(x, y)`, on the frame drawn last.
@@ -167,6 +195,9 @@ impl Driver {
                 self.rt.render();
                 self.rt.last_frame = self.now;
                 self.drawn += 1;
+            } else if self.rt.cursor_due(self.now) {
+                self.rt.draw_cursor(self.now);
+                self.drawn += 1;
             }
         }
         self.now = end;
@@ -185,6 +216,9 @@ impl Driver {
             if self.rt.frame_due(self.now) {
                 self.rt.render();
                 self.rt.last_frame = self.now;
+                self.drawn += 1;
+            } else if self.rt.cursor_due(self.now) {
+                self.rt.draw_cursor(self.now);
                 self.drawn += 1;
             }
             wakes += 1;

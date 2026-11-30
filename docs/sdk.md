@@ -849,14 +849,20 @@ built from these takes a pointer with no code of its own:
 | Press on a printed key (`ui.keys`, `ui.notice`, a header's, the hint bar's, the search bar's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
 | Press over the menu or Help, off the chips | Goes back, as Esc |
 | The wheel | Up or Down, a notch a step |
+| Motion with the button down | Comes to `Page::pointer` as a drag; nothing else |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to
 hold a key down while the button is. `Page::pointer`
 hears every press, release and wheel first, with what is under it; return
 true to take it. `e.fraction()` is how far across its target the press
-is, 0 to 1: where a seek bar or a slider goes. There is no drag: a press
-sets the place.
+is, 0 to 1: where a seek bar or a slider goes.
+
+While the button is down, motion comes as `PointerKind::Move`, with the
+target and rect the press landed on, wherever the pointer is now: a slider
+follows it off its track, and `fraction()` stops at the ends. A page that
+takes a move is drawn again, at most once a panel refresh (20 ms); one
+that doesn't is not. Bare motion reaches no page: there is no hover.
 
 ```rust
 use gh0st_app::gfx::Rect;
@@ -889,7 +895,31 @@ impl Page for Paint {
 }
 ```
 
-`testing::Driver` has `click`, `press`, `release`, `wheel` and `hits`.
+`testing::Driver` has `click`, `press`, `release`, `wheel`, `move_to` and
+`hits`, and `keys` takes a script's pointer lines (`move`, `click`,
+`press`, `release`, `wheel`; `docs/testing.md`).
+
+### Devices and the cursor
+
+On the device the SDK reads every mouse, touchscreen and tablet in
+`/dev/input`, by what each reports (`gh0st_core::pointer`). It finds one
+plugged in later with inotify, and lets go of one pulled out. It never
+grabs them: the shell and other readers see them too. While the app is
+paused they are closed, and they open again on resume, as the keyboard
+does.
+
+- The left button, or a touch, presses. Other buttons do nothing yet.
+- A multitouch touchpad is left out: it needs gestures to be of use.
+- `GH0ST_POINTER_DEVICE` names the one device to read instead. Empty, the
+  app reads none: the Desktop sets that, since sway owns the mouse there.
+
+A mouse or a tablet draws a cursor over the frame once it moves, and the
+next key hides it. Its arrow and colours are `theme::CURSOR`. Moving it
+draws no page: what was under it goes back, and only the rows it leaves
+and reaches go to the panel, at most once a refresh. Motion between two
+wakes comes as one move. A touchscreen draws no cursor, since the finger is
+where it acts. A still mouse wakes nothing. Where the shell draws the top
+bar over the app, the bar covers the cursor on its rows.
 
 ## Drawing
 
