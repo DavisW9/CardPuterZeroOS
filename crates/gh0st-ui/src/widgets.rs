@@ -1425,7 +1425,8 @@ pub fn section(c: &mut Canvas, t: &Theme, r: Rect, label: &str) {
 
 /// A QR code for a phone camera on the left of `r`, as large as it allows,
 /// and labelled values beside it for when there is no camera. Values are in
-/// mono, so `l` and `1` read apart. False when the text is too long.
+/// mono, so `l` and `1` read apart, and wrap so a long password reads whole.
+/// False when the text is too long.
 pub fn qr_card(c: &mut Canvas, t: &Theme, r: Rect, text: &str, lines: &[(&str, &str)]) -> bool {
     let Some(code) = crate::qr::Qr::new(text) else {
         return false;
@@ -1435,10 +1436,28 @@ pub fn qr_card(c: &mut Canvas, t: &Theme, r: Rect, text: &str, lines: &[(&str, &
     code.draw(c, x, r.y + (r.h - side) / 2, side);
     let tx = x + side + 12;
     let tw = r.right() - t.m.margin - 3 - tx;
-    let value_h = 18;
+    let (value_h, step) = (18, t.f.mono.line);
     let pair_h = t.m.field_label_h + value_h;
-    let mut y = r.y + (r.h - lines.len() as i32 * pair_h) / 2;
-    for (label, value) in lines {
+    let mut values: Vec<Vec<String>> = lines
+        .iter()
+        .map(|(_, v)| t.f.mono.wrap_chars(v, tw))
+        .collect();
+    // Past the room there is, the longest value gives up lines and its
+    // last one ends in an ellipsis.
+    let room = (r.h - 2 * t.m.margin_v - lines.len() as i32 * pair_h) / step;
+    let extra = |v: &[Vec<String>]| v.iter().map(|l| l.len() - 1).sum::<usize>();
+    while extra(&values) > room.max(0) as usize {
+        let Some(v) = values.iter_mut().max_by_key(|v| v.len()) else {
+            break;
+        };
+        let tail = v.pop().unwrap_or_default();
+        if let Some(last) = v.last_mut() {
+            last.push_str(&tail);
+        }
+    }
+    let h = lines.len() as i32 * pair_h + extra(&values) as i32 * step;
+    let mut y = r.y + (r.h - h) / 2;
+    for ((label, _), value) in lines.iter().zip(&values) {
         text_in(
             c,
             t.f.small,
@@ -1446,9 +1465,12 @@ pub fn qr_card(c: &mut Canvas, t: &Theme, r: Rect, text: &str, lines: &[(&str, &
             label,
             t.c.muted,
         );
-        let vr = Rect::new(tx, y + t.m.field_label_h, tw, value_h);
-        text_in(c, t.f.mono, vr, value, t.c.fg);
-        y += pair_h;
+        y += t.m.field_label_h;
+        for line in value {
+            text_in(c, t.f.mono, Rect::new(tx, y, tw, value_h), line, t.c.fg);
+            y += step;
+        }
+        y += value_h - step;
     }
     true
 }
