@@ -1,5 +1,6 @@
-//! Mice, touchscreens and tablets, read raw, as the keyboard is. An app
-//! reads them without a grab: the shell and other readers see them too.
+//! Mice, touchscreens and tablets, read raw, as the keyboard is. The shell
+//! reads them, never with a grab, and forwards what lands on an app over
+//! the link: apps open none.
 //!
 //! [`Tracker`] turns their events into a position on the screen and
 //! presses, with no I/O, so a host tests it. [`Pointers`] finds the
@@ -32,10 +33,6 @@ pub struct Event {
     /// does not, since the finger is where it acts.
     pub cursor: bool,
 }
-
-/// The device names this env var, or none if it is empty or `none`. Unset,
-/// every pointer in `/dev/input` is read.
-pub const ENV: &str = "GH0ST_POINTER_DEVICE";
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
@@ -442,38 +439,10 @@ impl Open {
     }
 }
 
-/// Which devices to read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// None: the Desktop's TV, where sway owns the mouse.
-    None,
-    /// This one alone, with no watch.
-    Fixed(PathBuf),
-    /// Every pointer in `/dev/input`, as they come and go.
-    Scan,
-}
-
-impl Source {
-    /// From [`ENV`].
-    pub fn from_env() -> Source {
-        Source::parse(std::env::var_os(ENV).as_deref())
-    }
-
-    fn parse(v: Option<&std::ffi::OsStr>) -> Source {
-        match v {
-            None => Source::Scan,
-            Some(v) if v.is_empty() || v == "none" => Source::None,
-            Some(v) => Source::Fixed(PathBuf::from(v)),
-        }
-    }
-}
-
 const INPUT_DIR: &str = "/dev/input";
 
-/// The pointers an app reads, and the watch that finds new ones. Closed
-/// while the app is paused, so they wake nothing then.
+/// Every pointer in `/dev/input`, and the watch that finds new ones.
 pub struct Pointers {
-    source: Source,
     /// The keyboard's node, never taken as a pointer.
     keyboard: Option<PathBuf>,
     devs: Vec<Open>,
@@ -483,9 +452,8 @@ pub struct Pointers {
 }
 
 impl Pointers {
-    pub fn new(source: Source, keyboard: Option<&Path>, w: i32, h: i32) -> Pointers {
+    pub fn new(keyboard: Option<&Path>, w: i32, h: i32) -> Pointers {
         Pointers {
-            source,
             keyboard: keyboard.and_then(|k| std::fs::canonicalize(k).ok()),
             devs: Vec::new(),
             watch: None,
@@ -495,26 +463,20 @@ impl Pointers {
 
     /// Opens every pointer there is now, and the watch for more.
     pub fn open(&mut self) {
-        match self.source.clone() {
-            Source::None => {}
-            Source::Fixed(p) => self.add(&p),
-            Source::Scan => {
-                // The watch first: a device that comes during the scan is
-                // still seen.
-                self.watch = watch_dir(Path::new(INPUT_DIR));
-                let Ok(rd) = std::fs::read_dir(INPUT_DIR) else {
-                    return;
-                };
-                let mut paths: Vec<PathBuf> = rd
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| is_event(p))
-                    .collect();
-                paths.sort();
-                for p in paths {
-                    self.add(&p);
-                }
-            }
+        // The watch first: a device that comes during the scan is still
+        // seen.
+        self.watch = watch_dir(Path::new(INPUT_DIR));
+        let Ok(rd) = std::fs::read_dir(INPUT_DIR) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| is_event(p))
+            .collect();
+        paths.sort();
+        for p in paths {
+            self.add(&p);
         }
     }
 
@@ -907,18 +869,6 @@ mod tests {
         assert_eq!(out.len(), 1);
         out = run(&mut t, &mut b, &[(EV_KEY, BTN_LEFT, 0), SYN]);
         assert_eq!(out[0].kind, Kind::Release);
-    }
-
-    #[test]
-    fn the_env_picks_the_source() {
-        let pick = |v: Option<&str>| Source::parse(v.map(std::ffi::OsStr::new));
-        assert_eq!(pick(None), Source::Scan);
-        assert_eq!(pick(Some("")), Source::None);
-        assert_eq!(pick(Some("none")), Source::None);
-        assert_eq!(
-            pick(Some("/dev/input/event9")),
-            Source::Fixed("/dev/input/event9".into())
-        );
     }
 
     #[test]

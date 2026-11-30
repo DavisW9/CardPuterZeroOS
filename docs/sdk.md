@@ -899,27 +899,12 @@ impl Page for Paint {
 `hits`, and `keys` takes a script's pointer lines (`move`, `click`,
 `press`, `release`, `wheel`; `docs/testing.md`).
 
-### Devices and the cursor
+### Where it comes from
 
-On the device the SDK reads every mouse, touchscreen and tablet in
-`/dev/input`, by what each reports (`gh0st_core::pointer`). It finds one
-plugged in later with inotify, and lets go of one pulled out. It never
-grabs them: the shell and other readers see them too. While the app is
-paused they are closed, and they open again on resume, as the keyboard
-does.
-
-- The left button, or a touch, presses. Other buttons do nothing yet.
-- A multitouch touchpad is left out: it needs gestures to be of use.
-- `GH0ST_POINTER_DEVICE` names the one device to read instead. Empty, the
-  app reads none: the Desktop sets that, since sway owns the mouse there.
-
-A mouse or a tablet draws a cursor over the frame once it moves, and the
-next key hides it. Its arrow and colours are `theme::CURSOR`. Moving it
-draws no page: what was under it goes back, and only the rows it leaves
-and reaches go to the panel, at most once a refresh. Motion between two
-wakes comes as one move. A touchscreen draws no cursor, since the finger is
-where it acts. A still mouse wakes nothing. Where the shell draws the top
-bar over the app, the bar covers the cursor on its rows.
+An app opens no mouse or touchscreen and draws no cursor. The mouse is the
+Gh0st shell's, as on a desktop: it draws the one cursor, and tells the app
+in front what lands on its page. On stock M5 OS, and with no shell, there
+is no pointer. Under `--sim` the script's pointer lines stand in for it.
 
 ## Drawing
 

@@ -3,7 +3,6 @@
 
 use crate::bars::{Bars, Chip};
 use crate::command::{Commands, Step};
-use crate::cursor::Cursor;
 use crate::dialog::{self, Answer, Dialog};
 use crate::hit::{HitMap, Pointer, PointerKind, Target};
 use crate::key::{self, Key};
@@ -31,9 +30,9 @@ const BUSY_FRAME_MS: u64 = 60;
 const HOLD_MS: u64 = 700;
 /// A frame of the hold's fill.
 const HOLD_FRAME_MS: u64 = 40;
-/// The least time between two moves of the cursor, and between frames
-/// while a drag holds: the panel refreshes every 19.76 ms.
-const CURSOR_FRAME_MS: u64 = 20;
+/// The least time between frames while a drag holds: the panel refreshes
+/// every 19.76 ms.
+const DRAG_FRAME_MS: u64 = 20;
 /// Tab numbers for the top bar.
 const TABS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
@@ -273,7 +272,6 @@ pub(crate) struct Runtime {
     /// The button is down: what it pressed and that spot's rect. A drag
     /// stays on it, so a slider follows the pointer off its track.
     drag: Option<(Option<Target>, Rect)>,
-    cursor: Cursor,
     palette: String,
     pub dirty: bool,
     pub quit: bool,
@@ -327,7 +325,6 @@ impl Runtime {
             hits: HitMap::default(),
             pointer_down: None,
             drag: None,
-            cursor: Cursor::new(),
             palette,
             dirty: true,
             quit: false,
@@ -805,7 +802,6 @@ impl Runtime {
         self.stack.last().map(|p| p.bars()).unwrap_or_default()
     }
 
-    /// One evdev key event.
     /// A pointer event at `(x, y)` on the screen. It goes where the frame
     /// on screen drew: the page hears it first, then it acts as the keys
     /// for that spot would, through the same path keys take.
@@ -935,17 +931,14 @@ impl Runtime {
         }
     }
 
-    /// A pointer device's event: the cursor follows a mouse, and motion
-    /// reaches the page only while the button is down.
-    pub fn pointer_event(&mut self, e: gh0st_core::pointer::Event, now: u64) {
+    /// A pointer event from the shell (link `pointer`), or from a sim's
+    /// script: motion reaches the page only while the button is down.
+    pub fn shell_pointer(&mut self, kind: gh0st_core::pointer::Kind, x: i32, y: i32, now: u64) {
         use gh0st_core::pointer::Kind;
         if self.paused {
             return;
         }
-        if e.cursor {
-            self.cursor.to(e.x, e.y, self.canvas.bounds());
-        }
-        let kind = match e.kind {
+        let kind = match kind {
             Kind::Move => PointerKind::Move,
             Kind::Press => PointerKind::Press,
             Kind::Release => PointerKind::Release,
@@ -954,41 +947,7 @@ impl Runtime {
         if kind == PointerKind::Move && self.drag.is_none() {
             return;
         }
-        self.pointer(kind, e.x, e.y, now);
-    }
-
-    /// A key from the keyboard: a press hides the cursor until a pointer
-    /// moves again. Keys a pointer press makes go to `raw_key` and leave it.
-    pub fn input_key(&mut self, code: u16, value: i32, now: u64) {
-        if value == 1 {
-            self.cursor.shown = false;
-        }
-        self.raw_key(code, value, now);
-    }
-
-    /// The cursor's next move is due: it lags the pointer, and a frame
-    /// interval has passed since the last.
-    pub fn cursor_due(&self, now: u64) -> bool {
-        self.cursor_waiting() && now >= self.cursor_at()
-    }
-
-    /// The cursor lags the pointer, and a frame will catch it up.
-    pub fn cursor_waiting(&self) -> bool {
-        self.cursor.pending() && !self.paused && !self.quit && !self.s.held
-    }
-
-    fn cursor_at(&self) -> u64 {
-        self.cursor.moved_at.max(self.last_frame) + CURSOR_FRAME_MS
-    }
-
-    /// Moves the cursor on the frame on screen without drawing the page:
-    /// what was under it goes back. The rows to send, the whole width.
-    pub fn draw_cursor(&mut self, now: u64) -> Rect {
-        let old = self.cursor.erase(&mut self.canvas).unwrap_or_default();
-        let new = self.cursor.draw(&mut self.canvas).unwrap_or_default();
-        self.cursor.moved_at = now;
-        let rows = old.union(&new);
-        Rect::new(0, rows.y, self.canvas.width(), rows.h)
+        self.pointer(kind, x, y, now);
     }
 
     /// The release on what was pressed: a row or a tile opens, as Enter.
@@ -1041,6 +1000,7 @@ impl Runtime {
         self.hits.spots()
     }
 
+    /// One evdev key event.
     pub fn raw_key(&mut self, code: u16, value: i32, now: u64) {
         let raw = self.stack.last().is_some_and(|p| p.raw_keys());
         self.kb.set_repeat_all(raw);
@@ -1646,7 +1606,6 @@ impl Runtime {
         self.pressed = None;
         self.pointer_down = None;
         self.drag = None;
-        self.cursor.shown = false;
         self.taken.clear();
         self.kb.reset();
         self.paused = true;
@@ -1683,7 +1642,7 @@ impl Runtime {
         // A drag redraws as fast as the pointer reports: no faster than
         // the panel shows.
         let gap = match self.drag {
-            Some(_) => gap.max(CURSOR_FRAME_MS),
+            Some(_) => gap.max(DRAG_FRAME_MS),
             None => gap,
         };
         self.last_frame + gap
@@ -1775,7 +1734,6 @@ impl Runtime {
             battery,
             (!self.pending.is_empty()).then_some(0),
             (self.dirty && draws).then(|| self.frame_at()),
-            self.cursor_waiting().then(|| self.cursor_at()),
         ]))
     }
 
@@ -1859,15 +1817,8 @@ impl Runtime {
         }
     }
 
-    /// Draws the top page and, until the shell draws them, its bars, and
-    /// the cursor over all of it.
+    /// Draws the top page and, until the shell draws them, its bars.
     pub fn render(&mut self) {
-        self.cursor.erase(&mut self.canvas);
-        self.render_page();
-        self.cursor.draw(&mut self.canvas);
-    }
-
-    fn render_page(&mut self) {
         self.dirty = false;
         let Some(page) = self.stack.last() else {
             return;
@@ -2247,44 +2198,6 @@ mod tests {
         fn bars(&self) -> Bars {
             if self.0 { Bars::top() } else { Bars::none() }
         }
-    }
-
-    #[test]
-    fn the_cursor_moves_once_a_frame_and_sends_only_its_rows() {
-        use gh0st_core::pointer::{Event, Kind};
-        let dir = std::env::temp_dir().join(format!("gh0st-cursor-{}", std::process::id()));
-        let mut rt = Runtime::new(
-            Box::new(Plain(false)),
-            Some(dir.join("config.json")),
-            (320, 170),
-        );
-        rt.render();
-        rt.dirty = false;
-        let to = |x, y| Event {
-            kind: Kind::Move,
-            x,
-            y,
-            cursor: true,
-        };
-        assert_eq!(rt.next_at(), None, "no cursor, no deadline");
-        rt.pointer_event(to(10, 10), 100);
-        assert!(rt.cursor_due(100));
-        let first = rt.draw_cursor(100);
-        assert_eq!((first.x, first.y, first.w), (0, 10, 320));
-        assert_eq!(rt.next_at(), None, "drawn where it is: nothing waits");
-        rt.pointer_event(to(50, 60), 105);
-        assert!(!rt.cursor_due(105), "within a frame of the last");
-        assert_eq!(rt.next_at(), Some(100 + CURSOR_FRAME_MS));
-        assert!(!rt.frame_due(120), "the page is not drawn");
-        let rows = rt.draw_cursor(120);
-        assert_eq!((rows.y, rows.bottom()), (10, 60 + first.h));
-        // Hidden by a key: the rows it leaves.
-        rt.input_key(keys_code::DOWN, 1, 200);
-        rt.input_key(keys_code::DOWN, 0, 210);
-        assert!(rt.cursor_waiting());
-        let gone = rt.draw_cursor(220);
-        assert_eq!((gone.y, gone.h), (60, first.h));
-        assert!(!rt.cursor_waiting());
     }
 
     /// A fake supply. `status` flips to Discharging halfway through 10 s of

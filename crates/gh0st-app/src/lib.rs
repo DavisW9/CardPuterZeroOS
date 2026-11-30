@@ -5,7 +5,6 @@
 mod bars;
 mod clipboard;
 mod command;
-mod cursor;
 mod dialog;
 mod field;
 mod form;

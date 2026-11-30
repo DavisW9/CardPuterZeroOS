@@ -43,8 +43,8 @@ cargo test --workspace
 | `press 40 60`, `release 40 60` | Moves there, then presses or lets go: a `move` between them drags |
 | `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
 
-A pointer line draws the cursor where it lands. The shell skips pointer
-lines.
+An SDK app takes a pointer line as the shell would forward it. The shell
+skips pointer lines.
 
 ## On a device
 

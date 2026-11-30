@@ -197,9 +197,6 @@ fn panel_env(stem: &str) -> Vec<(&'static str, String)> {
         ("PULSE_PROP", format!("gh0st.app={stem}")),
         // No keys sit under a window: chips say which is theirs.
         ("GH0ST_KEYS", "apart".to_string()),
-        // Sway owns the mouse here. Outside a sandbox the app would see it
-        // in /dev/input and read it as well.
-        (gh0st_core::pointer::ENV, String::new()),
     ]
 }
 
@@ -1292,9 +1289,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_device_app_on_the_tv_reads_no_mouse() {
+    fn a_device_app_on_the_tv_has_its_keys_apart() {
         let env = panel_env("gh0st-text");
-        assert!(env.contains(&(gh0st_core::pointer::ENV, String::new())));
         assert!(env.contains(&("GH0ST_KEYS", "apart".into())));
     }
 

@@ -242,8 +242,8 @@ needs the `gh0st-base` of its own build.
   a sandbox.
 - A sandbox shows `/dev` as it is, so every app reads every input device:
   the keyboard, which stock apps read raw, and any mouse or touchscreen. A
-  device plugged in later shows up there too, which is how SDK apps follow
-  a mouse. An app must not grab one.
+  device plugged in later shows up there too. SDK apps read no mouse: the
+  shell forwards what lands on their page. An app must not grab one.
 - While Files is in root mode, any program of the device user outside a
   sandbox could drive it: root mode is as strong as sudo, behind the same
   password, and ends when Files goes behind.
