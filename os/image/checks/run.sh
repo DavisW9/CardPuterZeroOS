@@ -148,7 +148,7 @@ fi
 u=etc/systemd/system/systemd-user-sessions.service
 strip() { grep -v '^#' "$1" | sed 's/ network\.target//'; }
 if diff -q <(strip "$tree/$u") <(strip "$tree/usr/lib/systemd/system/${u##*/}") > /dev/null &&
-   ! grep -q 'network\.target' "$tree/$u"; then
+   ! grep -v '^#' "$tree/$u" | grep -q 'network\.target'; then
     ok "systemd-user-sessions matches systemd's, without network.target"
 else
     bad "systemd-user-sessions drifted from systemd's copy"
