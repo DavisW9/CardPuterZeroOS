@@ -1925,20 +1925,6 @@ pub fn toast(
     r
 }
 
-/// The shell's urgent word over any app, in its tone's colour. It takes the
-/// top bar's place, so the page under it neither moves nor hides.
-pub fn banner(c: &mut Canvas, t: &Theme, text: &str, tone: Tone) -> Rect {
-    let r = Rect::new(0, 0, t.m.width, t.m.bar_h);
-    c.fill(r, t.c.tone(tone));
-    let s = IconSize::Tiny as i32;
-    let w = (s + 5 + t.f.small_bold.measure(text)).min(r.w - 2 * t.m.pad);
-    let x = (r.w - w) / 2;
-    icon::draw(c, tone.icon(), IconSize::Tiny, x, (r.h - 1 - s) / 2, t.c.bg);
-    let tr = Rect::new(x + s + 5, 0, w - s - 5, r.h - 1);
-    text_in(c, t.f.small_bold, tr, text, t.c.bg);
-    r
-}
-
 /// What the shell's strip says over an app, in the top bar's place.
 pub struct Strip<'a> {
     /// The app it is about, or a symbol in the tone's colour, where the

@@ -8,9 +8,11 @@ use std::process::{Command, Stdio};
 
 /// A linked app of version 4. It logs every message, answers `pause`, and
 /// follows `$SIM_DIR/<name>.plan`: `wait <ms>`, `on <verb>`, `send <fields>`
-/// (tab-separated) and `exit`.
+/// (tab-separated), `trap` (log SIGTERM with the ms since start, and live
+/// on) and `exit`.
 const APP: &str = r#"#!/usr/bin/env python3
-import os, select, socket, sys, time
+import os, select, signal, socket, sys, time
+t0 = time.monotonic()
 d = os.environ["SIM_DIR"]
 me = os.path.basename(sys.argv[0])
 def log(*a):
@@ -47,6 +49,8 @@ for line in open(d + "/" + me + ".plan").read().splitlines():
         got.remove(rest)
     elif verb == "send":
         send(*rest.split("\t"))
+    elif verb == "trap":
+        signal.signal(signal.SIGTERM, lambda *_: log("term", str(int((time.monotonic() - t0) * 1000))))
     elif verb == "exit":
         sys.exit(0)
 while True:
@@ -553,4 +557,87 @@ fn a_drag_scrolls_home_a_page_and_opens_nothing_and_a_short_one_still_clicks() {
     );
     let (log, _) = s.run(&keys);
     assert!(log.contains(&want), "{log}");
+}
+
+/// What the strip said, in order, and "hidden" where it went.
+fn strips(shell: &str) -> Vec<&str> {
+    shell
+        .lines()
+        .filter_map(|l| match l {
+            "gh0st shell: strip hidden" => Some("hidden"),
+            _ => l.strip_prefix("gh0st shell: strip says "),
+        })
+        .collect()
+}
+
+#[test]
+fn esc_held_over_a_linked_app_fills_the_strip_then_closes_it() {
+    let s = Sim::new("esc");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["trap".into(), "wait 20000".into()],
+    );
+    // A tap first: no strip. Then a hold through both signals.
+    let keys = "wait 600\nenter\nwait 800\nesc\nwait 300\ndown esc\nwait 3400\nup esc\nwait 3300\n";
+    let (log, shell) = s.run_v(keys, "5");
+    assert_eq!(
+        strips(&shell),
+        [
+            "Hold Esc to close Voice",
+            "Closing Voice\u{2026}",
+            "Force closing Voice\u{2026}",
+        ],
+        "the strip goes with the app: {shell}"
+    );
+    // SIGTERM came at 3 s held, not at the SDK's old 0.7 s.
+    let term = log
+        .lines()
+        .find_map(|l| l.strip_prefix("rec term "))
+        .expect(&log);
+    let ms: u64 = term.parse().unwrap();
+    assert!(ms >= 3000, "SIGTERM after {ms} ms of the app's life: {log}");
+    assert!(shell.contains("strip held by the driver"), "{shell}");
+}
+
+#[test]
+fn a_linked_apps_first_page_esc_shows_the_strip_and_a_let_go_wakes_nothing() {
+    let s = Sim::new("esc-hint");
+    // The app says Esc reached its first page: the strip shows at once,
+    // with an empty line, and goes 2 s later.
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &[
+            "wait 900".into(),
+            "send close-hint".into(),
+            "wait 20000".into(),
+        ],
+    );
+    let keys = "wait 600\nenter\nwait 4000\ndown esc\nwait 1500\nup esc\nwait 3000\n";
+    let (_, shell) = s.run_v(keys, "5");
+    assert_eq!(
+        strips(&shell),
+        [
+            "Hold Esc to close Voice",
+            "hidden",
+            "Hold Esc to close Voice",
+            "hidden"
+        ],
+        "the hint, then the hold: {shell}"
+    );
+    // Held: a frame each step of the line, and nothing once let go.
+    let held = shell.rfind("strip says Hold").unwrap();
+    let gone = shell.rfind("strip hidden").unwrap();
+    let frames = shell[held..gone].matches("wake at").count();
+    assert!(
+        frames <= 1500 / 50 + 2,
+        "{frames} wakes while held:\n{shell}"
+    );
+    let after = shell[gone..].matches("wake at").count();
+    assert!(after <= 1, "{after} wakes after the let go:\n{shell}");
 }

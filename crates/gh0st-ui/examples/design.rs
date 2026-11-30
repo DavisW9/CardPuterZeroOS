@@ -832,7 +832,7 @@ fn help(t: &Theme) -> Canvas {
         ("5 n", "Find"),
         ("8", "Menu"),
         ("#", "Keys"),
-        ("Esc", "Back; hold to exit"),
+        ("Esc", "Back; hold to close"),
         ("Enter", "Open"),
         ("Fn k", "Switch apps"),
     ];
@@ -855,7 +855,7 @@ fn toasts(t: &Theme) -> Canvas {
     scrim(&mut c, t);
     let items = [
         (Tone::Ok, "Saved to Screenshots"),
-        (Tone::Info, "Hold to exit"),
+        (Tone::Info, "Hold to erase"),
         (Tone::Warning, "Battery at 15%"),
         (Tone::Critical, "Couldn't join Office-5G"),
     ];
@@ -890,32 +890,75 @@ fn notes_first(t: &Theme) -> Canvas {
     c
 }
 
-fn esc_tap(t: &Theme) -> Canvas {
+/// The shell's strip over Notes: its icon as Notes' bar shows it.
+fn esc_strip(t: &Theme, before: &str, key: &str, after: &str, line: u16) -> Canvas {
     let mut c = notes_first(t);
-    toast(&mut c, t, Tone::Info, "Hold to exit", Some(0));
+    let lead = Visual::System { icon: "pencil" };
+    let s = widgets::Strip {
+        lead: &lead,
+        before,
+        key,
+        after,
+        tone: Tone::Critical,
+        line: Some(line),
+    };
+    widgets::strip(&mut c, t, &s);
     c
+}
+
+fn esc_tap(t: &Theme) -> Canvas {
+    esc_strip(t, "Hold", "Esc", "to close Notes", 0)
 }
 
 fn esc_hold(t: &Theme) -> Canvas {
-    let mut c = notes_first(t);
-    toast(&mut c, t, Tone::Info, "Hold to exit", Some(60));
-    c
+    esc_strip(t, "Hold", "Esc", "to close Notes", 600)
 }
 
-fn esc_hung(t: &Theme) -> Canvas {
+fn esc_closing(t: &Theme) -> Canvas {
+    esc_strip(t, "", "", "Closing Notes\u{2026}", 1000)
+}
+
+fn esc_force(t: &Theme) -> Canvas {
+    esc_strip(t, "", "", "Force closing Notes\u{2026}", 1000)
+}
+
+fn esc_long_name(t: &Theme) -> Canvas {
+    esc_strip(t, "Hold", "Esc", "to close Shopping and packing lists", 300)
+}
+
+fn tab_hold(t: &Theme, before: &str, line: u16) -> Canvas {
     let mut c = notes_first(t);
-    widgets::banner(&mut c, t, "Hold Esc to close the app", Tone::Warning);
+    let lead = Visual::Badge {
+        icon: "lock",
+        tint: t.c.info,
+    };
+    let s = widgets::Strip {
+        lead: &lead,
+        before,
+        key: "Tab",
+        after: "to lock",
+        tone: Tone::Info,
+        line: Some(line),
+    };
+    widgets::strip(&mut c, t, &s);
     c
 }
 
 fn low_battery(t: &Theme) -> Canvas {
     let mut c = notes_first(t);
-    widgets::banner(
-        &mut c,
-        t,
-        "Battery 3%: shutting down in 30 s",
-        Tone::Critical,
-    );
+    let lead = Visual::Badge {
+        icon: Tone::Critical.icon(),
+        tint: t.c.critical,
+    };
+    let s = widgets::Strip {
+        lead: &lead,
+        before: "",
+        key: "",
+        after: "Battery low: shutting down in 27 s",
+        tone: Tone::Critical,
+        line: Some(900),
+    };
+    widgets::strip(&mut c, t, &s);
     c
 }
 
@@ -1485,20 +1528,49 @@ fn main() {
             toast_float,
             false,
         ),
-        ("26-esc-tap", "Esc tapped on the first page", esc_tap, false),
+        (
+            "26-esc-tap",
+            "Esc tapped on an app's first page: how to close it",
+            esc_tap,
+            false,
+        ),
         (
             "27-esc-hold",
-            "Esc held: the toast fills over 0.7 s",
+            "Esc held: the line fills to 3 s, then the app closes",
             esc_hold,
+            true,
+        ),
+        (
+            "28-esc-closing",
+            "at 3 s the app is asked to close",
+            esc_closing,
+            false,
+        ),
+        ("28b-esc-force", "3 s later it is made to", esc_force, false),
+        (
+            "28c-esc-long-name",
+            "a long name ends in an ellipsis",
+            esc_long_name,
             false,
         ),
         (
-            "28-esc-hung",
-            "app hung: banner takes the top bar",
-            esc_hung,
+            "29-low-battery",
+            "the battery's countdown drains the line",
+            low_battery,
+            true,
+        ),
+        (
+            "29b-tab-hold",
+            "Tab held over an app: the line fills to 3 s",
+            |t| tab_hold(t, "Hold", 700),
             false,
         ),
-        ("29-low-battery", "system banner", low_battery, false),
+        (
+            "29c-tab-let-go",
+            "then the lock waits for Tab to come up",
+            |t| tab_hold(t, "Let go of", 1000),
+            false,
+        ),
         (
             "30-volume",
             "volume keys: level takes the top bar",

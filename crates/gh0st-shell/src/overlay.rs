@@ -1,5 +1,5 @@
-//! Something the shell draws over a running app: the ESC hint, the battery
-//! countdown, a toast. gh0st's panel driver lays it over every send, so the
+//! Something the shell draws over a running app: the strip in the top
+//! bar's place, a toast. gh0st's panel driver lays it over every send, so the
 //! app can draw underneath and never cover it. On M5's driver the shell
 //! draws it into the app's framebuffer: it remembers the pixels underneath
 //! and puts them back when it goes, except where the app has drawn since,

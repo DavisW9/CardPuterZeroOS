@@ -156,13 +156,40 @@ struct LockSlide {
     app: Option<String>,
 }
 
-/// Whose words the banner over an app shows, so each takes down only its
-/// own. The battery's countdown wins over the others.
+/// What leads the strip over an app: the app an Esc hold closes, or a
+/// symbol for the lock or the battery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BannerOwner {
-    Esc,
-    Tab,
+enum Lead {
+    App,
+    Lock,
     Battery,
+}
+
+/// What the strip over an app shows. The battery's countdown wins over an
+/// Esc hold, and an Esc hold over a Tab hold.
+#[derive(Clone, Debug, PartialEq)]
+struct StripKey {
+    lead: Lead,
+    before: &'static str,
+    key: &'static str,
+    after: String,
+    tone: Tone,
+    /// How far its line has run, 0 to 1000.
+    line: u16,
+}
+
+impl StripKey {
+    /// The same on the panel: the words, and the line to the pixel. A
+    /// frame goes out only when this changes.
+    fn looks_like(&self, o: &StripKey, t: &Theme) -> bool {
+        self.words_like(o)
+            && widgets::strip_line_w(t, self.line) == widgets::strip_line_w(t, o.line)
+    }
+
+    fn words_like(&self, o: &StripKey) -> bool {
+        (self.lead, self.before, self.key, &self.after, self.tone)
+            == (o.lead, o.before, o.key, &o.after, o.tone)
+    }
 }
 
 /// A portal request the shell acts on, once every key is up.
@@ -387,18 +414,18 @@ struct Shell {
     held: Vec<u16>,
     esc: EscHold,
     esc_down: bool,
-    /// Over an app: the ESC hint or the battery countdown.
+    /// Over an app: the strip, for a hold of Esc or Tab or the battery's
+    /// countdown.
     banner: Option<Overlay>,
-    /// Over an app that asked for it: its top bar, in the banner's slot.
-    /// The banner takes the slot while it shows.
+    /// Over an app that asked for it: its top bar, in the strip's slot.
+    /// The strip takes the slot while it shows.
     app_bar: Option<Overlay>,
     /// What `app_bar` shows, so a wake that changes nothing sends nothing.
     app_bar_key: Option<BarKey>,
     /// The driver refused the bar once: apps draw their own from then on.
     bar_refused: bool,
-    /// What the banner says, so a wake that changes nothing sends nothing.
-    banner_text: Option<(String, gh0st_ui::theme::Tone)>,
-    banner_owner: Option<BannerOwner>,
+    /// What the strip shows, so a wake that changes nothing sends nothing.
+    strip: Option<StripKey>,
     /// Tab held over an app, toward the lock.
     tab_hold: TabHold,
     lock_slide: Option<LockSlide>,
@@ -631,8 +658,7 @@ impl Shell {
             app_bar: None,
             app_bar_key: None,
             bar_refused: false,
-            banner_text: None,
-            banner_owner: None,
+            strip: None,
             tab_hold: TabHold::default(),
             lock_slide: None,
             popup: None,
@@ -2243,8 +2269,8 @@ impl Shell {
                     self.esc_down = v == 1;
                 }
                 // Over an app the shell only listens: Tab reaches the app too.
-                if self.app_front() && self.tab_hold.key(c, v, now, self.held.len() == 1) {
-                    self.hide_banner(BannerOwner::Tab);
+                if self.app_front() {
+                    self.tab_hold.key(c, v, now, self.held.len() == 1);
                 }
                 if let Some(k) = self.kb.event(c, v, now) {
                     self.on_key(k, now);
@@ -2363,6 +2389,7 @@ impl Shell {
             }
             self.tab_hold.reset();
             // The driver would keep a held overlay over home.
+            self.strip = None;
             for o in [self.banner.take(), self.popup.take()]
                 .into_iter()
                 .flatten()
@@ -2514,7 +2541,8 @@ impl Shell {
         }
     }
 
-    /// ESC held over an app, and the battery countdown drawn over it.
+    /// Esc or Tab held over an app, and the battery's countdown, in the
+    /// strip over it.
     fn app_timers(&mut self, now: u64) {
         for o in [self.banner.as_mut(), self.popup.as_mut()]
             .into_iter()
@@ -2522,29 +2550,13 @@ impl Shell {
         {
             o.refresh(self.display.as_mut());
         }
-        let tab = self.tab_hold.update(now);
-        let battery = self.banner_owner == Some(BannerOwner::Battery) && self.banner.is_some();
-        let info = gh0st_ui::theme::Tone::Info;
-        if tab.hint && !battery {
-            self.show_banner(BannerOwner::Tab, "Hold Tab to lock", info);
-        }
-        if tab.lock {
-            if !battery {
-                self.show_banner(BannerOwner::Tab, "Let go of Tab to lock", info);
-            }
+        if self.tab_hold.update(now).lock {
             self.pending = Some(Pending::Lock);
         }
         // An app that passes Esc on (the Desktop's TV) closes from the
         // switcher instead.
         let closable = self.tasks.front().is_none_or(|t| t.closable);
         let d = self.esc.update(now, self.esc_down && closable);
-        if d.hide_hint {
-            self.hide_banner(BannerOwner::Esc);
-        }
-        if d.show_hint && !battery {
-            let warn = gh0st_ui::theme::Tone::Warning;
-            self.show_banner(BannerOwner::Esc, "Hold Esc to close the app", warn);
-        }
         let pgid = self.tasks.front().map_or(0, |t| t.pgid);
         if d.terminate {
             child::terminate(pgid);
@@ -2555,15 +2567,10 @@ impl Shell {
         if self.low.warning() == Warning::Countdown {
             self.low
                 .update(self.battery_dir.as_deref().and_then(battery::sample), now);
-            let text = format!(
-                "Battery low: shutting down in {} s",
-                self.low.seconds_left(now)
-            );
-            let critical = gh0st_ui::theme::Tone::Critical;
-            self.show_banner(BannerOwner::Battery, &text, critical);
-            if self.low.take_shutdown(now) {
-                self.power_now(false);
-            }
+        }
+        self.sync_strip(now);
+        if self.low.take_shutdown(now) {
+            self.power_now(false);
         }
     }
 
@@ -2611,48 +2618,124 @@ impl Shell {
             .unwrap_or_else(|| Canvas::new(self.t.m.width, self.t.m.height))
     }
 
-    /// The banner over an app, changed in place. The same words again send
-    /// nothing: the battery countdown asks on every wake.
-    fn show_banner(&mut self, owner: BannerOwner, text: &str, tone: gh0st_ui::theme::Tone) {
-        let same = self
-            .banner_text
-            .as_ref()
-            .is_some_and(|(s, k)| s == text && *k == tone);
-        self.banner_owner = Some(owner);
-        if same && self.banner.is_some() {
-            return;
+    /// What the strip over the app should show now, if anything.
+    fn wanted_strip(&self, now: u64) -> Option<StripKey> {
+        use gh0st_core::esc::Phase;
+        if self.low.warning() == Warning::Countdown {
+            let left = self.low.seconds_left(now);
+            let whole = battery::SHUTDOWN_DELAY_MS.div_ceil(1000);
+            return Some(StripKey {
+                lead: Lead::Battery,
+                before: "",
+                key: "",
+                after: format!("Battery low: shutting down in {left} s"),
+                tone: Tone::Critical,
+                line: (left * 1000 / whole).min(1000) as u16,
+            });
         }
-        self.banner_text = Some((text.to_string(), tone));
-        let t = self.t;
-        let paint = |c: &mut Canvas| widgets::banner(c, &t, text, tone);
-        if let Some(b) = &mut self.banner {
-            b.update(self.display.as_mut(), paint);
-            return;
+        let name = self.tasks.front().map_or("", |t| t.name.as_str());
+        let esc = |before, key, after, line| {
+            Some(StripKey {
+                lead: Lead::App,
+                before,
+                key,
+                after,
+                tone: Tone::Critical,
+                line,
+            })
+        };
+        match self.esc.phase(now) {
+            Phase::Holding(line) => return esc("Hold", "Esc", format!("to close {name}"), line),
+            Phase::Closing => return esc("", "", format!("Closing {name}\u{2026}"), 1000),
+            Phase::Killing => return esc("", "", format!("Force closing {name}\u{2026}"), 1000),
+            Phase::Hidden => {}
         }
-        let under = self.canvas_for_overlay();
-        let o = Overlay::show(self.display.as_mut(), overlay::BANNER, under, paint);
-        self.log_overlay("banner", &o);
-        self.banner = Some(o);
+        let (go, line) = self.tab_hold.phase(now)?;
+        Some(StripKey {
+            lead: Lead::Lock,
+            before: if go { "Let go of" } else { "Hold" },
+            key: "Tab",
+            after: "to lock".into(),
+            tone: Tone::Info,
+            line,
+        })
     }
 
-    /// Takes the banner down if `owner` put it up.
-    fn hide_banner(&mut self, owner: BannerOwner) {
-        if self.banner_owner != Some(owner) {
+    /// The strip over the app, changed in place. A wake that changes no
+    /// pixel of it sends nothing.
+    fn sync_strip(&mut self, now: u64) {
+        let Some(want) = self.wanted_strip(now) else {
+            if self.strip.take().is_some() && self.debug {
+                eprintln!("gh0st shell: strip hidden");
+            }
+            if let Some(b) = self.banner.take() {
+                self.spare = Some(b.hide(self.display.as_mut()));
+            }
+            return;
+        };
+        let t = self.t;
+        let old = self.strip.as_ref().filter(|_| self.banner.is_some());
+        if old.is_some_and(|o| o.looks_like(&want, &t)) {
             return;
         }
-        self.banner_owner = None;
-        if let Some(b) = self.banner.take() {
-            self.spare = Some(b.hide(self.display.as_mut()));
+        if self.debug && !old.is_some_and(|o| o.words_like(&want)) {
+            let words = [want.before, want.key, &want.after];
+            let words: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
+            eprintln!("gh0st shell: strip says {}", words.join(" "));
         }
+        let front = self.tasks.front();
+        let lead = match (want.lead, front) {
+            (Lead::App, Some(f)) => home::visual(&t, &f.icon, &f.name, Size::Tiny),
+            (Lead::Lock, _) => Visual::Badge {
+                icon: "lock",
+                tint: t.c.info,
+            },
+            _ => Visual::Badge {
+                icon: want.tone.icon(),
+                tint: t.c.tone(want.tone),
+            },
+        };
+        let s = widgets::Strip {
+            lead: &lead,
+            before: want.before,
+            key: want.key,
+            after: &want.after,
+            tone: want.tone,
+            line: Some(want.line),
+        };
+        let paint = |c: &mut Canvas| widgets::strip(c, &t, &s);
+        let shown = match &mut self.banner {
+            Some(b) => {
+                b.update(self.display.as_mut(), paint);
+                None
+            }
+            None => {
+                let under = self
+                    .spare
+                    .take()
+                    .unwrap_or_else(|| Canvas::new(t.m.width, t.m.height));
+                Some(Overlay::show(
+                    self.display.as_mut(),
+                    overlay::BANNER,
+                    under,
+                    paint,
+                ))
+            }
+        };
+        if let Some(o) = shown {
+            self.log_overlay("strip", &o);
+            self.banner = Some(o);
+        }
+        self.strip = Some(want);
     }
 
     /// The front app's top bar, laid over it while its page shows one. The
-    /// banner takes the same rows; the bar comes back when it goes.
+    /// strip takes the same rows; the bar comes back when it goes.
     fn sync_app_bar(&mut self) {
         let want = self.wanted_bar();
         let Some(key) = want.filter(|_| self.banner.is_none()) else {
             if let Some(o) = self.app_bar.take() {
-                // Under a banner the slot is the banner's now: leave it.
+                // Under the strip the slot is the strip's now: leave it.
                 self.spare = Some(match self.banner {
                     Some(_) => o.forget(),
                     None => o.hide(self.display.as_mut()),
@@ -2865,7 +2948,8 @@ impl Shell {
     /// shell, so it never gets here.
     fn lock_over_app(&mut self, now: u64) {
         if !self.input.grab(true) {
-            self.hide_banner(BannerOwner::Tab);
+            self.tab_hold.reset();
+            self.sync_strip(now);
             self.toast("Can't lock now");
             return;
         }
@@ -2881,7 +2965,8 @@ impl Shell {
             }
             Err(name) => {
                 self.input.grab(false);
-                self.hide_banner(BannerOwner::Tab);
+                self.tab_hold.reset();
+                self.sync_strip(now);
                 if let Some(name) = name {
                     self.toast(format!("{name} can't be paused"));
                 }
@@ -3323,6 +3408,7 @@ impl Shell {
         let mut released = false;
         let mut lock = false;
         let mut unlock: Option<Vec<u8>> = None;
+        let mut close_hint = false;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
             while let Some(mut m) = t.link.as_ref().and_then(|l| l.recv()) {
@@ -3356,6 +3442,7 @@ impl Shell {
                         open_files.extend(m.get(1).map(|p| (None, link::path_of(p))));
                     }
                     Some("leave") if front => leave = true,
+                    Some("close-hint") if front && t.closable => close_hint = true,
                     Some("open-with") if front => {
                         if let (Some(app), Some(p)) = (m.get(1), m.get(2)) {
                             open_files.push((Some(app.clone()), link::path_of(p)));
@@ -3411,6 +3498,9 @@ impl Shell {
         }
         if leave && self.pending.is_none() {
             self.pending = Some(Pending::Leave);
+        }
+        if close_hint {
+            self.esc.hint(rt::now_ms());
         }
         let locked = self.lock_secure || self.screen == Screen::Locked;
         let dark = self.screen == Screen::Off;
@@ -4595,7 +4685,7 @@ impl Shell {
         }
     }
 
-    /// The shell draws the top rows over the app: its bar, or a banner.
+    /// The shell draws the top rows over the app: its bar, or the strip.
     fn bar_over_app(&self, y: i32) -> bool {
         y < self.t.m.bar_h && (self.app_bar.is_some() || self.banner.is_some())
     }
@@ -5437,6 +5527,7 @@ impl Shell {
     }
 
     fn stop_front(&mut self, now: u64) -> Result<String, Option<String>> {
+        self.strip = None;
         if let Some(b) = self.banner.take() {
             self.spare = Some(b.hide(self.display.as_mut()));
         }
