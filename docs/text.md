@@ -68,10 +68,17 @@ cargo run --release -p gh0st-text --example bench -- FILE   # timings
   new file asks for a name on its first save.
 - Files the shell hands over open the same way.
 
-## Scrolling
+## Scrolling and a pointer
 
 The mark on the right edge is where the screen is in the file, by bytes:
 the line count is a guess until the index is done.
+
+With a mouse or a touch, a press in the text puts the cursor on the
+character drawn there: on the line numbers, at the line's start; past a
+line's end, at its end; under the last line, at the file's end. A press
+leaves find. The wheel scrolls three rows a notch, and the cursor moves
+with the text, so it keeps its row on screen. In hex, a press picks the
+byte.
 
 ## Wrap
 

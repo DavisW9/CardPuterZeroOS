@@ -1,0 +1,200 @@
+//! A pointer in Text: a press puts the cursor on the character drawn
+//! there, and the wheel scrolls with the cursor along.
+
+use gh0st_app::Target;
+use gh0st_app::testing::Driver;
+use gh0st_text::app::{Editor, KeyModel, Options};
+use std::path::{Path, PathBuf};
+
+fn temp(name: &str, text: &[u8]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("gh0st-text-pointer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    std::fs::write(&p, text).unwrap();
+    p
+}
+
+fn open(p: &Path, wrap: bool, size: Option<(i32, i32)>) -> Driver {
+    let data = std::env::temp_dir().join(format!("gh0st-text-pdata-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let opts = Options {
+        keys: Some(KeyModel::Modeless),
+        data: Some(data),
+        wrap: Some(wrap),
+        ..Options::default()
+    };
+    let page = Editor::open(Some(p), opts);
+    let mut d = match size {
+        Some((w, h)) => Driver::sized(page, w, h),
+        None => Driver::new(page),
+    };
+    d.wait(100);
+    d
+}
+
+/// The top left of the cursor's bar: a column of accent a cell tall.
+fn caret(d: &mut Driver) -> (i32, i32) {
+    let accent = gh0st_app::gfx::Theme::default().c.accent;
+    let f = d.frame();
+    for x in 0..f.width() {
+        for y in 20..f.height() - 10 {
+            if (0..10).all(|k| f.get(x, y + k) == accent) {
+                return (x, y);
+            }
+        }
+    }
+    panic!("no cursor on screen");
+}
+
+/// The text's rect, as the frame marked it.
+fn text_area(d: &mut Driver) -> gh0st_app::gfx::Rect {
+    d.hits()
+        .into_iter()
+        .find(|(_, t)| matches!(t, Target::Raw(_)))
+        .map(|(r, _)| r)
+        .expect("the text is marked")
+}
+
+/// Types X where the cursor is and saves: what the file then holds.
+fn mark(d: &mut Driver, p: &Path) -> Vec<u8> {
+    d.keys("type X\nctrl+s");
+    d.wait(100);
+    std::fs::read(p).unwrap()
+}
+
+/// For each place the keys reach, a press on the cursor drawn there, from
+/// the file's top, puts the cursor back there.
+fn round_trip(name: &str, text: &[u8], wrap: bool, size: Option<(i32, i32)>, places: &[&str]) {
+    for (i, keys) in places.iter().enumerate() {
+        let want = {
+            let p = temp(&format!("{name}-want-{i}.txt"), text);
+            let mut d = open(&p, wrap, size);
+            d.keys(keys);
+            mark(&mut d, &p)
+        };
+        let p = temp(&format!("{name}-got-{i}.txt"), text);
+        let mut d = open(&p, wrap, size);
+        d.keys(keys);
+        let (x, y) = caret(&mut d);
+        d.keys("ctrl+up");
+        d.click(x + 1, y + 2);
+        assert!(d.lint().is_empty(), "{:?}", d.lint());
+        let got = mark(&mut d, &p);
+        assert_eq!(
+            String::from_utf8_lossy(&got),
+            String::from_utf8_lossy(&want),
+            "keys {keys:?}, wrap {wrap}"
+        );
+    }
+}
+
+const TEXT: &[u8] = "one\n\tx\u{65e5}\u{672c}y\nshort\nlast line\n".as_bytes();
+
+#[test]
+fn a_press_puts_the_cursor_on_the_character_drawn_there() {
+    let places = [
+        "fn+x\nfn+x",
+        // Past the tab, on and after a wide character.
+        "fn+x\nfn+c",
+        "fn+x\nfn+c\nfn+c\nfn+c",
+        "fn+x\nfn+c\nfn+c\nfn+c\nfn+c",
+        "fn+x\nfn+x\nfn+x\nctrl+e",
+    ];
+    round_trip("plain", TEXT, false, None, &places);
+    round_trip("wrap", TEXT, true, None, &places);
+    round_trip("tall", TEXT, false, Some((320, 240)), &places);
+}
+
+#[test]
+fn a_press_on_a_wrapped_line_s_second_row_lands_in_it() {
+    let mut text = vec![b'a'; 70];
+    text.extend_from_slice(b"bcdef\nend\n");
+    let places = ["fn+x\nfn+up\nctrl+e\nfn+z\nfn+z"];
+    round_trip("long", &text, true, None, &places);
+}
+
+#[test]
+fn a_press_off_the_text_goes_to_the_nearest_place() {
+    let p = temp("off.txt", TEXT);
+    let mut d = open(&p, false, None);
+    let a = text_area(&mut d);
+    let (_, y) = caret(&mut d);
+    let row = 12;
+    // On the line numbers: the line's start.
+    d.click(a.x + 1, y + row + 2);
+    assert_eq!(
+        mark(&mut d, &p),
+        "one\nX\tx日本y\nshort\nlast line\n".as_bytes()
+    );
+    // Past a line's end: its end.
+    d.click(a.right() - 8, y + 2 * row + 2);
+    assert_eq!(
+        mark(&mut d, &p),
+        "one\nX\tx日本y\nshortX\nlast line\n".as_bytes()
+    );
+    // Under the last line: the end of the file.
+    d.click(a.x + 40, a.bottom() - 2);
+    assert_eq!(
+        mark(&mut d, &p),
+        "one\nX\tx日本y\nshortX\nlast line\nX".as_bytes()
+    );
+}
+
+#[test]
+fn the_wheel_scrolls_and_the_cursor_keeps_its_row() {
+    let text: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+    for wrap in [false, true] {
+        let p = temp(&format!("wheel-{wrap}.txt"), text.as_bytes());
+        let mut d = open(&p, wrap, None);
+        let a = text_area(&mut d);
+        let (x, y) = caret(&mut d);
+        d.wheel(a.x + 50, a.y + 30, 2);
+        assert_eq!(caret(&mut d), (x, y), "the cursor stays on its row");
+        let got = mark(&mut d, &p);
+        assert!(
+            got.starts_with(b"line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nXline 7\n"),
+            "two notches, three rows each: {}",
+            String::from_utf8_lossy(&got[..60])
+        );
+        d.wheel(a.x + 50, a.y + 30, -1);
+        let got = mark(&mut d, &p);
+        // The column it had, as Up keeps it.
+        assert!(got.starts_with(b"line 1\nline 2\nline 3\nlXine 4\n"));
+        // Up to the top, then the wheel moves nothing.
+        d.wheel(a.x + 50, a.y + 30, -5);
+        d.wheel(a.x + 50, a.y + 30, -5);
+        assert_eq!(caret(&mut d).1, y);
+        let got = mark(&mut d, &p);
+        assert!(got.starts_with(b"liXne 1\n"));
+        assert!(d.lint().is_empty());
+    }
+}
+
+#[test]
+fn a_press_in_hex_moves_the_cursor_and_types_nothing() {
+    let mut bin = vec![0u8; 64];
+    bin[10] = b'A';
+    let p = temp("bin.dat", &bin);
+    let mut d = open(&p, false, None);
+    let a = text_area(&mut d);
+    d.click(a.x + 100, a.y + 20).click(a.right() - 20, a.y + 5);
+    assert!(d.lint().is_empty());
+    d.keys("type X");
+    assert_eq!(std::fs::read(&p).unwrap(), bin);
+}
+
+#[test]
+fn the_find_bar_s_esc_takes_a_press() {
+    let p = temp("find.txt", b"alpha\nbeta\n");
+    let mut d = open(&p, false, None);
+    d.keys("ctrl+f\ntype beta\nenter");
+    let esc = d
+        .hits()
+        .into_iter()
+        .find(|(_, t)| *t == Target::Key(gh0st_core::keys::code::ESC))
+        .map(|(r, _)| r)
+        .expect("the find bar marks Esc");
+    d.click(esc.x + esc.w / 2, esc.y + esc.h / 2).wait(50);
+    // Find is left: keys type into the text again, at the match.
+    assert_eq!(mark(&mut d, &p), b"alpha\nXbeta\n");
+}
