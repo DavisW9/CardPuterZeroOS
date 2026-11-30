@@ -336,7 +336,7 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         scene("21-empty", "x\nx\nx\nx\nenter"),
         scene("22-error", "tab\nx\nx\nx\nx\nx\nenter"),
         scene("23-plain-ftp", "tab\nx\nx\nx\nx\nx\nx\nenter"),
-        scene("24-forget", "tab\nx\nx\nx\nx\n7"),
+        scene("24-forget", "tab\nx\nx\nx\nx\nx\nx\n7"),
         scene("25-menu", "8"),
         scene("26-mark-all", "x\nx\nenter\na"),
         scene("27-rename", "x\nx\nenter\nx\nx\nr"),

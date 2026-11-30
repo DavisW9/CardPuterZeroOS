@@ -482,12 +482,7 @@ fn rows_a(t: &Theme) -> Canvas {
         "USB gadget",
         "needs a cable",
     );
-    let forget = row(
-        "trash-2",
-        t.c.critical,
-        "Forget network",
-        Trailing::Alert("Press again"),
-    );
+    let forget = row("trash-2", t.c.critical, "Forget network", Trailing::Armed);
     widgets::list_row(&mut c, t, rows_from(t, y, h, 4), &forget, true);
     let slots = [
         NONE,

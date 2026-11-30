@@ -1095,6 +1095,9 @@ pub fn meter(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: &str, share
     }
 }
 
+/// What an armed row says on its right.
+const PRESS_AGAIN: &str = "Press again";
+
 #[derive(Clone, Copy)]
 pub enum Trailing<'a> {
     None,
@@ -1102,8 +1105,10 @@ pub enum Trailing<'a> {
     Value(&'a str),
     ValueChevron(&'a str),
     Toggle(bool),
-    /// A word in the warning colour: "Enter again" on a row that asks first.
-    Alert(&'a str),
+    /// Waiting for a second press (design.md, Asking first): "Press again"
+    /// in the warning colour. Settings, Files and the app menu all say it
+    /// this way.
+    Armed,
     /// A setting with a few values, changed with left and right.
     Choice(&'a str),
     /// A 0-100 level, changed with left and right: a short bar and a percent.
@@ -1336,8 +1341,8 @@ fn row_body(c: &mut Canvas, t: &Theme, r: Rect, row: &Row, selected: bool, dim: 
         Trailing::Toggle(on) => {
             right = toggle(c, t, right, r, on) - 8;
         }
-        Trailing::Alert(v) => {
-            right = text_right(c, t.f.small_bold, right, r, v, t.c.warning) - 8;
+        Trailing::Armed => {
+            right = text_right(c, t.f.small_bold, right, r, PRESS_AGAIN, t.c.warning) - 8;
         }
         Trailing::Choice(v) => {
             let arrow = if selected { t.c.accent } else { muted };
@@ -2023,7 +2028,8 @@ pub fn note_row(c: &mut Canvas, t: &Theme, r: Rect, row: &Row, note: &str, selec
 fn trailing_w(t: &Theme, tr: &Trailing) -> i32 {
     match tr {
         Trailing::None => 0,
-        Trailing::Value(v) | Trailing::Alert(v) => t.f.small.measure(v) + 8,
+        Trailing::Value(v) => t.f.small.measure(v) + 8,
+        Trailing::Armed => t.f.small_bold.measure(PRESS_AGAIN) + 8,
         Trailing::ValueChevron(v) => t.f.small.measure(v) + 8 + 17,
         Trailing::Chevron => 17,
         Trailing::Toggle(_) => 30,

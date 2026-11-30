@@ -390,7 +390,7 @@ impl<'a> Ui<'a> {
                 continue;
             }
             let trailing = match row.trail {
-                _ if row.armed => Trailing::Alert("Press again"),
+                _ if row.armed => Trailing::Armed,
                 Trail::None | Trail::Check(false) => Trailing::None,
                 Trail::Link(None) => Trailing::Chevron,
                 Trail::Link(Some(v)) => Trailing::ValueChevron(v),

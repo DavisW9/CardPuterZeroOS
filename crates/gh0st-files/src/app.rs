@@ -3422,9 +3422,7 @@ impl Files {
                     };
                     match p {
                         Place::Server(_) if self.armed && self.place_here() == Some(p.clone()) => {
-                            Row::tag(label, "Press again", Tone::Warning)
-                                .icon(icon)
-                                .plain()
+                            row.icon(icon).plain().armed(true)
                         }
                         Place::Server(i) if self.servers[*i].proto.plain() => {
                             Row::tag(label, self.servers[*i].proto.word(), Tone::Warning)
