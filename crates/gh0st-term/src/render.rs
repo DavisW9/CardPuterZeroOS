@@ -11,7 +11,6 @@ use gh0st_app::gfx::cells::CellGrid;
 use gh0st_app::gfx::color::mix;
 use gh0st_app::gfx::theme;
 
-const CW: i32 = theme::TERM_CURSOR_W;
 use gh0st_app::gfx::{Canvas, Rect, Theme};
 
 /// The 16 ANSI colours and the defaults, resolved from the theme.
@@ -59,6 +58,8 @@ impl Colors {
 pub struct Cursor {
     pub col: usize,
     pub shape: CursorShape,
+    /// A bar's or an underline's thickness: the theme's caret width.
+    pub w: i32,
 }
 
 /// Where a row goes and which of its cells show.
@@ -108,6 +109,7 @@ pub fn row(
             .as_ref()
             .is_some_and(|k| k.col == col || (wide && k.col == col + 1));
         let shape = cursor.map(|k| k.shape);
+        let kw = cursor.map_or(0, |k| k.w);
         if at_cursor && shape == Some(CursorShape::Block) {
             // On a marked cell a swap would read as unmarked: go solid.
             if marked.is_some_and(|(a, b)| col >= a && col < b) {
@@ -149,8 +151,8 @@ pub fn row(
         }
         if at_cursor {
             let mark = match shape {
-                Some(CursorShape::Underline) => Rect::new(cx, span.y + look.ch - CW, w, CW),
-                Some(CursorShape::Bar) => Rect::new(cx, span.y, CW, look.ch),
+                Some(CursorShape::Underline) => Rect::new(cx, span.y + look.ch - kw, w, kw),
+                Some(CursorShape::Bar) => Rect::new(cx, span.y, kw, look.ch),
                 _ => continue,
             };
             c.fill(mark.intersect(&area), pal.fg);
@@ -161,8 +163,8 @@ pub fn row(
         let cx = span.x + (k.col - span.first) as i32 * look.cw;
         let r = match k.shape {
             CursorShape::Block => Rect::new(cx, span.y, look.cw, look.ch),
-            CursorShape::Underline => Rect::new(cx, span.y + look.ch - CW, look.cw, CW),
-            CursorShape::Bar => Rect::new(cx, span.y, CW, look.ch),
+            CursorShape::Underline => Rect::new(cx, span.y + look.ch - k.w, look.cw, k.w),
+            CursorShape::Bar => Rect::new(cx, span.y, k.w, look.ch),
         };
         c.fill(r.intersect(&area), pal.fg);
     }

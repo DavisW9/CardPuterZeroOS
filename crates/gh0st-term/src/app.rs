@@ -1749,6 +1749,7 @@ impl Page for Term {
             head.filter(|h| h.pos == pos).map(|h| Cursor {
                 col: h.col,
                 shape: CursorShape::Block,
+                w: th.m.caret_w,
             })
         };
         let rows = view.rows(t, vis_rows);
@@ -1777,6 +1778,7 @@ impl Page for Term {
                         .then_some(Cursor {
                             col: cx,
                             shape: t.shape,
+                            w: th.m.caret_w,
                         })
                         .or_else(|| head_at(pos));
                     let Some(r) = t.grid().rows.get(y) else {

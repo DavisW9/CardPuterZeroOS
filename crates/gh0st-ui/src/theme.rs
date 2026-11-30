@@ -1467,9 +1467,6 @@ pub const QR_QUIET: i32 = 2;
 /// How far dim terminal text fades toward its background, of 255.
 pub const TERM_DIM: u8 = 140;
 
-/// The terminal's underline and bar cursors, and its scroll mark, in px.
-pub const TERM_CURSOR_W: i32 = 2;
-
 /// The editor: how strongly a selection, a find match and the cursor's
 /// line tint the page, out of 255. A selection and a match take the accent
 /// and warning colours, the cursor's line `surface`.
