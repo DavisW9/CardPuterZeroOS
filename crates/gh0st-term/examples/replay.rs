@@ -30,10 +30,11 @@ fn main() {
     }
     // With a second argument, draws the screen there as a PNG.
     if let Some(png) = std::env::args().nth(2) {
-        use gh0st_app::gfx::{Canvas, Rect, Theme, theme};
-        use gh0st_term::render::{self, Band, Colors, Look, Span};
+        use gh0st_app::gfx::cells::CellGrid;
+        use gh0st_app::gfx::{Canvas, Rect, Theme};
+        use gh0st_term::render::{self, Band, Colors, Span};
         let th = Theme::default();
-        let look = Look::of(&theme::TERM_TERMINUS[0]);
+        let look = CellGrid::sized(0);
         let mut c = Canvas::new(320, 12 * 12);
         c.fill(c.bounds(), th.c.bg);
         let area = Rect::new(0, 0, 320, 144);

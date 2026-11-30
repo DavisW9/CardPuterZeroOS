@@ -7,11 +7,12 @@ use crate::keys;
 use crate::panel::Panel;
 use crate::prefs::{self, Prefs, key};
 use crate::pty::{self, Pty};
-use crate::render::{self, Colors, Cursor, Look, Span};
+use crate::render::{self, Colors, Cursor, Span};
 use crate::view::{Point, Pos, Src, View};
 use crate::vt::cell::{Cell, Clusters};
 use crate::vt::history::flag::PROMPT;
 use crate::vt::{CursorShape, Terminal, Vt, event};
+use gh0st_app::gfx::cells::CellGrid;
 use gh0st_app::gfx::widgets::{self, Hint};
 use gh0st_app::gfx::{Rect, Theme, theme};
 use gh0st_app::prelude::*;
@@ -300,20 +301,17 @@ impl Term {
         };
     }
 
-    fn look(&self) -> Look {
-        Look::of(&theme::TERM_TERMINUS[self.zoom])
+    fn look(&self) -> CellGrid {
+        CellGrid::sized(self.zoom)
     }
 
     /// The grid size, by layout.
     fn grid_size(&self) -> (usize, usize) {
-        let fits = |look: Look| {
-            (
-                (self.area.w / look.cw).max(2) as usize,
-                (self.area.h / look.ch).max(1) as usize,
-            )
-        };
         match self.layout {
-            Layout::Fit => fits(self.look()),
+            Layout::Fit => {
+                let (cols, rows) = self.look().fit(self.area.w, self.area.h);
+                (cols.max(2), rows)
+            }
             Layout::Magnify => self.window_size,
         }
     }
@@ -325,12 +323,9 @@ impl Term {
 
     /// Cells on screen.
     fn vis(&self) -> (usize, usize) {
-        let look = self.look();
         let (cols, rows) = self.grid_size();
-        (
-            ((self.area.w / look.cw).max(1) as usize).min(cols),
-            (((self.area.h - self.reserve()) / look.ch).max(1) as usize).min(rows),
-        )
+        let (w, h) = self.look().fit(self.area.w, self.area.h - self.reserve());
+        (w.min(cols), h.min(rows))
     }
 
     /// Rows at the bottom that a mode's bars take: the text ends above
