@@ -1767,6 +1767,87 @@ pub fn tag(c: &mut Canvas, t: &Theme, right: i32, r: Rect, word: &str, tone: Ton
     tr.x
 }
 
+/// What a [`header`] shows.
+pub struct Header<'a> {
+    /// A badge on the left, the title and the meta line beside it.
+    pub picture: Option<&'a Visual<'a>>,
+    pub title: &'a str,
+    /// A line under the title in Caption, or empty.
+    pub meta: &'a str,
+    /// A word in a tone at the right of the title's line.
+    pub tag: Option<(&'a str, Tone)>,
+    /// Keys at the right of the title's line, right of any tag.
+    pub keys: &'a [Hint<'a>],
+    /// Words in tones in a row under it, as many as fit.
+    pub tags: &'a [(&'a str, Tone)],
+}
+
+/// The picture or the title's lines, without the tags.
+fn header_block(t: &Theme, h: &Header) -> i32 {
+    match (h.picture, h.meta.is_empty()) {
+        (Some(_), _) => t.m.badge,
+        (None, true) => t.f.body_bold.line,
+        (None, false) => t.f.body_bold.line + t.f.small.line,
+    }
+}
+
+/// How tall [`header`] draws `h`.
+pub fn header_h(t: &Theme, h: &Header) -> i32 {
+    let block = header_block(t, h);
+    if h.tags.is_empty() {
+        block
+    } else {
+        block + t.m.block_gap + t.m.pill_h
+    }
+}
+
+/// A page's header from the top of `r`, [`header_h`] tall: the title in
+/// bold, a picture and a meta line if given, a tag or keys on the title's
+/// right, and tags under it. Returns where the keys start.
+pub fn header(c: &mut Canvas, t: &Theme, r: Rect, h: &Header) -> i32 {
+    let f = t.f.body_bold;
+    let top = r.y;
+    let block = header_block(t, h);
+    let tx = match h.picture {
+        Some(v) => {
+            let b = t.m.badge;
+            badge(c, t, Rect::new(r.x, top, b, b), v, false);
+            r.x + b + 9
+        }
+        None => r.x,
+    };
+    let keys_x = r.right() - key_row_w(t, h.keys);
+    let mut right = r.right();
+    if !h.keys.is_empty() {
+        key_row(c, t, keys_x, top, h.keys);
+        right = keys_x - 8;
+    }
+    if let Some((word, tone)) = h.tag {
+        let row = Rect::new(r.x, top, r.w, f.cap() + 6);
+        right = tag(c, t, right, row, word, tone) - 8;
+    }
+    // Caps just under the top, so the title sits level with a badge's face.
+    f.draw_elided(c, tx, top + f.cap() + 2, h.title, right - tx, t.c.fg);
+    if !h.meta.is_empty() {
+        let line = t.f.small.line;
+        let mr = Rect::new(tx, top + block - line, r.right() - tx, line);
+        text_in(c, t.f.small, mr, h.meta, t.c.muted);
+    }
+    if !h.tags.is_empty() {
+        let row = Rect::new(r.x, top + block + t.m.block_gap, r.w, t.m.pill_h);
+        let mut x = r.x;
+        for &(word, tone) in h.tags {
+            let w = tag_w(t, word);
+            if x + w > r.right() {
+                break;
+            }
+            tag(c, t, x + w, row, word, tone);
+            x += w + 5;
+        }
+    }
+    keys_x
+}
+
 /// What a [`message`] shows.
 pub struct Message<'a> {
     pub icon: &'a str,

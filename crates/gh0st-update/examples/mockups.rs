@@ -284,7 +284,7 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         // it is stale.
         let _lock = s.progress.as_ref().map(|p| {
             std::fs::write(run_dir.join("progress"), p.text()).unwrap();
-            let f = std::fs::File::create(run_dir.join("lock")).unwrap();
+            let f = std::fs::File::create(run_dir.join("busy")).unwrap();
             // SAFETY: flock on a file this function owns.
             unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
             f

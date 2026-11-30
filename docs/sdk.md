@@ -833,6 +833,7 @@ margins, fonts and colours:
 | Call | Draws |
 |---|---|
 | `heading`, `text`, `note` | A title line, body text, smaller grey text. Text wraps |
+| `header` | A bold title, with an app's picture and a line beside it, a tag or keys on its right, and tags under it: `Header::new(name).picture(v).meta(line).tag("Installed", Tone::Ok)`. A key with a command runs it on a pointer press |
 | `section`, `readout` | A small accent label, then label and value pairs |
 | `list`, `field` | A list or a text field, as above |
 | `big` | Large centred text, for a number or a word |

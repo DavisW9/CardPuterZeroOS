@@ -257,6 +257,11 @@ pub struct Metrics {
     pub text_h: i32,
     pub note_h: i32,
     pub progress_h: i32,
+    /// Between two blocks of a page: a bar and what follows it, a header
+    /// and its tags.
+    pub block_gap: i32,
+    /// A row of steps, as `widgets::stepper` draws them.
+    pub stepper_h: i32,
     /// An action chip, a pill over its key: its height, its corners, the
     /// space each side of its ink, and the room under it to the screen's
     /// edge.
@@ -1167,6 +1172,8 @@ pub const CARDPUTER: Metrics = Metrics {
     text_h: 21,
     note_h: 18,
     progress_h: 23,
+    block_gap: 6,
+    stepper_h: 26,
     // A 16 px pill two rows above the edge, 48 px wide over a 56 px key.
     chip_h: 16,
     chip_r: 4,

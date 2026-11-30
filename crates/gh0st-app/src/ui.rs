@@ -10,7 +10,7 @@ use gh0st_ui::font::Font;
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::text::wrap;
 use gh0st_ui::theme::Tone;
-use gh0st_ui::widgets::{self, Trailing};
+use gh0st_ui::widgets::{self, Trailing, Visual};
 use gh0st_ui::{Canvas, Color, Rect, Theme};
 
 pub struct Ui<'a> {
@@ -206,25 +206,46 @@ impl<'a> Ui<'a> {
     /// A key with a command runs it when pressed with a pointer.
     pub fn keys(&mut self, keys: &[KeyHint]) {
         let t = self.t;
-        let hints: Vec<widgets::Hint> = keys
-            .iter()
-            .map(|k| widgets::Hint {
-                key: k.key,
-                label: k.label,
-            })
-            .collect();
+        let hints = hints(keys);
         let w = widgets::key_row_w(t, &hints);
-        let mut x = self.area.x + (self.area.w - w) / 2;
+        let x = self.area.x + (self.area.w - w) / 2;
         let y = self.y;
         widgets::key_row(self.c, t, x, y, &hints);
-        for (k, h) in keys.iter().zip(&hints) {
+        self.key_hits(x, y, keys, &hints);
+        self.y += t.m.pill_h + t.m.margin_v;
+    }
+
+    /// Marks each key of a key row drawn from `x` that has a command.
+    fn key_hits(&mut self, mut x: i32, y: i32, keys: &[KeyHint], hints: &[widgets::Hint]) {
+        let t = self.t;
+        for (k, h) in keys.iter().zip(hints) {
             let kw = widgets::key_row_w(t, std::slice::from_ref(h));
             if let Some(id) = k.command {
                 self.hit(Rect::new(x, y, kw, t.m.pill_h), Target::Command(id));
             }
             x += kw + widgets::KEY_ROW_GAP;
         }
-        self.y += t.m.pill_h + t.m.margin_v;
+    }
+
+    /// A header: the title in bold, with a picture and a meta line beside
+    /// it, a tag or keys on its right, and tags under it, as [`Header`]
+    /// gives. A key with a command runs it when pressed with a pointer.
+    pub fn header(&mut self, h: &Header) {
+        let t = self.t;
+        let (x, w) = self.inner();
+        let hints = hints(h.keys);
+        let spec = widgets::Header {
+            picture: h.picture.as_ref(),
+            title: h.title,
+            meta: h.meta,
+            tag: h.tag,
+            keys: &hints,
+            tags: h.tags,
+        };
+        let r = Rect::new(x, self.y, w, widgets::header_h(t, &spec));
+        let keys_x = widgets::header(self.c, t, r, &spec);
+        self.key_hits(keys_x, r.y, h.keys, &hints);
+        self.y = r.bottom();
     }
 
     /// Empty space, in pixels.
@@ -291,7 +312,7 @@ impl<'a> Ui<'a> {
         let (x, w) = self.inner();
         let r = Rect::new(x, self.y, w, self.t.m.progress_h);
         widgets::progress(self.c, self.t, r, label, value, phase);
-        self.y = r.bottom() + 6;
+        self.y = r.bottom() + self.t.m.block_gap;
     }
 
     /// Rows with `list`'s selection, scrolled to keep it in view. A long list
@@ -513,6 +534,83 @@ pub enum Size {
     Px(i32),
     /// A share of what the fixed parts leave: two `Share(1)` halve it.
     Share(u16),
+}
+
+fn hints<'a>(keys: &[KeyHint<'a>]) -> Vec<widgets::Hint<'a>> {
+    keys.iter()
+        .map(|k| widgets::Hint {
+            key: k.key,
+            label: k.label,
+        })
+        .collect()
+}
+
+/// What [`Ui::header`] shows: a title, and what else is given.
+///
+/// ```
+/// use gh0st_app::prelude::*;
+///
+/// let keys = [KeyHint::new("Enter", "install")];
+/// let tags = [("Network", Tone::Info)];
+/// let h = Header::new("AcidZero")
+///     .meta("0.2.0 \u{b7} 58 kB")
+///     .tag("Update", Tone::Info)
+///     .keys(&keys)
+///     .tags(&tags);
+/// # let _ = h;
+/// ```
+pub struct Header<'a> {
+    title: &'a str,
+    picture: Option<Visual<'a>>,
+    meta: &'a str,
+    tag: Option<(&'a str, Tone)>,
+    keys: &'a [KeyHint<'a>],
+    tags: &'a [(&'a str, Tone)],
+}
+
+impl<'a> Header<'a> {
+    pub fn new(title: &'a str) -> Header<'a> {
+        Header {
+            title,
+            picture: None,
+            meta: "",
+            tag: None,
+            keys: &[],
+            tags: &[],
+        }
+    }
+
+    /// A badge on the left, an app's: the title and the meta line sit
+    /// beside it.
+    pub fn picture(mut self, v: Visual<'a>) -> Header<'a> {
+        self.picture = Some(v);
+        self
+    }
+
+    /// A line under the title in Caption: who made it, a version, a size.
+    pub fn meta(mut self, s: &'a str) -> Header<'a> {
+        self.meta = s;
+        self
+    }
+
+    /// A word in a tone on the title's right: "Installed".
+    pub fn tag(mut self, word: &'a str, tone: Tone) -> Header<'a> {
+        self.tag = Some((word, tone));
+        self
+    }
+
+    /// Keys on the title's right, and what they do.
+    pub fn keys(mut self, keys: &'a [KeyHint<'a>]) -> Header<'a> {
+        self.keys = keys;
+        self
+    }
+
+    /// Words in tones in a row under it, as many as fit: what an app may
+    /// do, the risks first.
+    pub fn tags(mut self, tags: &'a [(&'a str, Tone)]) -> Header<'a> {
+        self.tags = tags;
+        self
+    }
 }
 
 /// A key and what it does, for [`Ui::keys`].
