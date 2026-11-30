@@ -1821,12 +1821,13 @@ impl Page for Term {
             };
             render::images(c, area, &look, pal.bg, &band, &t.grid().images);
         }
-        // How far back: a mark on the right edge.
-        if let Some(d) = view.depth(t) {
-            let h = (area.h / 8).max(4);
-            let y = area.y + ((area.h - h) as f32 * (1.0 - d)) as i32;
-            let w = theme::TERM_MARK_W;
-            c.fill(Rect::new(area.right() - w, y, w, h), pal.accent);
+        // How far back: the SDK's scroll mark, over the right edge, as
+        // the text runs to it. History counts by lines, the grid by rows.
+        if let Some(line) = view.history_line(t) {
+            let w = area.w - th.m.scrollbar_w;
+            let track = Rect::new(area.x, area.y, w, vis_rows as i32 * look.ch);
+            let total = t.history.len() + t.rows;
+            widgets::scrollbar(c, &th, track, line, vis_rows, total);
         }
         // Window mode: a line on each edge with cells beyond it.
         if self.layout != Layout::Fit {

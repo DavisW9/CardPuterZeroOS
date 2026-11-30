@@ -36,6 +36,9 @@ in one cell. Icons outside the set draw as boxes.
 - **Fit.** Programs see what fits at the current size. A zoom reflows the
   text: lines that autowrapped join and wrap again at the new width.
 
+Scrolled back into history, the scroll mark every app's lists have shows
+on the right edge: where the screen is among the lines kept.
+
 ## Keys
 
 Typing goes to the program as xterm sends it: Ctrl with letters and symbols
