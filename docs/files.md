@@ -50,7 +50,7 @@ not shown.
 |---|---|
 | Enter, Right | Opens the row: a folder, an archive, or a file in its app |
 | `o` | Open with: the apps that open the file, the default first. 6 Always makes the pick the default |
-| Esc | Up a folder. Clears marks or a search first. At Places, held 0.7 s, exits |
+| Esc | Up a folder. Clears marks or a search first. Held 3 s, the shell closes Files |
 | Left | Up a folder |
 | Tab | The other side |
 | Space, 4 | Marks the row and moves down |
@@ -275,8 +275,7 @@ you may have open. The top bar says what it does and for whom: `Open ·
   saves over it. Saving over a file asks first; a folder's name is
   refused.
 - **Folder:** only folders show. Choose picks the one you are in.
-- Esc held at Places, or Esc held 3 s anywhere, gives up: the app hears
-  that no file was picked.
+- Esc held 3 s gives up: the app hears that no file was picked.
 
 ## Opening a file elsewhere
 

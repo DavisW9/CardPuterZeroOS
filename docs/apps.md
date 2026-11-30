@@ -113,8 +113,9 @@ An entry without a field code opens no files.
   it directly. An app must not grab it either, or Fn+K, ESC held, the volume
   keys and the screen timeout stop working. The shell takes the keyboard only
   once the app has left the front: paused, dark or locked (see Pausing).
-- While an app is in front, the shell draws over it only for a banner across
-  the top (ESC held, or the battery about to run out) and for toasts. A
+- While an app is in front, the shell draws over it only for a strip in
+  the top bar's place (Esc or Tab held, or the battery about to run out)
+  and for toasts. A
   toast comes for the brightness, volume, mute and screenshot keys, a new
   notice, or the app's own `toast`. The panel driver lays them over what
   the app draws, so the app's redraws never hide them and its own pixels
@@ -161,7 +162,8 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
 - **Version 5** adds `pointer`, sent only to an app that said `hello 5`
   while it is in front, and `mouse` from the app. Its `menu` and `back`
   kinds and a press's `touch` came later in version 5: an app from before
-  drops a kind it doesn't know and reads past the extra field.
+  drops a kind it doesn't know and reads past the extra field. So did
+  `close-hint`, which a shell from before ignores.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -184,6 +186,7 @@ App to shell:
 | `open-file` path | Open a file in the app its type opens with, as `open` does. The path is absolute and the file exists. The shell toasts if none does |
 | `open-with` name path | Open a file in app `name`. The path is absolute and the file exists |
 | `leave` | Step back without closing: the app that opened this one comes back, or home, and this one runs on behind if it may (a player whose music plays on) |
+| `close-hint` | Esc reached the app's first page, where it has no page to go back to: the shell shows its strip at once, "Hold Esc to close" the app, for 2 s or while Esc is held. Only the app in front, and only one the user may close |
 
 Shell to app:
 
@@ -230,7 +233,7 @@ holds overlays it reads every mouse, touchscreen and tablet in
 one. On M5's driver, and on stock M5 OS, there is no mouse.
 
 - **One cursor**, in the driver's slot 2, over the app, the top bar,
-  banners and toasts. It shows once a mouse moves and goes at the next key
+  the strip and toasts. It shows once a mouse moves and goes at the next key
   press. Moving it draws no frame, and a still mouse wakes nothing. A touch
   needs none. A driver without slot 2 shows none, and then only a touch
   works. Screenshots leave it out.
@@ -340,8 +343,8 @@ for it, as Fn+K parks it, and gets `pause` and `resume` on its link.
   sees Fn and Home pressed and released; the shell waits until every key is
   up, then sends SIGSTOP to the group.
 - Over an app Tab still reaches the app, and the shell listens too. Held
-  alone, a banner says "Hold Tab to lock" at 1.5 s; at 3 s it says to let
-  go, and the lock comes when Tab is up, so the app sees the whole press.
+  alone, the strip says "Hold Tab to lock" at 1.5 s, its line filling to
+  3 s; then it says to let go, and the lock comes when Tab is up, so the app sees the whole press.
   Another key while Tab is down means the app is in use: no lock. An app
   that grabs the keyboard hides Tab from the shell, so it can't be locked
   this way.
@@ -466,12 +469,17 @@ the same.
 
 - Exit normally. The shell returns when the whole process group is gone, so
   a background child keeps the app open.
-- On an app's first page, Esc held 0.7 s closes it: the app does this
-  itself, after a "Hold to exit" toast. SDK apps get it for free.
-- For an app that doesn't answer, the shell shows a banner at 1.5 s, sends
-  SIGTERM to the group at 3 s, and SIGKILL 3 s later. Apps should exit
-  cleanly on SIGTERM.
-- An app of ours with `X-Gh0st-Closable=false` gets neither: the Desktop
+- Esc held 3 s closes the app in front, on any page: the shell sends
+  SIGTERM to the group, and SIGKILL 3 s later. It is the one way, for our
+  apps and stock ones alike, and stock's launcher keeps the same timing.
+  Apps should exit cleanly on SIGTERM, and never close themselves on a
+  held Esc.
+- From 0.5 s held, a strip in the top bar's place shows the app's icon,
+  "Hold Esc to close" and its name, and a line that fills to 3 s. Then it
+  says "Closing", and "Force closing" at SIGKILL. A tap shows nothing
+  unless the app sends `close-hint`, as the SDK does for an Esc on its
+  first page.
+- An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop
   passes Esc on to the TV, where a long Esc is an app's. It closes from
   the switcher.
 - The shell repaints the whole panel when the app is gone, and when it is

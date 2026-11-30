@@ -140,8 +140,8 @@ its Wi-Fi, country, time zone, appearance and logs code without making it public
 actions keep Settings' call, `pkexec /usr/libexec/gh0st-helper ...`: the helper already
 passes a root caller without a password.
 
-**No way out but finishing.** The SDK app runs without "Close app" in its menu and without
-hold Esc to exit, and the first step ignores Esc. SIGTERM ends it, and the unit starts it
+**No way out but finishing.** The SDK app runs without "Close app" in its menu, no shell
+runs to close it on a held Esc, and the first step ignores Esc. SIGTERM ends it, and the unit starts it
 again.
 
 **Settings for the look.** Setup's `HOME` is `/var/lib/gh0st/setup-home`, so the look
@@ -210,8 +210,8 @@ chips, hint bar, menu, help and dialogs came with the design system.
   `part` numbers a part on its own.
   A step calls `cx.done()` to go on; Esc goes back. A maker that returns `None` is
   skipped. `from` resumes at a step, `on_step` hears each one.
-- `run_with(page, Options { closable: false })`: no hold Esc to exit, no Close app, the
-  last page stays. `cx.quit()` and SIGTERM still end it. Setup's `HOME` gives it its own
+- `run_with(page, Options { closable: false })`: no Close app, no strip asked of the
+  shell, the last page stays. `cx.quit()` and SIGTERM still end it. Setup's `HOME` gives it its own
   config, so no path option is needed.
 - `Form`: labelled fields, Tab between them, an error line under one, Tab shows a lone
   password. Zeroed when dropped.

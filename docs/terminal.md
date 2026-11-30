@@ -58,11 +58,10 @@ Delete. Not measured on the device yet.
 - Shift+Fn+L (Shift+PgUp) enters scroll mode a page back. Shift+Fn+M pages
   forward.
 - **Esc tapped while typing opens the menu.** Its first row, Send Esc,
-  sends Esc to the program, and Close app is its last. Held 0.7 s, Esc
-  closes the terminal, with the same toast as every app. A program also gets Esc from
+  sends Esc to the program, and Close app is its last. A program also gets Esc from
   **Fn+Esc**, or Ctrl+[. The first run says so. In scroll mode, find and
   select, Esc steps back out.
-- If the terminal hangs, holding Esc 3 s makes the shell close it.
+- Holding Esc 3 s makes the shell close the terminal, as every app.
 
 **An Esc tap opens the menu**, and so does 8 in Help (Fn+H). Rows, most used first:
 

@@ -76,7 +76,7 @@ Phantom, is earned: finishing setup's training unlocks it (`theme::EARNED`).
 | `critical` | errors, loss of data | error |
 | `tints` | six colours for app badges and charts | |
 
-A **tone** is Info, Ok, Warning or Critical. Toasts, banners, tags and row
+A **tone** is Info, Ok, Warning or Critical. Toasts, strips, tags and row
 icons take a tone, not a colour.
 
 Contrast is tested for every palette: `fg` on `bg` 7:1, `fg` on `surface` 4.5:1,
@@ -257,8 +257,8 @@ it fits.
 ### Raw pages
 
 The terminal while typing takes every key but Esc. A tap opens its menu,
-where Send Esc is the first row; Fn+Esc sends it too. A hold exits, as in
-every app. It shows no bar.
+where Send Esc is the first row; Fn+Esc sends it too. Held 3 s, the shell
+closes it, as every app. It shows no bar.
 On entry it says once how Esc works.
 
 ## Keys
@@ -266,8 +266,7 @@ On entry it says once how Esc works.
 | Keys | Does |
 |---|---|
 | Esc | back one step: out of a sheet, out of the menu, up a page |
-| Esc, held 0.7 s on an app's first page | exit the app |
-| Esc, held 3 s | the shell closes the app, for one that hangs |
+| Esc, held 3 s | close the app: the one way, for every app |
 | Enter | open, or the main thing |
 | Tab | the next field |
 | 5, 6, 7 | the chips |
@@ -282,13 +281,24 @@ On entry it says once how Esc works.
 | Fn and J | screenshot |
 | Fn and Esc | the Esc key itself, for vim and the like |
 
-A tap of Esc on an app's first page shows "Hold to exit". Holding it fills a
-bar along the toast's foot; at 0.7 s the app closes. The hold starts only on a
-press that began on the first page, so holding Esc through a Back never
-quits. If the app does not answer, the shell's banner appears at 1.5 s and it
-closes the app at 3 s.
+Closing an app is the shell's, the same for ours and stock ones. Held past
+a tap, Esc brings up a strip in the top bar's place: the app's icon and
+"Hold Esc to close Notes". A line along its foot fills from the press, and
+at 3 s the shell asks the app to close (SIGTERM): "Closing Notes…". One
+that has not gone 3 s later is made to (SIGKILL): "Force closing Notes…".
+Let go before 3 s and the strip goes; nothing else happens.
+
+An Esc on an app's first page has no page to go back to, so the app asks
+the shell to show the strip at once, with its line empty, for 2 s. The Esc
+of a deeper page goes back that one step, even held.
 
 ![Holding Esc](design/27-esc-hold.png)
+
+The strip is the top bar's ground lit to `surface`, as the level is, so it
+reads as the bar changing its words, not a new thing over the page. Its
+line is `critical`: closing loses what the app has not saved, the same act
+as a held red chip. A Tab hold over an app (`info`) and the battery's
+countdown use it too; the battery's line drains with the count.
 
 Key pills name keys as the keycaps print them: Esc, Enter, Tab, Fn, Sym.
 Letters are lowercase; an uppercase letter means Shift and that letter.
@@ -439,9 +449,12 @@ menu, then the page.
   go blank, so a second press can't start it again; Esc hides the card and
   the work goes on. The toast says how it went. Quicker changes never show
   it. A Wi-Fi join keeps "Joining…" in its row instead: it can take 45 s.
-- **Banner.** The shell's urgent word, in a tone's colour. It takes the top
-  bar's place while it shows, so the page does not move: "Battery 3%:
-  shutting down in 30 s".
+- **Strip.** The shell's word over an app. It takes the top bar's place
+  while it shows, so the page does not move: the bar's ground lit to
+  `surface`, an icon where the bar's sits, words with a key in a pill, and
+  a line along its foot in a tone, filling for a hold or draining for a
+  countdown: "Hold Esc to close Notes", "Hold Tab to lock", "Battery low:
+  shutting down in 15 s".
 - **Level.** The volume and brightness keys show the level in the top bar's
   place for 1.5 s.
 - **Sound.** Short notes of one key (A major), soft and below a third of
@@ -554,7 +567,7 @@ press keys on an unlocked device.
 At rest it goes dark again after 10 s without a key (sooner when Screen off
 after is shorter, never when it is Never), so a pocket keeps it lit only
 briefly. The brightness, volume and screenshot keys work on it, and the
-low battery banner shows. Toasts from apps don't.
+low battery warning shows. Toasts from apps don't.
 
 ## Dark
 
@@ -584,7 +597,7 @@ Two more savers, each its own setting:
 - One word on a chip, five letters or fewer when the bar is full.
 - Sentence case for titles and rows: "Close app", not "Close App".
 - Hints are lowercase: "Esc cancel".
-- Say what happens: "Hold to exit", "Press again".
+- Say what happens: "Hold to erase", "Press again".
 
 ## Template apps
 
@@ -592,7 +605,7 @@ Two more savers, each its own setting:
 |---|---|
 | Title bar, 30 px, title and status | Top bar, 18 px |
 | Five icon buttons over 4 to 8, ESC = 4 | Chips over 4 to 8; 4 is Esc where no chip sits on it |
-| Hold 4 or ESC on the first page to exit | Hold Esc 0.7 s |
+| Hold 4 or ESC on the first page to exit | Hold Esc 3 s, on any page |
 | Fn and H, help popup | Fn and H, help |
 | Fn and J, screenshot | the same |
 | Naive UI colours, light and dark | roles in Mint, Nord and Paper |

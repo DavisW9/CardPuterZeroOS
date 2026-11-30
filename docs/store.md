@@ -299,7 +299,7 @@ three on 5, 6 and 7.
 | Arrows | move | move; Left and Right, the category | scroll the description | the previous or next one |
 | 5, 6, 7 | Find; Update all | Find; Update all | Shots, the main action, Delete | |
 | s, u, r | find, update all, refresh | the same | | |
-| Esc | hold to exit | back home | back to the list | back to the page |
+| Esc | hold to close | back home | back to the list | back to the page |
 
 With a pointer, a press on a screenshot's left or right half shows the
 previous or next one.

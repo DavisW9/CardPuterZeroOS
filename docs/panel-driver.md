@@ -58,13 +58,13 @@ the refresh. M5's driver answers `ENOTTY`, and gh0st falls back to a 20 ms timer
 ### Overlay ioctl
 
 `GH0ST_FBIO_OVERLAY` (`_IOW('F', 0xC1, struct gh0st_fb_overlay)`) hands the driver an image to lay
-over every send. The shell's banner, an app's top bar and toasts go there, so an app drawing underneath never covers
+over every send. The shell's strip, an app's top bar and toasts go there, so an app drawing underneath never covers
 them, and the app's buffer never holds them. The shell's mouse cursor goes there too, over the app
 and the bar, so moving it draws nothing.
 
 ```c
 struct gh0st_fb_overlay {
-    __u32 slot;		/* 0 banner or an app's top bar, 1 popup, 2 cursor */
+    __u32 slot;		/* 0 strip or an app's top bar, 1 popup, 2 cursor */
     __u32 flags;		/* 0 */
     __u16 x, y, w, h;	/* w or h 0 clears the slot */
     __u64 pixels;		/* w*h RGB565, row by row */
@@ -72,7 +72,7 @@ struct gh0st_fb_overlay {
 };
 ```
 
-- Three slots. The banner and the popup are apart, so a banner at the top and a toast at the bottom
+- Three slots. The strip and the popup are apart, so a strip at the top and a toast at the bottom
   never merge into most of the screen. Slot 2, the cursor, is laid on last, over the other two.
 - Slots 0 and 1 hold up to 16384 pixels each, slot 2 up to 1024 (32 by 32). The cursor is 8 by 13.
 - The driver keeps each slot swapped and transposed in send order. It lays them on after the copy
