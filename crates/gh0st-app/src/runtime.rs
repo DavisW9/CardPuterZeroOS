@@ -4,6 +4,7 @@
 use crate::bars::{Bars, Chip};
 use crate::command::{Commands, Step};
 use crate::dialog::{self, Answer, Dialog};
+use crate::hit::{HitMap, Pointer, PointerKind, Target};
 use crate::key::{self, Key};
 use crate::menu::{Menu, Out, Sheet, SheetOut};
 use crate::page::{Cx, Job, JobEvent, Page, Request, Shared, Timer, Watch};
@@ -255,6 +256,11 @@ pub(crate) struct Runtime {
     /// The top page heard `covered` for what covers it now.
     covered: bool,
     bar: Bar,
+    /// What the frame on screen drew where, for a pointer.
+    hits: HitMap,
+    /// What a pointer press landed on, and the key it holds down, if any:
+    /// the release finishes it.
+    pointer_down: Option<(Target, Option<u16>)>,
     palette: String,
     pub dirty: bool,
     pub quit: bool,
@@ -303,6 +309,8 @@ impl Runtime {
             pressed: None,
             covered: false,
             bar: Bar::new(),
+            hits: HitMap::default(),
+            pointer_down: None,
             palette,
             dirty: true,
             quit: false,
@@ -781,6 +789,111 @@ impl Runtime {
     }
 
     /// One evdev key event.
+    /// A pointer event at `(x, y)` on the screen. It goes where the frame
+    /// on screen drew: the page hears it first, then it acts as the keys
+    /// for that spot would, through the same path keys take.
+    pub fn pointer(&mut self, kind: PointerKind, x: i32, y: i32, now: u64) {
+        let hit = self.hits.at(x, y);
+        let e = Pointer {
+            kind,
+            x,
+            y,
+            target: hit.map(|h| h.1),
+            rect: hit.map(|h| h.0).unwrap_or_default(),
+        };
+        if kind == PointerKind::Release {
+            if let Some((was, held)) = self.pointer_down.take() {
+                if let Some(code) = held {
+                    self.raw_key(code, 0, now);
+                } else if e.target.is_some_and(|t| t.same_spot(was)) {
+                    self.click(was, now);
+                }
+            }
+            return;
+        }
+        let covered =
+            !matches!(self.overlay, Overlay::None) || self.busy.as_ref().is_some_and(|b| b.shown);
+        if let (false, Some(top)) = (covered, self.stack.len().checked_sub(1)) {
+            let mut taken = false;
+            self.call(top, now, |p, cx| taken = p.pointer(&e, cx));
+            self.dirty = true;
+            if taken {
+                return;
+            }
+        }
+        match (kind, e.target) {
+            (PointerKind::Wheel(n), _) => {
+                let code = if n > 0 {
+                    keys_code::DOWN
+                } else {
+                    keys_code::UP
+                };
+                for _ in 0..n.unsigned_abs().min(16) {
+                    self.tap(code, now);
+                }
+            }
+            (_, Some(Target::Chip(n))) => {
+                // Held while the button is: a hold chip runs on a hold.
+                let code = key::digit_code(n);
+                self.raw_key(code, 1, now);
+                self.pointer_down = Some((Target::Chip(n), Some(code)));
+            }
+            // Over the menu, Help or a dialog, a press off the chips goes
+            // back, as a press outside a menu closes it.
+            _ if covered => {
+                if !matches!(self.overlay, Overlay::Dialog { .. }) {
+                    self.tap(keys_code::ESC, now);
+                }
+            }
+            (_, Some(t @ Target::Row { i, at, .. })) => {
+                let code = if i > at {
+                    keys_code::DOWN
+                } else {
+                    keys_code::UP
+                };
+                for _ in 0..i.abs_diff(at) {
+                    self.tap(code, now);
+                }
+                self.pointer_down = Some((t, None));
+            }
+            (_, Some(t @ Target::Cell { i, at, .. })) => {
+                let code = if i > at {
+                    keys_code::RIGHT
+                } else {
+                    keys_code::LEFT
+                };
+                for _ in 0..i.abs_diff(at) {
+                    self.tap(code, now);
+                }
+                self.pointer_down = Some((t, None));
+            }
+            (_, Some(Target::Command(id))) => {
+                if let Some(top) = self.stack.len().checked_sub(1) {
+                    self.call(top, now, |p, cx| p.command(id, Step::Run, cx));
+                }
+            }
+            (_, Some(Target::Raw(_)) | None) => {}
+        }
+    }
+
+    /// The release on what was pressed: a row or a tile opens, as Enter.
+    fn click(&mut self, t: Target, now: u64) {
+        if matches!(t, Target::Row { .. } | Target::Cell { .. }) {
+            self.tap(keys_code::ENTER, now);
+        }
+    }
+
+    /// A key pressed and let go at once.
+    fn tap(&mut self, code: u16, now: u64) {
+        self.raw_key(code, 1, now);
+        self.raw_key(code, 0, now);
+    }
+
+    /// What the frame on screen marked, for tests.
+    pub(crate) fn hits(&self) -> &[(Rect, Target)] {
+        self.hits.spots()
+    }
+
     pub fn raw_key(&mut self, code: u16, value: i32, now: u64) {
         let raw = self.stack.last().is_some_and(|p| p.raw_keys());
         self.kb.set_repeat_all(raw);
@@ -1597,7 +1710,8 @@ impl Runtime {
         let bars = page.bars();
         let area = bars.content(&t);
         {
-            let mut ui = Ui::new(&mut self.canvas, &t, area);
+            self.hits.clear();
+            let mut ui = Ui::new(&mut self.canvas, &t, &mut self.hits, area);
             gh0st_ui::lint::area(Some(area));
             page.draw(&mut ui);
             gh0st_ui::lint::area(None);
@@ -1657,10 +1771,12 @@ impl Runtime {
             Overlay::Menu(_) => {
                 let chips = [none, none, none, none, menu(Look::On)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::Help(_) => {
                 let chips = [none, none, none, none, menu(Look::Normal)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::Dialog { d, .. } if d.typing() => {
                 let h: Vec<Hint> = d
@@ -1689,9 +1805,13 @@ impl Runtime {
                     };
                 }
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::None if bars.corner && bars.menu => {
                 widgets::corner_chip(&mut self.canvas, &t, &menu(Look::Normal));
+                let w = t.m.rail_w;
+                let r = Rect::new(t.m.width - w, t.m.height - t.m.hint_h, w, t.m.hint_h);
+                self.hits.add(r, Target::Chip(8));
             }
             Overlay::None if !bars.bottom => {}
             Overlay::None if page.typing() && bars.search.is_some() => {
@@ -1764,8 +1884,10 @@ impl Runtime {
                 }
                 if bars.over {
                     widgets::action_bar_over(&mut self.canvas, &t, &chips);
+                    mark_chips(&mut self.hits, &t, &chips);
                 } else {
                     widgets::action_bar(&mut self.canvas, &t, &chips);
+                    mark_chips(&mut self.hits, &t, &chips);
                 }
             }
         }
@@ -1782,6 +1904,21 @@ impl Runtime {
                 .map(|h| h.pc);
             widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, held);
         }
+    }
+}
+
+/// Marks the slot of each chip in the bar, its whole key's width, as that
+/// chip's key.
+fn mark_chips(hits: &mut HitMap, t: &Theme, chips: &[widgets::Chip; 5]) {
+    let pitch = t.m.softkey_x[1] - t.m.softkey_x[0];
+    for i in (0..5).filter(|&i| !chips[i].is_empty()) {
+        let r = Rect::new(
+            t.m.softkey_x[i] - pitch / 2,
+            t.m.height - t.m.hint_h,
+            pitch,
+            t.m.hint_h,
+        );
+        hits.add(r, Target::Chip(i as u8 + 4));
     }
 }
 

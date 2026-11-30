@@ -1,0 +1,221 @@
+//! A pointer acts where it lands, as the keys for that spot would: rows,
+//! tiles, chips, the menu and a page's own spots.
+
+use gh0st_app::gfx::Rect;
+use gh0st_app::gfx::widgets::{AppItem, Visual};
+use gh0st_app::prelude::*;
+use gh0st_app::testing::Driver;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+const FIND: u32 = 1;
+
+struct Names {
+    list: List,
+    log: Log,
+    at: Rc<Cell<usize>>,
+}
+
+impl Page for Names {
+    fn title(&self) -> &str {
+        "Names"
+    }
+
+    fn bars(&self) -> Bars {
+        Bars::top()
+            .chip(5, Chip::new("minus", "Less"))
+            .chip(7, Chip::new("trash-2", "Wipe").danger().hold())
+    }
+
+    fn commands(&self, c: &mut Commands) {
+        c.add(Command::action(FIND, "Find").chip(6, "search", "Find"));
+    }
+
+    fn command(&mut self, id: u32, _: Step, _: &mut Cx) {
+        self.log.borrow_mut().push(format!("command {id}"));
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        match self.list.key(key) {
+            Some(Action::Open(i)) => self.log.borrow_mut().push(format!("open {i}")),
+            _ if matches!(key, Key::Soft(_)) => self.log.borrow_mut().push(format!("{key:?}")),
+            _ => {}
+        }
+        self.at.set(self.list.selected());
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let rows: Vec<Row> = (0..30).map(|i| Row::text(NAMES[i % NAMES.len()])).collect();
+        ui.list(&self.list, &rows);
+    }
+}
+
+const NAMES: &[&str] = &["Ada", "Bo", "Cy", "Di", "Ed", "Flo"];
+
+fn names() -> (Driver, Log, Rc<Cell<usize>>) {
+    let log = Log::default();
+    let at = Rc::new(Cell::new(0));
+    let d = Driver::new(Names {
+        list: List::stopping(),
+        log: log.clone(),
+        at: at.clone(),
+    });
+    (d, log, at)
+}
+
+fn centre(r: Rect) -> (i32, i32) {
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+fn spot(d: &mut Driver, want: impl Fn(Target) -> bool) -> (i32, i32) {
+    let hits = d.hits();
+    let (r, _) = hits
+        .iter()
+        .find(|(_, t)| want(*t))
+        .expect("the frame marks it");
+    centre(*r)
+}
+
+#[test]
+fn a_row_clicked_is_picked_then_opened() {
+    let (mut d, log, at) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 3, .. }));
+    d.press(x, y);
+    assert_eq!(at.get(), 3, "the press selects it");
+    assert!(log.borrow().is_empty(), "and opens nothing yet");
+    d.release(x, y);
+    assert_eq!(*log.borrow(), ["open 3"]);
+}
+
+#[test]
+fn a_release_elsewhere_opens_nothing() {
+    let (mut d, log, _) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 2, .. }));
+    let (x2, y2) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
+    d.press(x, y).release(x2, y2);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn the_wheel_moves_as_up_and_down() {
+    let (mut d, _, at) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
+    d.wheel(x, y, 4);
+    assert_eq!(at.get(), 4);
+    d.wheel(x, y, -1);
+    assert_eq!(at.get(), 3);
+}
+
+#[test]
+fn chips_run_as_their_keys_and_a_hold_chip_wants_a_hold() {
+    let (mut d, log, _) = names();
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(5));
+    d.click(x, y);
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(6));
+    d.click(x, y);
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(7));
+    d.click(x, y);
+    assert_eq!(
+        *log.borrow(),
+        ["Soft(5)", &format!("command {FIND}")],
+        "a click on a hold chip is too short"
+    );
+    d.press(x, y).wait(1000).release(x, y);
+    assert_eq!(log.borrow().last().map(String::as_str), Some("Soft(7)"));
+}
+
+#[test]
+fn the_menu_chip_opens_the_menu_and_a_press_off_it_closes_it() {
+    let (mut d, _, _) = names();
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(8));
+    d.click(x, y);
+    assert!(d.menu_open());
+    d.click(5, 30);
+    assert!(!d.menu_open());
+}
+
+const SWATCH: u32 = 9;
+
+struct Canvas {
+    log: Log,
+}
+
+impl Page for Canvas {
+    fn title(&self) -> &str {
+        "Canvas"
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if e.target == Some(Target::Raw(SWATCH)) && e.kind == PointerKind::Press {
+            self.log
+                .borrow_mut()
+                .push(format!("swatch at {},{}", e.x, e.y));
+            return true;
+        }
+        false
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let a = ui.area();
+        let r = Rect::new(a.x + 10, a.y + 10, 40, 40);
+        let accent = ui.theme().c.accent;
+        ui.canvas().fill(r, accent);
+        ui.hit(r, Target::Raw(SWATCH));
+    }
+}
+
+#[test]
+fn a_page_hears_its_own_spots() {
+    let log = Log::default();
+    let mut d = Driver::new(Canvas { log: log.clone() });
+    let (x, y) = spot(&mut d, |t| t == Target::Raw(SWATCH));
+    d.click(x, y);
+    assert_eq!(*log.borrow(), [format!("swatch at {x},{y}")]);
+}
+
+struct Shelf {
+    grid: Grid,
+    log: Log,
+}
+
+impl Page for Shelf {
+    fn title(&self) -> &str {
+        "Shelf"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        if let Some(i) = self.grid.key(key) {
+            self.log.borrow_mut().push(format!("open {i}"));
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let tint = ui.theme().c.tints[0];
+        let items: Vec<AppItem> = NAMES
+            .iter()
+            .map(|n| AppItem {
+                label: n,
+                note: "",
+                visual: Visual::Letter { ch: 'A', tint },
+                pinned: false,
+                count: 0,
+                tag: None,
+            })
+            .collect();
+        ui.tiles(&self.grid, &items);
+    }
+}
+
+#[test]
+fn a_tile_clicked_opens() {
+    let log = Log::default();
+    let mut d = Driver::new(Shelf {
+        grid: Grid::new(),
+        log: log.clone(),
+    });
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Cell { i: 5, .. }));
+    d.click(x, y);
+    assert_eq!(*log.borrow(), ["open 5"]);
+}

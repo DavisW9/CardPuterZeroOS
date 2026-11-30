@@ -763,6 +763,59 @@ step along the rows, Up and Down move a row, and `key` returns the tile Enter
 opened. The Store's home is one, with a list in its place when the user
 picks List.
 
+## A pointer
+
+A mouse, or a touch, acts where it lands, as the keys for that spot would.
+Each frame records what it drew: `ui.list` and `ui.apps` mark their rows,
+`ui.tiles` its tiles, and the bar its chips. So a page built from these
+takes a pointer with no code of its own:
+
+| Pointer | Does |
+|---|---|
+| Press on a row or a tile | Selects it, as Up and Down, or Left and Right, would |
+| Release on the same one | Opens it, as Enter |
+| Press on a chip | Presses its key; the release lets it go, so a hold chip wants a hold |
+| Press over the menu or Help, off the chips | Goes back, as Esc |
+| The wheel | Up or Down, a notch a step |
+
+A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
+or `Target::Command(id)` to run a command on a press. `Page::pointer`
+hears every press, release and wheel first, with what is under it; return
+true to take it.
+
+```rust
+use gh0st_app::gfx::Rect;
+use gh0st_app::prelude::*;
+
+const SWATCH: u32 = 1;
+
+struct Paint {
+    picked: bool,
+}
+
+impl Page for Paint {
+    fn title(&self) -> &str {
+        "Paint"
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        let hit = e.target == Some(Target::Raw(SWATCH)) && e.kind == PointerKind::Press;
+        self.picked |= hit;
+        hit
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let a = ui.area();
+        let r = Rect::new(a.x + 10, a.y + 10, 40, 40);
+        let accent = ui.theme().c.accent;
+        ui.canvas().fill(r, accent);
+        ui.hit(r, Target::Raw(SWATCH));
+    }
+}
+```
+
+`testing::Driver` has `click`, `press`, `release`, `wheel` and `hits`.
+
 ## Drawing
 
 Each `Ui` call stacks below the last, inside the page's area, with the OS

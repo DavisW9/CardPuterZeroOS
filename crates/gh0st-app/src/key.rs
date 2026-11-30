@@ -3,6 +3,14 @@
 
 use gh0st_core::keys::{self, State, code};
 
+/// The input code of digit key `n` (0 to 9), as a chip's key sends it.
+pub(crate) fn digit_code(n: u8) -> u16 {
+    match n {
+        0 => 11,
+        n => n as u16 + 1,
+    }
+}
+
 /// One key press. Held keys repeat as more presses of the same key; the SDK
 /// sends releases to no one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

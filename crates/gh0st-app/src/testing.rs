@@ -95,6 +95,41 @@ impl Driver {
         self
     }
 
+    /// A pointer pressed and let go at `(x, y)`, on the frame drawn last.
+    pub fn click(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.press(x, y).release(x, y)
+    }
+
+    /// A pointer pressed at `(x, y)`; [`release`](Driver::release) lets it
+    /// go, so a hold chip can be held.
+    pub fn press(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Press, x, y)
+    }
+
+    pub fn release(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Release, x, y)
+    }
+
+    /// The wheel turned `notches` over `(x, y)`: positive is down.
+    pub fn wheel(&mut self, x: i32, y: i32, notches: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Wheel(notches), x, y)
+    }
+
+    fn pointer(&mut self, kind: crate::PointerKind, x: i32, y: i32) -> &mut Driver {
+        // The pointer lands on what is on screen: the latest frame.
+        self.rt.render();
+        self.now += 30;
+        self.rt.pointer(kind, x, y, self.now);
+        self.rt.tick(self.now);
+        self
+    }
+
+    /// What the last frame marked for a pointer, last drawn on top.
+    pub fn hits(&mut self) -> Vec<(gh0st_ui::Rect, crate::Target)> {
+        self.rt.render();
+        self.rt.hits().to_vec()
+    }
+
     /// Lets `ms` pass, firing timers on the way.
     pub fn wait(&mut self, ms: u64) -> &mut Driver {
         let end = self.now + ms;

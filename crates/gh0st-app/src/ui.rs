@@ -4,6 +4,7 @@
 
 use crate::field::TextField;
 use crate::form::Form;
+use crate::hit::{HitMap, Target};
 use crate::list::{List, Row, Scroll, Trail};
 use gh0st_ui::font::Font;
 use gh0st_ui::icon::{self, IconSize};
@@ -14,20 +15,29 @@ use gh0st_ui::{Canvas, Color, Rect, Theme};
 pub struct Ui<'a> {
     c: &'a mut Canvas,
     t: &'a Theme,
+    hits: &'a mut HitMap,
     area: Rect,
     y: i32,
 }
 
 impl<'a> Ui<'a> {
-    pub(crate) fn new(c: &'a mut Canvas, t: &'a Theme, area: Rect) -> Ui<'a> {
+    pub(crate) fn new(c: &'a mut Canvas, t: &'a Theme, hits: &'a mut HitMap, area: Rect) -> Ui<'a> {
         c.set_clip(area);
         c.fill(area, t.c.bg);
         Ui {
             c,
             t,
+            hits,
             area,
             y: area.y + t.m.margin_v,
         }
+    }
+
+    /// Marks `r` (screen pixels, clipped to the page) as `target` for a
+    /// pointer, for what the page draws itself: a press there comes to
+    /// [`Page::pointer`](crate::Page::pointer), or runs the command.
+    pub fn hit(&mut self, r: Rect, target: Target) {
+        self.hits.add(r.intersect(&self.area), target);
     }
 
     /// The page's whole area: the screen minus the bars it asked for.
@@ -205,6 +215,7 @@ impl<'a> Ui<'a> {
         let rest = if alone { self.area } else { self.rest() };
         let visible = (rest.h / row_h).max(1) as usize;
         let first = list.layout(rows.len(), visible);
+        let id = self.hits.next_list();
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = if alone {
@@ -215,6 +226,14 @@ impl<'a> Ui<'a> {
         for (i, row) in rows.iter().enumerate().skip(first).take(visible) {
             let r = Rect::new(x, top + (i - first) as i32 * row_h, w, row_h);
             let selected = i == list.selected();
+            self.hit(
+                r,
+                Target::Row {
+                    list: id,
+                    i,
+                    at: list.selected(),
+                },
+            );
             let (icon, tint) = if row.marked {
                 if !selected {
                     widgets::marked_row(self.c, t, r);
@@ -291,11 +310,20 @@ impl<'a> Ui<'a> {
         let row_h = t.m.app_row_h;
         let visible = (rest.h / row_h).max(1) as usize;
         let first = list.layout(items.len(), visible);
+        let id = self.hits.next_list();
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = rest.y + (rest.h - visible as i32 * row_h) / 2;
         for (i, item) in items.iter().enumerate().skip(first).take(visible) {
             let r = Rect::new(x, top + (i - first) as i32 * row_h, w, row_h);
+            self.hit(
+                r,
+                Target::Row {
+                    list: id,
+                    i,
+                    at: list.selected(),
+                },
+            );
             widgets::app_row(self.c, t, r, item, i == list.selected());
         }
         let track = Rect::new(x, top, w, visible as i32 * row_h);
@@ -323,6 +351,7 @@ impl<'a> Ui<'a> {
         let tile_w = (area.w - (cols as i32 - 1) * t.m.gap) / cols as i32;
         let tile_h = (area.h - (rows as i32 - 1) * t.m.gap) / rows as i32;
         let first = grid.layout(items.len(), cols, rows);
+        let id = self.hits.next_grid();
         for (i, item) in items.iter().enumerate().skip(first).take(cols * rows) {
             let k = i - first;
             let r = Rect::new(
@@ -330,6 +359,14 @@ impl<'a> Ui<'a> {
                 area.y + (k / cols) as i32 * (tile_h + t.m.gap),
                 tile_w,
                 tile_h,
+            );
+            self.hit(
+                r,
+                Target::Cell {
+                    grid: id,
+                    i,
+                    at: grid.selected(),
+                },
             );
             widgets::tile(self.c, t, r, item, i == grid.selected());
         }

@@ -233,6 +233,17 @@ pub trait Page {
         let _ = (front, cx);
     }
 
+    /// A pointer pressed, let go or scrolled over the page. Return true
+    /// to take it. Otherwise the SDK acts as the keys would: a press on a
+    /// list's row selects it and the release opens it (Enter), a chip
+    /// runs as its key, a command runs, and the wheel moves as Up and
+    /// Down. Mark what the page draws itself with
+    /// [`Ui::hit`](crate::Ui::hit).
+    fn pointer(&mut self, e: &crate::hit::Pointer, cx: &mut Cx) -> bool {
+        let _ = (e, cx);
+        false
+    }
+
     /// The least time between two frames, in ms. A page that changes faster
     /// than the panel can show (a terminal under a flood of output) sets it
     /// near the panel's refresh, and the SDK draws the latest state at most

@@ -10,6 +10,7 @@ mod field;
 mod form;
 pub mod frames;
 pub mod helper;
+mod hit;
 mod key;
 mod list;
 pub mod media;
@@ -45,6 +46,7 @@ pub use gh0st_core::keys::{Key as RawKey, State as KeyState};
 pub use gh0st_core::sound::Sound;
 /// What a toast or a top-bar word says about itself.
 pub use gh0st_ui::theme::Tone;
+pub use hit::{Pointer, PointerKind, Target};
 pub use key::{Key, codes};
 pub use list::{Action, Grid, List, Row, Scroll, cycle};
 pub use page::{Cx, Handler, Job, JobEvent, Page, Pick, Post, Settings, Timer, Watch};
@@ -66,7 +68,7 @@ pub use gh0st_ui as gfx;
 pub mod prelude {
     pub use crate::{
         Action, Answer, Bars, Chip, Command, Commands, Cx, Dialog, Edit, Form, Grid, Job, JobEvent,
-        Key, List, Page, Row, Scroll, Search, Sound, Step, Steps, TextField, Timer, Tone, Ui,
-        Watch,
+        Key, List, Page, Pointer, PointerKind, Row, Scroll, Search, Sound, Step, Steps, Target,
+        TextField, Timer, Tone, Ui, Watch,
     };
 }
