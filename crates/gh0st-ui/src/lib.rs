@@ -2,6 +2,7 @@
 //! the shared widgets, and the ways a frame leaves the process.
 
 pub mod canvas;
+pub mod cells;
 pub mod color;
 pub mod display;
 pub mod drm;

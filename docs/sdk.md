@@ -955,6 +955,16 @@ toast a tone.
 clipped, a row at a time: a camera frame or a video. It is the fast path;
 `canvas.image` blends and is for icons and pictures with alpha.
 
+### Text in cells
+
+A page of monospaced text, as Text and the terminal draw, sets it in
+`gfx::cells::CellGrid`. `CellGrid::sized(i)` is text size `i` of
+Terminus, the face both use: the cell's width and height, its baseline,
+the regular, bold and icon faces. `fit(w, h)` is the columns and rows that
+fit a rect, `cell(x, y, col, row)` a cell's rect, and `at(x, y, px, py)`
+the cell under a point, for a pointer press. A bigger screen fits more
+cells, never bigger ones.
+
 ## Work in the background
 
 `cx.spawn` runs a program without a shell. Its output reaches `job` a line at
