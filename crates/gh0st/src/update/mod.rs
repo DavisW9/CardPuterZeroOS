@@ -12,8 +12,8 @@ mod unused;
 use gh0st_core::battery;
 use gh0st_core::notify::{self, Notice};
 use gh0st_core::update::{
-    self, Group, KERNEL_BATTERY, MIN_BATTERY, Outcome, Package, Phase, Progress, Restart, State,
-    UNUSED_ITEM, Unused,
+    self, Group, MIN_BATTERY, Outcome, Package, Phase, Progress, Restart, State, UNUSED_ITEM,
+    Unused,
 };
 use std::collections::HashSet;
 use std::io::Read;
@@ -1052,34 +1052,34 @@ pub(crate) fn dpkg_interrupted() -> bool {
     std::fs::read_dir("/var/lib/dpkg/updates").is_ok_and(|mut d| d.next().is_some())
 }
 
-/// Battery rules: the kernel set needs more than 50%, charging or not;
-/// anything else 30% or the charger. No battery found (a bench supply):
-/// fine.
+/// An install needs 30% or the charger. The kernel set gets its own
+/// outcome: a cut there can stop the device booting. No battery found (a
+/// bench supply): fine.
 pub(crate) fn power_ok(kernel: bool) -> Result<(), (Outcome, String)> {
     // `$GH0ST_POWER_SUPPLY`: a fake tree, so a test never reads the host's.
     let root = std::env::var_os("GH0ST_POWER_SUPPLY").map_or_else(
         || "/sys/class/power_supply".into(),
         std::path::PathBuf::from,
     );
-    let Some(r) = battery::find(&root).as_deref().and_then(battery::sample) else {
+    match battery::find(&root).as_deref().and_then(battery::sample) {
+        Some(r) => battery_ok(kernel, r),
+        None => Ok(()),
+    }
+}
+
+fn battery_ok(kernel: bool, r: battery::Reading) -> Result<(), (Outcome, String)> {
+    if r.charging || r.percent >= MIN_BATTERY {
         return Ok(());
+    }
+    let outcome = if kernel {
+        Outcome::BatteryKernel
+    } else {
+        Outcome::Battery
     };
-    if kernel && r.percent <= KERNEL_BATTERY {
-        return Err((
-            Outcome::BatteryKernel,
-            format!(
-                "Kernel update needs over {KERNEL_BATTERY}%, at {}%",
-                r.percent
-            ),
-        ));
-    }
-    if !r.charging && r.percent < MIN_BATTERY {
-        return Err((
-            Outcome::Battery,
-            format!("Battery at {}%: charge it first", r.percent),
-        ));
-    }
-    Ok(())
+    Err((
+        outcome,
+        format!("Battery at {}%: charge it first", r.percent),
+    ))
 }
 
 fn space_ok(st: &State) -> Result<(), (Outcome, String)> {
@@ -1203,6 +1203,17 @@ pub fn short_version(v: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_install_needs_30_percent_or_the_charger() {
+        let at = |percent, charging| battery::Reading { percent, charging };
+        let outcome = |kernel, r| battery_ok(kernel, r).err().map(|e| e.0);
+        assert_eq!(outcome(true, at(30, false)), None);
+        assert_eq!(outcome(true, at(29, false)), Some(Outcome::BatteryKernel));
+        assert_eq!(outcome(true, at(5, true)), None, "the charger is in");
+        assert_eq!(outcome(false, at(29, false)), Some(Outcome::Battery));
+        assert_eq!(outcome(false, at(5, true)), None);
+    }
+
     use super::*;
 
     fn scratch_reporter(name: &str) -> Reporter {

@@ -43,8 +43,8 @@ pub fn pending_path() -> PathBuf {
     state_dir().join("pending")
 }
 
-/// The packages that rewrite the boot partition. With any of them in an
-/// install, the battery must be above [`KERNEL_BATTERY`].
+/// The packages that rewrite the boot partition. An install with any of
+/// them says so when the battery is short.
 pub fn is_kernel_set(name: &str) -> bool {
     matches!(
         name,
@@ -52,9 +52,7 @@ pub fn is_kernel_set(name: &str) -> bool {
     ) || name.starts_with("linux-image-")
 }
 
-/// An install with the kernel set needs more than this, charging or not.
-pub const KERNEL_BATTERY: u8 = 50;
-/// Any other install needs this much, or the charger.
+/// An install needs this much battery, or the charger.
 pub const MIN_BATTERY: u8 = 30;
 
 /// What a package needs once installed.

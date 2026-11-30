@@ -10,7 +10,7 @@ use gh0st_app::gfx::widgets::{self, Hint, Row as WRow, Trailing};
 use gh0st_app::helper::{Finished, Helper};
 use gh0st_app::prelude::*;
 use gh0st_app::system;
-use gh0st_core::update::{self, Group, KERNEL_BATTERY, Outcome, Phase, Progress, Restart, State};
+use gh0st_core::update::{self, Group, MIN_BATTERY, Outcome, Phase, Progress, Restart, State};
 
 const APP_ICON: &str = "refresh-cw";
 /// Dialog ids.
@@ -43,7 +43,7 @@ enum View {
     Never,
     Current,
     Ready,
-    /// The kernel set is in the list and the battery is at 50% or less.
+    /// The kernel set is in the list, the battery under 30% and no charger.
     KernelBattery(u8),
     Busy(Progress),
     Done(Restart),
@@ -149,7 +149,7 @@ impl Updates {
     /// battery is too low for it.
     fn kernel_short(&self) -> Option<u8> {
         let b = self.battery?;
-        (self.state.kernel() && b.percent <= KERNEL_BATTERY).then_some(b.percent)
+        (self.state.kernel() && !b.charging && b.percent < MIN_BATTERY).then_some(b.percent)
     }
 
     fn busy(&self) -> bool {
@@ -177,7 +177,7 @@ impl Updates {
         if let Some(pct) = self.kernel_short() {
             cx.toast_tone(
                 Tone::Warning,
-                &format!("Kernel update needs over {KERNEL_BATTERY}%, at {pct}%"),
+                &format!("Kernel update needs {MIN_BATTERY}%, at {pct}%"),
             );
             return;
         }
@@ -236,7 +236,9 @@ impl Updates {
                     self.check(cx);
                 }
             }
-            View::KernelBattery(_) | View::Busy(_) => {}
+            // The charger may be in by now: the battery is read again.
+            View::KernelBattery(_) => self.ask_install(cx),
+            View::Busy(_) => {}
         }
     }
 
@@ -681,11 +683,11 @@ impl Page for Updates {
             View::KernelBattery(pct) => ui.notice(
                 "triangle-alert",
                 Some(Tone::Warning),
-                &format!("Kernel update needs over {KERNEL_BATTERY}%"),
+                &format!("Kernel update needs {MIN_BATTERY}%"),
                 &format!(
-                    "The battery is at {pct}%. Charge it, then install.\nA power cut here can stop the device booting."
+                    "The battery is at {pct}%. Plug in the charger, then install.\nA power cut here can stop the device booting."
                 ),
-                &[],
+                &[("Enter", "install")],
             ),
             View::Busy(p) => self.draw_busy(ui, &p),
             View::Done(r) => {
