@@ -894,7 +894,10 @@ pub fn find_bar(
     } else {
         text_in(c, f, field, query, t.c.fg)
     };
-    caret(c, t, end + t.m.caret_gap, r.y + 4, r.h - 7, true);
+    // The text's height, not a taller bar's.
+    let h = r.h.min(theme::CARDPUTER.hint_h) - 7;
+    let top = r.y + 1 + (r.h - 1 - h) / 2;
+    caret(c, t, end + t.m.caret_gap, top, h, true);
 }
 
 /// The caret where text goes, `h` tall from `top`: in the accent while
@@ -2431,6 +2434,30 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_find_bar_s_caret_keeps_the_text_s_height_in_a_taller_bar() {
+        let tallest = |t: &Theme| {
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            find_bar(&mut c, t, "a", &[], &mut |_, _| {});
+            let r = hint_rect(t);
+            let mut best = 0;
+            for x in 4..r.w - 4 {
+                let mut run = 0;
+                for y in r.y + 3..r.bottom() - 3 {
+                    run = if c.get(x, y) == t.c.accent {
+                        run + 1
+                    } else {
+                        0
+                    };
+                    best = best.max(run);
+                }
+            }
+            best
+        };
+        let panel = tallest(&Theme::new(theme::MINT));
+        assert_eq!(tallest(&Theme::sized(theme::MINT, 320, 240)), panel);
+    }
 
     #[test]
     fn a_context_menu_opens_at_the_point_and_flips_to_stay_on_screen() {
