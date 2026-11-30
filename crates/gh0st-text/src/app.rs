@@ -16,9 +16,9 @@ use crate::recent::Recent;
 use crate::view::{self, Glyph};
 use crate::warm;
 use crate::watch::{Change, FileWatch};
+use gh0st_app::gfx::cells::CellGrid;
 use gh0st_app::gfx::color::mix;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::theme::{self, TermFace};
+use gh0st_app::gfx::theme;
 use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{Pick, PickSpec, RawKey};
@@ -1090,12 +1090,12 @@ impl Editor {
         self.saving.is_some()
     }
 
-    fn look(&self) -> Look {
-        Look::of(&theme::TERM_TERMINUS[self.size.min(theme::TERM_TERMINUS.len() - 1)])
+    fn look(&self) -> CellGrid {
+        CellGrid::sized(self.size)
     }
 
     fn rows(&self) -> usize {
-        (self.area.h / self.look().ch).max(1) as usize
+        self.look().fit(self.area.w, self.area.h).1
     }
 
     fn lines(&self) -> Lines {
@@ -1113,7 +1113,7 @@ impl Editor {
     fn cols(&self) -> u32 {
         let look = self.look();
         let w = self.area.w - self.gutter_cells() as i32 * look.cw - theme::TEXT_GUTTER_GAP;
-        (w / look.cw).max(1) as u32
+        look.fit(w, look.ch).0 as u32
     }
 
     /// The selection, start to end, if any.
@@ -1956,7 +1956,7 @@ impl Editor {
 
     /// Bytes on a row of the hex view.
     fn hex_per(&self) -> u64 {
-        hex_per((self.area.w / self.look().cw) as usize) as u64
+        hex_per(self.look().fit(self.area.w, self.area.h).0) as u64
     }
 
     fn hex_key(&mut self, k: &RawKey) {
@@ -2245,30 +2245,6 @@ impl Line {
 /// The column `n` bytes into a long line.
 fn byte_col(n: u64) -> u32 {
     n.min(u32::MAX as u64) as u32
-}
-
-/// A face and the cell it sets in.
-#[derive(Clone, Copy)]
-struct Look {
-    font: Font,
-    bold: Font,
-    cw: i32,
-    ch: i32,
-    base: i32,
-}
-
-impl Look {
-    fn of(face: &TermFace) -> Look {
-        let font = face.regular;
-        let ch = font.line.max(1);
-        Look {
-            font,
-            bold: face.bold.unwrap_or(font),
-            cw: font.measure("M").max(1),
-            ch,
-            base: font.ascent + (ch - font.ascent + font.descent) / 2,
-        }
-    }
 }
 
 impl Page for Editor {
@@ -2686,8 +2662,7 @@ impl Page for Editor {
             Command::choice(cmd::PAGE, "Page up, down", "").keys("PgUp PgDn"),
         ));
         c.group("View");
-        let face = &theme::TERM_TERMINUS[self.size.min(theme::TERM_TERMINUS.len() - 1)];
-        let l = Look::of(face);
+        let l = self.look();
         c.add(
             Command::choice(cmd::SIZE, "Text size", format!("{}x{}", l.cw, l.ch))
                 .keys("Fn+r Fn+t")
@@ -2763,6 +2738,7 @@ impl Page for Editor {
         let t: Theme = *ui.theme();
         let area = ui.area();
         let look = self.look();
+        let bold = look.bold_or_regular();
         let gutter = self.gutter_cells() as i32;
         let cols = self.cols();
         let rows = self.rows();
@@ -2945,7 +2921,7 @@ impl Page for Editor {
                         _ => t.c.syntax(role),
                     };
                     let font = if role == Role::Heading {
-                        look.bold
+                        bold
                     } else {
                         look.font
                     };
@@ -3026,10 +3002,18 @@ fn hex_per(cols: usize) -> usize {
         .unwrap_or(4)
 }
 
-fn draw_hex(ui: &mut Ui, t: &Theme, area: Rect, look: Look, b: &mut Buffer, top: u64, cursor: u64) {
+fn draw_hex(
+    ui: &mut Ui,
+    t: &Theme,
+    area: Rect,
+    look: CellGrid,
+    b: &mut Buffer,
+    top: u64,
+    cursor: u64,
+) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let per = hex_per((area.w / look.cw) as usize);
-    let rows = (area.h / look.ch) as usize;
+    let (cols, rows) = look.fit(area.w, area.h);
+    let per = hex_per(cols);
     let top = top / per as u64 * per as u64;
     let len = b.len();
     let sel = mix(t.c.bg, t.c.accent, theme::TEXT_SELECT);
