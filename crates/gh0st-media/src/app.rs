@@ -1689,6 +1689,28 @@ impl Page for Media {
          file, so one that is damaged can't take the app down."
     }
 
+    /// Where the screen has room, under the grid: the selected file's
+    /// date and size, and its pixels and length once probed.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let (View::Grid, Some(e)) = (self.view, self.entry()) else {
+            return Vec::new();
+        };
+        let mut d = vec![("Date", media::date(e.when))];
+        if e.look == Look::Folder {
+            return d;
+        }
+        d.push(("Size", files::size(e.bytes)));
+        if let Some(i) = self.infos.get(&e.path) {
+            if i.w > 0 {
+                d.push(("Pixels", format!("{}\u{d7}{}", i.w, i.h)));
+            }
+            if i.dur_ms > 0 {
+                d.push(("Length", media::clock(i.dur_ms)));
+            }
+        }
+        d
+    }
+
     fn bars(&self) -> Bars {
         match self.view {
             View::Start => Bars::top(),

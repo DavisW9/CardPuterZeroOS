@@ -142,3 +142,28 @@ fn a_press_on_the_seek_bar_goes_to_that_place() {
     d.click(bar.x + bar.w * 4 / 5, y).pump(100);
     assert_eq!(d.frame().get(x, y), accent, "it went four fifths in");
 }
+
+/// Where the screen has room, the grid shows the selected file's date and
+/// size under it.
+#[test]
+fn a_taller_screen_shows_the_selected_file_s_detail() {
+    let h = home("detail", 3);
+    std::fs::write(h.join("Pictures/p01.jpg"), vec![0u8; 3_000_000]).unwrap();
+    let mut d = Driver::sized(Media::with(Source::Fake, h, None), 320, 240);
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter");
+    let strip = |d: &mut Driver| {
+        let c = d.frame();
+        (170..200)
+            .flat_map(|y| (0..320).map(move |x| (x, y)))
+            .map(|(x, y)| c.get(x, y))
+            .collect::<Vec<_>>()
+    };
+    let first = strip(&mut d);
+    step(&mut d, "c");
+    assert_ne!(strip(&mut d), first, "another file, another size");
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    let below = cells(&mut d).iter().map(|c| c.0.bottom()).max();
+    assert!(below < Some(170), "the grid stays above it");
+}

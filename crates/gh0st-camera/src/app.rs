@@ -1323,6 +1323,18 @@ impl Page for Camera {
         self.view == View::Finder
     }
 
+    /// Where the screen has room, under the gallery: the selected shot's
+    /// date and size.
+    fn detail(&self) -> Vec<(&str, String)> {
+        match (self.view, self.shots.get(self.tiles.at())) {
+            (View::Gallery, Some(s)) => vec![
+                ("Date", media::date(s.when)),
+                ("Size", files::size(s.bytes)),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
     fn bars(&self) -> Bars {
         match self.view {
             View::Finder => {
