@@ -484,6 +484,16 @@ mod tests {
     }
 
     #[test]
+    fn a_length_told_before_the_draw_moves_the_keys_over_it() {
+        let mut l = List::stopping();
+        l.select(5);
+        l.set_len(3);
+        assert_eq!(l.selected(), 2, "the selection stays on the rows");
+        l.key(Key::Up);
+        assert_eq!(l.selected(), 1, "a key moves before any draw");
+    }
+
+    #[test]
     fn scrolls_to_keep_the_selection_visible() {
         let mut l = List::new();
         l.select(7);

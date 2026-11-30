@@ -2702,7 +2702,11 @@ impl Page for Settings {
                 })
                 .unwrap_or_default(),
             (PageId::Root, Act::Open(PageId::Wifi | PageId::Network)) => {
-                let Some(i) = s.ifaces.iter().find(|i| !i.ipv4.is_empty()) else {
+                let Some(i) = s
+                    .ifaces
+                    .iter()
+                    .find(|i| !i.ipv4.is_empty() && i.name != "lo")
+                else {
                     return Vec::new();
                 };
                 vec![
@@ -2726,6 +2730,9 @@ impl Page for Settings {
     /// moves those would move it, and setup's network step keeps off its
     /// Wi-Fi switch: both take the press and do nothing.
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if let PointerKind::Wheel(_) = e.kind {
+            return false;
+        }
         match e.target {
             Some(Target::Row { i, .. }) => {
                 self.state.moving.is_some() || (self.wifi_step() && i == 0)

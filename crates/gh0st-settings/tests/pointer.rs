@@ -52,5 +52,6 @@ fn a_taller_screen_shows_the_selected_row_s_detail() {
     let display = strip(&mut d);
     d.keys("pagedown\npagedown");
     assert_eq!(d.title(), "Settings");
+    assert_eq!(d.lint(), Vec::<String>::new(), "the panel keeps the rules");
     assert_ne!(strip(&mut d), display, "About's detail is drawn");
 }

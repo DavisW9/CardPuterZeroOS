@@ -1453,6 +1453,9 @@ device. `d.pump(ms)` does the same for watched fds and adopted children.
 `Driver::with(page, opts)` runs a page as `run_with` would, and
 `d.palette("Nord")` shows it in another palette.
 
+A mockup that draws its own bars hands a page's body a `Ui` with
+`testing::draw(&mut canvas, &theme, area, |ui| ..)`.
+
 ## Rules
 
 - Draw only in your area. The OS owns the bar rows.
