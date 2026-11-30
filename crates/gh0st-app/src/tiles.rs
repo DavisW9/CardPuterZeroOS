@@ -95,6 +95,16 @@ impl Tiles {
         }
     }
 
+    /// As [`List::scroll_to`](crate::List): a drag moved the first row.
+    pub(crate) fn scroll_to(&self, top: usize) {
+        self.top.set(top);
+    }
+
+    /// The rows on screen, at the last frame.
+    pub(crate) fn rows(&self) -> usize {
+        self.rows.get()
+    }
+
     /// What a frame found room for: the selection stays in view.
     pub(crate) fn fit(&self, cols: usize, rows: usize) {
         let first = self.top.get() * self.cols();

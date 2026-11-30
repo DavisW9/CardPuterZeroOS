@@ -103,6 +103,8 @@ mod tests {
             x,
             y: 0,
             target: Some(Target::Raw(1)),
+            from: (x, 0),
+            touch: false,
             rect: Rect::new(10, 0, 121, 20),
         }
     }

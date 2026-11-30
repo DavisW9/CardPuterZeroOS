@@ -69,6 +69,11 @@ pub struct Pointer {
     pub target: Option<Target>,
     /// The target's rect, or empty.
     pub rect: Rect,
+    /// Where the press landed, for a drag: where the pointer is otherwise.
+    pub from: (i32, i32),
+    /// The press came from a touchscreen, not a mouse. Text a mouse drags
+    /// over is selected; text a finger drags is scrolled.
+    pub touch: bool,
 }
 
 impl Pointer {
@@ -82,6 +87,23 @@ impl Pointer {
     }
 }
 
+/// A list or grid as the frame drew it, in rows: what a drag on it
+/// scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scroller {
+    /// A grid's tiles (`Target::Cell`), or a list's rows.
+    pub grid: bool,
+    pub id: u8,
+    /// The first row on screen, the rows that fit and the rows in all.
+    pub first: usize,
+    pub rows: usize,
+    pub len: usize,
+    /// Tiles across a row: 1 for a list.
+    pub cols: usize,
+    /// From one row's top to the next.
+    pub pitch: i32,
+}
+
 /// The frame's spots. Cleared at the start of every frame and refilled as
 /// it draws; its storage is kept, so a frame allocates nothing.
 #[derive(Default)]
@@ -89,13 +111,50 @@ pub(crate) struct HitMap {
     spots: Vec<(Rect, Target)>,
     lists: u8,
     grids: u8,
+    scrollers: Vec<Scroller>,
+    /// A drag scrolled list or grid `id` (`grid` says which) to start at
+    /// this row: the next frame lays it out there.
+    scroll_to: Option<(bool, u8, usize)>,
 }
 
 impl HitMap {
     pub fn clear(&mut self) {
         self.spots.clear();
+        self.scrollers.clear();
         self.lists = 0;
         self.grids = 0;
+    }
+
+    pub fn add_scroller(&mut self, s: Scroller) {
+        self.scrollers.push(s);
+    }
+
+    /// The list or grid a row or tile target belongs to.
+    pub fn scroller(&self, t: Target) -> Option<Scroller> {
+        let (grid, id) = match t {
+            Target::Row { list, .. } => (false, list),
+            Target::Cell { grid, .. } => (true, grid),
+            _ => return None,
+        };
+        self.scrollers
+            .iter()
+            .find(|s| (s.grid, s.id) == (grid, id))
+            .copied()
+    }
+
+    pub fn scroll_to(&mut self, grid: bool, id: u8, first: usize) {
+        self.scroll_to = Some((grid, id, first));
+    }
+
+    /// The row list or grid `id` starts at this frame, if a drag moved it.
+    pub fn take_scroll(&mut self, grid: bool, id: u8) -> Option<usize> {
+        match self.scroll_to {
+            Some((g, i, first)) if (g, i) == (grid, id) => {
+                self.scroll_to = None;
+                Some(first)
+            }
+            _ => None,
+        }
     }
 
     pub fn add(&mut self, r: Rect, t: Target) {

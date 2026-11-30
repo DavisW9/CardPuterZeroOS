@@ -553,3 +553,156 @@ fn a_dialog_takes_clicks_on_its_keys_and_a_press_off_it_cancels() {
     d.press(x, y).wait(1500).release(x, y);
     assert_eq!(log.borrow().last().map(String::as_str), Some("Yes(\"\")"));
 }
+
+/// The rows of list 0 on screen: the first and how many.
+fn shown(d: &mut Driver) -> (usize, usize) {
+    let rows: Vec<usize> = d
+        .hits()
+        .iter()
+        .filter_map(|(_, t)| match t {
+            Target::Row { list: 0, i, .. } => Some(*i),
+            _ => None,
+        })
+        .collect();
+    (rows.iter().copied().min().unwrap_or(0), rows.len())
+}
+
+#[test]
+fn a_drag_scrolls_a_list_with_the_pointer_and_opens_nothing() {
+    let (mut d, log, at) = names();
+    let row = |d: &mut Driver, n: usize| {
+        d.hits()
+            .iter()
+            .find(|(_, t)| matches!(t, Target::Row { list: 0, i, .. } if *i == n))
+            .map(|h| h.0)
+            .expect("row on screen")
+    };
+    let r = row(&mut d, 2);
+    let (x, y) = centre(r);
+    d.press(x, y);
+    assert_eq!(at.get(), 2);
+    // Up three rows: the content follows, three rows on.
+    d.move_to(x, y - 3).move_to(x, y - 3 * r.h - 2);
+    assert_eq!(shown(&mut d).0, 3, "three rows on");
+    assert!(at.get() >= 3, "the selection keeps in view: {}", at.get());
+    d.release(x, y - 3 * r.h - 2);
+    assert!(
+        log.borrow().is_empty(),
+        "a drag opens nothing: {:?}",
+        log.borrow()
+    );
+    // And back down past the top: it stops at the first row.
+    let (x, y) = centre(row(&mut d, 4));
+    d.press(x, y).move_to(x, y + 10 * r.h);
+    assert_eq!(shown(&mut d).0, 0);
+    d.release(x, y + 10 * r.h);
+    assert!(log.borrow().is_empty());
+    assert!(d.lint().is_empty());
+}
+
+#[test]
+fn a_press_that_moves_less_than_the_slop_still_clicks() {
+    let (mut d, log, _) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 2, .. }));
+    d.press(x, y).move_to(x + 4, y - 5).release(x + 4, y - 5);
+    assert_eq!(*log.borrow(), ["open 2"]);
+}
+
+#[test]
+fn a_finger_scrolls_a_list_as_the_mouse_does() {
+    let (mut d, log, _) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 1, .. }));
+    d.keys(&format!(
+        "touch press {x} {y}\ntouch move {x} {}\ntouch release {x} {}",
+        y - 60,
+        y - 60
+    ));
+    assert!(shown(&mut d).0 >= 2, "{:?}", shown(&mut d));
+    assert!(log.borrow().is_empty());
+    // A tap still opens.
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { .. }));
+    d.keys(&format!("touch click {x} {y}"));
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn a_spot_of_the_pages_own_keeps_its_drag() {
+    let log = Log::default();
+    let mut d = Driver::new(Canvas { log: log.clone() });
+    let (x, y) = spot(&mut d, |t| t == Target::Raw(SWATCH));
+    d.press(x, y)
+        .move_to(x + 30, y + 20)
+        .release(x + 30, y + 20);
+    assert_eq!(
+        *log.borrow(),
+        [
+            format!("swatch at {x},{y}"),
+            format!("drag at {},{}", x + 30, y + 20),
+        ],
+        "no cancel, no scroll: the page's"
+    );
+}
+
+struct Wall {
+    grid: Grid,
+    log: Log,
+}
+
+impl Page for Wall {
+    fn title(&self) -> &str {
+        "Wall"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        if let Some(i) = self.grid.key(key) {
+            self.log.borrow_mut().push(format!("open {i}"));
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let tint = ui.theme().c.tints[0];
+        let items: Vec<AppItem> = (0..40)
+            .map(|_| AppItem {
+                label: "A",
+                note: "",
+                visual: Visual::Letter { ch: 'A', tint },
+                pinned: false,
+                count: 0,
+                tag: None,
+            })
+            .collect();
+        ui.tiles(&self.grid, &items);
+    }
+}
+
+#[test]
+fn a_drag_scrolls_a_grid_a_row_of_tiles_at_a_time() {
+    let log = Log::default();
+    let mut d = Driver::new(Wall {
+        grid: Grid::new(),
+        log: log.clone(),
+    });
+    let first = |d: &mut Driver| {
+        d.hits()
+            .iter()
+            .filter_map(|(_, t)| match t {
+                Target::Cell { i, .. } => Some(*i),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(0)
+    };
+    let cells: Vec<Rect> = d
+        .hits()
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Cell { .. }))
+        .map(|h| h.0)
+        .collect();
+    let cols = cells.iter().filter(|r| r.y == cells[0].y).count();
+    let pitch = cells.iter().map(|r| r.y).find(|&y| y > cells[0].y).unwrap() - cells[0].y;
+    let (x, y) = centre(cells[0]);
+    d.press(x, y).move_to(x, y - 2 * pitch - 1);
+    assert_eq!(first(&mut d), 2 * cols);
+    d.release(x, y - 2 * pitch - 1);
+    assert!(log.borrow().is_empty());
+}

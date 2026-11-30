@@ -4,7 +4,7 @@
 use crate::bars::{Bars, Chip};
 use crate::command::{Commands, Step};
 use crate::dialog::{self, Answer, Dialog};
-use crate::hit::{HitMap, Pointer, PointerKind, Target};
+use crate::hit::{HitMap, Pointer, PointerKind, Scroller, Target};
 use crate::key::{self, Key};
 use crate::menu::{Menu, Out, Sheet, SheetOut};
 use crate::page::{Cx, Job, JobEvent, Page, Request, Shared, Timer, Watch};
@@ -197,6 +197,24 @@ struct Busy {
     phase: u8,
 }
 
+/// A press held: what it landed on, and what moving it does.
+struct Drag {
+    target: Option<Target>,
+    rect: Rect,
+    from: (i32, i32),
+    touch: bool,
+    /// The list or grid the press landed in, while a drag may scroll it.
+    scroll: Option<Scroller>,
+    /// The selection's row in it, as the drag's arrows left it.
+    row: usize,
+    /// It went past the slop.
+    moved: bool,
+    /// It scrolls: the page heard a cancel, and no click follows.
+    scrolling: bool,
+    /// Rows scrolled so far.
+    went: i32,
+}
+
 pub(crate) struct Runtime {
     stack: Vec<Box<dyn Page>>,
     pub s: Shared,
@@ -271,9 +289,8 @@ pub(crate) struct Runtime {
     /// What a pointer press landed on, and the key it holds down, if any:
     /// the release finishes it.
     pointer_down: Option<(Target, Option<u16>)>,
-    /// The button is down: what it pressed and that spot's rect. A drag
-    /// stays on it, so a slider follows the pointer off its track.
-    drag: Option<(Option<Target>, Rect)>,
+    /// The button is down: what it pressed, where, and what a drag does.
+    drag: Option<Drag>,
     palette: String,
     pub dirty: bool,
     pub quit: bool,
@@ -812,10 +829,11 @@ impl Runtime {
         self.stack.last().map(|p| p.bars()).unwrap_or_default()
     }
 
-    /// A pointer event at `(x, y)` on the screen. It goes where the frame
-    /// on screen drew: the page hears it first, then it acts as the keys
-    /// for that spot would, through the same path keys take.
-    pub fn pointer(&mut self, kind: PointerKind, x: i32, y: i32, now: u64) {
+    /// A pointer event at `(x, y)` on the screen, from a finger when
+    /// `touch`. It goes where the frame on screen drew: the page hears it
+    /// first, then it acts as the keys for that spot would, through the
+    /// same path keys take.
+    pub fn pointer(&mut self, kind: PointerKind, x: i32, y: i32, touch: bool, now: u64) {
         let covered =
             !matches!(self.overlay, Overlay::None) || self.busy.as_ref().is_some_and(|b| b.shown);
         if kind == PointerKind::Move {
@@ -826,16 +844,54 @@ impl Runtime {
             self.cancel_press(x, y, now);
             return;
         }
+        // A drag that scrolled has had its cancel: the release ends it.
+        if kind == PointerKind::Release && self.drag.as_ref().is_some_and(|d| d.scrolling) {
+            self.drag = None;
+            self.pointer_down = None;
+            return;
+        }
         let hit = self.hits.at(x, y);
+        let from = match (&self.drag, kind) {
+            (Some(d), PointerKind::Release) => d.from,
+            _ => (x, y),
+        };
+        let touch = match (&self.drag, kind) {
+            (Some(d), PointerKind::Release) => d.touch,
+            _ => touch,
+        };
         let e = Pointer {
             kind,
             x,
             y,
             target: hit.map(|h| h.1),
             rect: hit.map(|h| h.0).unwrap_or_default(),
+            from,
+            touch,
         };
         match kind {
-            PointerKind::Press => self.drag = Some((e.target, e.rect)),
+            PointerKind::Press => {
+                // A row or a tile scrolls its list on a drag, unless the
+                // page takes the press: then the drag is the page's.
+                let scroll = e
+                    .target
+                    .filter(|_| !covered)
+                    .and_then(|t| self.hits.scroller(t));
+                let row = match e.target {
+                    Some(Target::Row { i, .. } | Target::Cell { i, .. }) => i,
+                    _ => 0,
+                };
+                self.drag = Some(Drag {
+                    target: e.target,
+                    rect: e.rect,
+                    from: (x, y),
+                    touch,
+                    scroll,
+                    row: row / scroll.map_or(1, |s| s.cols.max(1)),
+                    moved: false,
+                    scrolling: false,
+                    went: 0,
+                });
+            }
             PointerKind::Release => self.drag = None,
             _ => {}
         }
@@ -852,6 +908,9 @@ impl Runtime {
             self.call(top, now, |p, cx| taken = p.pointer(&e, cx));
             self.dirty = true;
             if taken {
+                if let Some(d) = self.drag.as_mut().filter(|_| kind == PointerKind::Press) {
+                    d.scroll = None;
+                }
                 return;
             }
         }
@@ -947,26 +1006,106 @@ impl Runtime {
     }
 
     /// Motion with the button down goes to the page, with what was pressed
-    /// and its rect. Only a page that takes it is drawn again.
+    /// and its rect. Only a page that takes it is drawn again. Past
+    /// [`theme::DRAG_SLOP`] a press on a list's row or a grid's tile
+    /// becomes a scroll: the page hears a cancel, nothing is clicked, and
+    /// the list follows the pointer a row at a time.
     fn drag_to(&mut self, x: i32, y: i32, covered: bool, now: u64) {
-        let Some((target, rect)) = self.drag else {
+        let Some(d) = self.drag.as_mut() else {
             return;
         };
-        let Some(top) = self.stack.len().checked_sub(1).filter(|_| !covered) else {
+        if covered {
+            return;
+        }
+        if d.scrolling {
+            return self.scroll_drag(y, now);
+        }
+        let far = (x - d.from.0).abs().max((y - d.from.1).abs()) > theme::DRAG_SLOP;
+        if far && !d.moved {
+            d.moved = true;
+            if d.scroll.is_some() {
+                d.scrolling = true;
+                // No click: a key the press held goes up, and the page
+                // drops what the press began.
+                self.cancel_click(x, y, now);
+                return self.scroll_drag(y, now);
+            }
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
             return;
         };
-        let e = Pointer {
-            kind: PointerKind::Move,
-            x,
-            y,
-            target,
-            rect,
-        };
+        let e = self.drag_event(PointerKind::Move, x, y);
         let mut taken = false;
         self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
         if taken {
             self.dirty = true;
         }
+    }
+
+    /// The pointer event of the press held, with its kind now.
+    fn drag_event(&self, kind: PointerKind, x: i32, y: i32) -> Pointer {
+        let d = self.drag.as_ref();
+        Pointer {
+            kind,
+            x,
+            y,
+            target: d.and_then(|d| d.target),
+            rect: d.map(|d| d.rect).unwrap_or_default(),
+            from: d.map_or((x, y), |d| d.from),
+            touch: d.is_some_and(|d| d.touch),
+        }
+    }
+
+    /// A press turned scroll: what it held lets go and the page hears a
+    /// cancel, as for a mouse pulled out. The drag stays.
+    fn cancel_click(&mut self, x: i32, y: i32, now: u64) {
+        if let Some((_, Some(code))) = self.pointer_down.take() {
+            self.raw_key(code, 0, now);
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        let e = self.drag_event(PointerKind::Cancel, x, y);
+        self.call_quiet(top, now, |p, cx| {
+            p.pointer(&e, cx);
+        });
+    }
+
+    /// The scrolling drag is at `y`: its list starts as many rows on as
+    /// the pointer went up from the press, the selection moved with the
+    /// arrows to stay in view. A frame is drawn only when a row is passed.
+    fn scroll_drag(&mut self, y: i32, now: u64) {
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        let Some(s) = d.scroll else {
+            return;
+        };
+        let went = (d.from.1 - y) / s.pitch.max(1);
+        if went == d.went {
+            return;
+        }
+        d.went = went;
+        let last = s.len.saturating_sub(s.rows) as i64;
+        let first = (s.first as i64 + went as i64).clamp(0, last) as usize;
+        let row = d.row;
+        let (code, n) = if row < first {
+            (keys_code::DOWN, first - row)
+        } else if row >= first + s.rows {
+            (keys_code::UP, row + 1 - first - s.rows)
+        } else {
+            (0, 0)
+        };
+        d.row = if code == keys_code::DOWN {
+            row + n
+        } else {
+            row - n
+        };
+        for _ in 0..n {
+            self.tap(code, now);
+        }
+        self.hits.scroll_to(s.grid, s.id, first);
+        self.dirty = true;
     }
 
     /// The press ends with no click: a key it held goes up, and the page
@@ -975,19 +1114,16 @@ impl Runtime {
         if let Some((_, Some(code))) = self.pointer_down.take() {
             self.raw_key(code, 0, now);
         }
-        let Some((target, rect)) = self.drag.take() else {
+        // A scroll's page heard its cancel when it began.
+        if self.drag.as_ref().is_none_or(|d| d.scrolling) {
+            self.drag = None;
             return;
-        };
+        }
         let Some(top) = self.stack.len().checked_sub(1) else {
             return;
         };
-        let e = Pointer {
-            kind: PointerKind::Cancel,
-            x,
-            y,
-            target,
-            rect,
-        };
+        let e = self.drag_event(PointerKind::Cancel, x, y);
+        self.drag = None;
         let mut taken = false;
         self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
         if taken {
@@ -1023,7 +1159,7 @@ impl Runtime {
         if kind == PointerKind::Move && self.drag.is_none() {
             return;
         }
-        self.pointer(kind, x, y, now);
+        self.pointer(kind, x, y, !e.cursor, now);
     }
 
     /// The release on what was pressed: a row or a tile opens, as Enter.
@@ -1688,6 +1824,11 @@ impl Runtime {
         self.hold = None;
         self.pressed = None;
         self.pointer_down = None;
+        // The page hears a cancel, so a drag's timer ends with it.
+        if let Some(d) = &self.drag {
+            let (x, y) = d.from;
+            self.cancel_press(x, y, now);
+        }
         self.drag = None;
         self.taken.clear();
         self.kb.reset();

@@ -173,7 +173,7 @@ impl Driver {
         // The pointer lands on what is on screen: the latest frame.
         self.rt.render();
         self.now += 30;
-        self.rt.pointer(kind, x, y, self.now);
+        self.rt.pointer(kind, x, y, false, self.now);
         self.rt.tick(self.now);
         self
     }

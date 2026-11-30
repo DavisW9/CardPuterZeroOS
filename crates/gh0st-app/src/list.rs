@@ -99,6 +99,12 @@ impl List {
         None
     }
 
+    /// A drag scrolled the list to start at row `first`: the next layout
+    /// keeps it there while the selection shows.
+    pub(crate) fn scroll_to(&self, first: usize) {
+        self.first.set(first);
+    }
+
     /// Records the row count and how many fit, and scrolls so the selection
     /// shows. Returns the first visible row.
     pub(crate) fn layout(&self, len: usize, visible: usize) -> usize {
@@ -162,6 +168,11 @@ impl Grid {
         };
         self.selected.set(to);
         None
+    }
+
+    /// As [`List::scroll_to`], in rows of tiles.
+    pub(crate) fn scroll_to(&self, first_row: usize) {
+        self.first_row.set(first_row);
     }
 
     /// Records the tile count and the columns, and scrolls by rows so the

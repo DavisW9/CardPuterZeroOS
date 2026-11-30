@@ -853,7 +853,8 @@ built from these takes a pointer with no code of its own:
 | The right button | The page's menu, opened as a context menu at the pointer, on the row or tile under it. Over a dialog or the busy card, nothing |
 | The middle button, or a side button for back | Esc, a tap: never the hold that leaves the app |
 | The wheel | Up or Down, a notch a step |
-| Motion with the button down | Comes to `Page::pointer` as a drag; nothing else |
+| A drag from a row or a tile, mouse or finger | Scrolls the list or grid with the pointer, a whole row each time it passes a row's height. The press clicks nothing |
+| Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
@@ -865,9 +866,26 @@ is, 0 to 1: where a seek bar or a slider goes.
 
 While the button is down, motion comes as `PointerKind::Move`, with the
 target and rect the press landed on, wherever the pointer is now: a slider
-follows it off its track, and `fraction()` stops at the ends. A page that
-takes a move is drawn again, at most once a panel refresh (20 ms); one
-that doesn't is not. Bare motion reaches no page: there is no hover.
+follows it off its track, and `fraction()` stops at the ends. `e.from` is
+where the press landed, and `e.touch` says a finger made it, not a mouse.
+A page that takes a move is drawn again, at most once a panel refresh
+(20 ms); one that doesn't is not. Bare motion reaches no page: there is no
+hover.
+
+Which drag scrolls: a press on a row of `ui.list` or `ui.apps`, or a tile
+of `ui.tiles` or `ui.pictures`, that moves more than `theme::DRAG_SLOP`
+(6 px). The page hears `PointerKind::Cancel` for the press, the release
+clicks nothing, and the list starts a row further on for each row's
+height the pointer went up, down to its ends. The selection moves with
+the arrows, as the wheel's does, only as far as keeps it on screen. A frame
+is drawn each time a row is passed, and no faster than the panel. A page
+that takes the press in `Page::pointer` keeps the drag as its own: a
+slider, a seek bar, a row that moves a pin. A press on a spot of the
+page's own (`Target::Raw`) never scrolls. A page whose content scrolls by
+itself, as Text's and the terminal's, takes its moves and scrolls with
+`e.from` and `e.touch`: by convention a mouse drag over text selects it
+and a finger's scrolls it. There is no fling: the list stops where the
+pointer lets go.
 
 ```rust
 use gh0st_app::gfx::Rect;

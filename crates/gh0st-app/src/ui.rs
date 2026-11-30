@@ -4,7 +4,7 @@
 
 use crate::field::TextField;
 use crate::form::Form;
-use crate::hit::{HitMap, Target};
+use crate::hit::{HitMap, Scroller, Target};
 use crate::list::{List, Row, Scroll, Trail};
 use gh0st_ui::font::Font;
 use gh0st_ui::icon::{self, IconSize};
@@ -366,8 +366,20 @@ impl<'a> Ui<'a> {
         let alone = self.y == self.area.y + t.m.margin_v;
         let rest = if alone { self.area } else { self.rest() };
         let visible = (rest.h / row_h).max(1) as usize;
-        let first = list.layout(rows.len(), visible);
         let id = self.hits.next_list();
+        if let Some(f) = self.hits.take_scroll(false, id) {
+            list.scroll_to(f);
+        }
+        let first = list.layout(rows.len(), visible);
+        self.hits.add_scroller(Scroller {
+            grid: false,
+            id,
+            first,
+            rows: visible,
+            len: rows.len(),
+            cols: 1,
+            pitch: row_h,
+        });
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = if alone {
@@ -464,8 +476,20 @@ impl<'a> Ui<'a> {
         };
         let row_h = t.m.app_row_h;
         let visible = (rest.h / row_h).max(1) as usize;
-        let first = list.layout(items.len(), visible);
         let id = self.hits.next_list();
+        if let Some(f) = self.hits.take_scroll(false, id) {
+            list.scroll_to(f);
+        }
+        let first = list.layout(items.len(), visible);
+        self.hits.add_scroller(Scroller {
+            grid: false,
+            id,
+            first,
+            rows: visible,
+            len: items.len(),
+            cols: 1,
+            pitch: row_h,
+        });
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = rest.y + (rest.h - visible as i32 * row_h) / 2;
@@ -505,8 +529,20 @@ impl<'a> Ui<'a> {
         let rows = t.m.rows.max(1) as usize;
         let tile_w = (area.w - (cols as i32 - 1) * t.m.gap) / cols as i32;
         let tile_h = (area.h - (rows as i32 - 1) * t.m.gap) / rows as i32;
-        let first = grid.layout(items.len(), cols, rows);
         let id = self.hits.next_grid();
+        if let Some(f) = self.hits.take_scroll(true, id) {
+            grid.scroll_to(f);
+        }
+        let first = grid.layout(items.len(), cols, rows);
+        self.hits.add_scroller(Scroller {
+            grid: true,
+            id,
+            first: first / cols,
+            rows,
+            len: items.len().div_ceil(cols),
+            cols,
+            pitch: tile_h + t.m.gap,
+        });
         for (i, item) in items.iter().enumerate().skip(first).take(cols * rows) {
             let k = i - first;
             let r = Rect::new(
@@ -550,8 +586,20 @@ impl<'a> Ui<'a> {
         };
         let inner = crate::tiles::inner(&t.m, rest);
         let (cols, rows) = crate::tiles::fit(&t.m, inner);
-        tiles.fit(cols, rows);
         let id = self.hits.next_grid();
+        if let Some(f) = self.hits.take_scroll(true, id) {
+            tiles.scroll_to(f);
+        }
+        tiles.fit(cols, rows);
+        self.hits.add_scroller(Scroller {
+            grid: true,
+            id,
+            first: tiles.window().0 / tiles.cols(),
+            rows: tiles.rows(),
+            len: tiles.len().div_ceil(tiles.cols()),
+            cols: tiles.cols(),
+            pitch: t.m.thumb_h + t.m.tile_gap,
+        });
         let mut drawn = Rect::new(0, 0, 0, 0);
         let size = (t.m.thumb_w, t.m.thumb_h);
         for (i, r) in tiles.layout(inner, size, t.m.tile_gap) {
