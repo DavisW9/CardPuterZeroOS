@@ -2477,9 +2477,8 @@ impl Page for Editor {
             (_, Mode::Find | Mode::Goto) => Bars::top().search(&self.search),
             (KeyModel::Modeless, _) => Bars::top_only(),
             (KeyModel::Modal, Mode::View) => Bars::top(),
-            (KeyModel::Modal, _) => {
-                Bars::top().hints([("Esc", "view"), ("Ctrl S", "save"), ("Fn H", "keys")])
-            }
+            // The SDK adds "Fn h help" on the right.
+            (KeyModel::Modal, _) => Bars::top().hints([("Esc", "view"), ("Ctrl s", "save")]),
         }
     }
 
