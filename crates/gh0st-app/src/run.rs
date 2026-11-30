@@ -17,9 +17,9 @@ use std::path::PathBuf;
 /// How an app runs. [`run`] takes the default.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    /// False for an app the user must finish, as first-boot setup is: Esc
-    /// held on the first page does nothing, the menu has no Close app, and
-    /// the last page never closes. [`Cx::quit`](crate::Cx::quit) and
+    /// False for an app the user must finish, as first-boot setup is: the
+    /// shell is never asked to show its close strip, the menu has no Close
+    /// app, and the last page never closes. [`Cx::quit`](crate::Cx::quit) and
     /// SIGTERM still end it.
     pub closable: bool,
 }

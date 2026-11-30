@@ -84,16 +84,16 @@ pub trait Page {
     }
 
     /// Esc, or 4, was pressed: go back one step. Return false to stay, for
-    /// example after leaving a mode. The default closes the page; on the
-    /// first page the SDK asks for a 0.7 s hold before the app closes.
+    /// example after leaving a mode. The default closes the page. The
+    /// first page stays: Esc held 3 s is how the shell closes an app.
     fn back(&mut self, cx: &mut Cx) -> bool {
         let _ = cx;
         true
     }
 
-    /// On the first page, an Esc let go before the hold ends opens the app
-    /// menu. The hold still closes the app, with the same toast. For a page
-    /// with no other way to the menu, as the terminal while typing.
+    /// On the first page, an Esc tapped, let go before the shell's strip
+    /// shows, opens the app menu. Held, it is the shell's. For a page with
+    /// no other way to the menu, as the terminal while typing.
     fn esc_menu(&self) -> bool {
         false
     }
@@ -446,8 +446,8 @@ pub(crate) struct Shared {
     /// The page that just closed called [`Cx::done`]: its parent hears it
     /// in [`Page::resume`], as [`Steps`](crate::Steps) does.
     pub done: bool,
-    /// False for an app the user can't close (first-boot setup): no hold
-    /// to exit, no Close app, and its last page stays. SIGTERM and
+    /// False for an app the user can't close (first-boot setup): no close
+    /// strip asked of the shell, no Close app, and its last page stays. SIGTERM and
     /// [`Cx::quit`] still end it.
     pub closable: bool,
     /// A dialog is open, waiting for its answer.

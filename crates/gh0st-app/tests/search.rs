@@ -113,8 +113,12 @@ fn esc_leaves_search_first_then_the_page() {
     d.keys("esc").wait(100);
     d.keys("enter");
     assert_eq!(*picked.borrow(), ["Apple"], "every fruit shows again");
-    d.keys("down esc").wait(800);
-    assert!(d.quit());
+    d.listen().keys("esc");
+    let heard = d.heard();
+    assert!(
+        heard.iter().any(|m| m == "close-hint"),
+        "then the page: {heard:?}"
+    );
 }
 
 #[test]

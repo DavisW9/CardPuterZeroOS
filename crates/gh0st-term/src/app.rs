@@ -1659,7 +1659,7 @@ impl Page for Term {
     }
 
     /// Esc while typing: a tap opens the menu, with Send Esc and Close app
-    /// in it, and a hold exits as in every app (`esc_menu`). The modes take
+    /// in it (`esc_menu`), and a hold is the shell's, as in every app. The modes take
     /// Esc as a command and never get here.
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.yielded {

@@ -18,8 +18,10 @@
 //! let mut d = Driver::new(Count(0));
 //! d.keys("enter\nenter");
 //! d.frame();
-//! // On the first page Esc closes the app only when held.
-//! d.keys("down esc").wait(800);
+//! // Esc never closes the app: held 3 s, the shell sends SIGTERM.
+//! d.keys("esc");
+//! assert!(!d.quit());
+//! d.terminate();
 //! assert!(d.quit());
 //! ```
 
@@ -493,6 +495,13 @@ impl Driver {
     /// True once the last page has closed.
     pub fn quit(&self) -> bool {
         self.rt.quit
+    }
+
+    /// SIGTERM, as the shell sends when Esc is held 3 s: every page stops,
+    /// top first, and the app quits.
+    pub fn terminate(&mut self) -> &mut Driver {
+        self.rt.quit_all();
+        self
     }
 
     /// Puts a shell on the other end of the app's link, so a test can read

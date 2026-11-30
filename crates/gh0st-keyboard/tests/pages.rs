@@ -368,9 +368,9 @@ fn a_radio_the_app_unblocked_is_blocked_again_on_exit() {
     let mut d = Driver::new(app);
     d.wait(50);
     assert_eq!(*SWITCHED.lock().unwrap(), [false], "Pair unblocks it");
-    // Esc back to the hosts, then Esc held closes the app.
+    // Esc back to the hosts, then the shell closes the app.
     d.keys("esc").wait(100);
-    d.keys("down esc").wait(800);
+    d.terminate();
     assert!(d.quit());
     assert_eq!(*SWITCHED.lock().unwrap(), [false, true]);
 }

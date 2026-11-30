@@ -117,9 +117,13 @@ fn raw_keys_bring_releases_and_esc_comes_from_fn_esc() {
     let (r, _) = pipe();
     let (page, seen) = reader(r, None, 0);
     let mut d = Driver::new(page);
-    d.keys("ctrl+c\nfn+esc\nesc");
+    d.listen().keys("ctrl+c\nfn+esc\nesc");
     assert!(!d.quit());
-    assert_eq!(d.toast(), Some("Hold to exit"), "plain Esc goes back");
+    let heard = d.heard();
+    assert!(
+        heard.iter().any(|m| m == "close-hint"),
+        "plain Esc goes back: {heard:?}"
+    );
     let keys = &seen.borrow().keys;
     assert!(keys.contains(&(46, KeyState::Press)));
     assert!(keys.contains(&(46, KeyState::Release)));

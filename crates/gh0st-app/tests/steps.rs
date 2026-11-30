@@ -199,9 +199,12 @@ impl Page for Plain {
 #[test]
 fn an_app_that_cant_close_ignores_a_held_esc() {
     let mut d = Driver::with(Plain, Options { closable: false });
-    d.keys("down esc").wait(800);
+    d.listen().keys("down esc").wait(800);
     assert!(!d.quit());
-    assert_eq!(d.toast(), None, "no Hold to exit");
+    assert!(
+        d.heard().is_empty(),
+        "the shell is not asked to say how to close it"
+    );
 }
 
 #[test]

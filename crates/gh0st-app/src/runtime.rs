@@ -25,8 +25,7 @@ const TOAST_MS: u64 = 2000;
 const BUSY_GRACE_MS: u64 = 300;
 /// The busy bar's step while it shows.
 const BUSY_FRAME_MS: u64 = 60;
-/// How long Esc is held on the first page to close the app, and a red chip
-/// to run.
+/// How long a red chip, or a dialog's held yes, is held to run.
 const HOLD_MS: u64 = 700;
 /// A frame of the hold's fill.
 const HOLD_FRAME_MS: u64 = 40;
@@ -44,8 +43,6 @@ struct Toast {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Held {
-    /// Esc on the first page: the app closes.
-    Exit,
     /// A red chip on key 5 to 7: it runs.
     Chip(u8),
     /// A dialog's held yes on 7.
@@ -276,6 +273,9 @@ pub(crate) struct Runtime {
     /// And to unlock.
     pub unlock_asks: u32,
     hold: Option<Hold>,
+    /// Esc, or 4, pressed on the first page, and when: let go at once on
+    /// a page that asks, it opens the menu. Held, the shell closes the app.
+    esc_first: Option<(u16, u64)>,
     /// A key whose hold has run: its repeats and release go nowhere, so
     /// they can't type into what the hold opened.
     spent: Option<u16>,
@@ -338,6 +338,7 @@ impl Runtime {
             lock_asks: 0,
             unlock_asks: 0,
             hold: None,
+            esc_first: None,
             spent: None,
             pressed: None,
             covered: false,
@@ -1153,7 +1154,7 @@ impl Runtime {
             Kind::Wheel(n) => PointerKind::Wheel(n),
             Kind::Cancel => PointerKind::Cancel,
             Kind::Menu => return self.context_menu(x, y, now),
-            // A tap: the hold that leaves the app takes a held key.
+            // A tap: closing the app takes Esc held on the keyboard.
             Kind::Back => return self.tap(keys_code::ESC, now),
         };
         if kind == PointerKind::Move && self.drag.is_none() {
@@ -1254,6 +1255,9 @@ impl Runtime {
         if raw.state == State::Release {
             if self.hold.as_ref().is_some_and(|h| h.code == raw.code) {
                 self.let_go(now);
+            }
+            if self.esc_first.is_some_and(|(c, _)| c == raw.code) {
+                self.esc_let_go(now);
             }
             if self.pressed.is_some_and(|p| p.0 == raw.code) {
                 self.pressed = None;
@@ -1424,8 +1428,8 @@ impl Runtime {
         }
     }
 
-    /// Esc or 4: the page goes back a step if it can. On the first page,
-    /// closing needs a hold, started only by this press.
+    /// Esc or 4: the page goes back a step if it can. The first page stays:
+    /// closing is the shell's, Esc held 3 s, and this asks it to say so.
     fn back(&mut self, top: usize, code: u16, now: u64) {
         let page = &mut self.stack[top];
         let close = page.back(&mut Cx { s: &mut self.s });
@@ -1440,17 +1444,32 @@ impl Runtime {
             self.pop(now);
             return;
         }
-        if !self.s.closable {
+        // A repeat of 4 asks nothing new.
+        if !self.s.closable || self.esc_first.is_some_and(|(c, _)| c == code) {
             return;
         }
-        self.hold = Some(Hold {
-            code,
-            what: Held::Exit,
-            start: now,
-            next: now + HOLD_FRAME_MS,
-            pc: 0,
-        });
-        self.show_toast("Hold to exit".into(), Tone::Info, now);
+        self.esc_first = Some((code, now));
+        if !self.stack[0].esc_menu() {
+            if let Some(l) = &self.link {
+                l.send(&["close-hint"]);
+            }
+        }
+    }
+
+    /// Esc let go on the first page. Let go before the shell's strip shows,
+    /// it opens the menu on a page that asks for that.
+    fn esc_let_go(&mut self, now: u64) {
+        let Some((_, at)) = self.esc_first.take() else {
+            return;
+        };
+        let tap = now.saturating_sub(at) < gh0st_core::esc::SHOW_MS;
+        if tap
+            && self.stack.len() == 1
+            && matches!(self.overlay, Overlay::None)
+            && self.stack[0].esc_menu()
+        {
+            self.open_menu(0);
+        }
     }
 
     fn press_chip(&mut self, top: usize, n: u8, code: u16, chip: Chip, now: u64) {
@@ -1512,11 +1531,6 @@ impl Runtime {
         let Some(h) = self.hold.take() else {
             return;
         };
-        if h.what == Held::Exit && self.stack.first().is_some_and(|p| p.esc_menu()) {
-            self.toast = None;
-            self.open_menu(0);
-            return;
-        }
         if let (Held::Dialog, Overlay::Dialog { d, .. }) = (h.what, &self.overlay) {
             let say = format!("Hold to {}", d.held_word().unwrap_or(&d.yes));
             self.show_toast(say, Tone::Info, now);
@@ -1591,7 +1605,7 @@ impl Runtime {
             under.push(("8".into(), "Menu".into()));
         }
         let back = if i == 0 && self.s.closable {
-            "Back; hold to exit"
+            "Back; hold to close"
         } else {
             "Back"
         };
@@ -1822,6 +1836,7 @@ impl Runtime {
             self.overlay = Overlay::None;
         }
         self.hold = None;
+        self.esc_first = None;
         self.pressed = None;
         self.pointer_down = None;
         // The page hears a cancel, so a drag's timer ends with it.
@@ -2028,7 +2043,6 @@ impl Runtime {
         self.pressed = None;
         self.dirty = true;
         match what {
-            Held::Exit => self.quit_all(),
             Held::Dialog => self.answer(Answered::Held, now),
             Held::Chip(n) => {
                 let top = self.stack.len().saturating_sub(1);
@@ -2293,12 +2307,7 @@ impl Runtime {
             } else {
                 t.m.height
             };
-            let held = self
-                .hold
-                .as_ref()
-                .filter(|h| h.what == Held::Exit)
-                .map(|h| h.pc);
-            widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, held);
+            widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, None);
         }
     }
 }
@@ -2735,22 +2744,22 @@ mod tests {
         }
 
         #[test]
-        fn an_esc_tap_can_open_the_menu_and_the_hold_still_exits() {
+        fn an_esc_tap_can_open_the_menu_and_a_hold_is_the_shells() {
             let mut d = Driver::new(Menuer { hold: false });
+            d.listen().shell_hello(&["5"]);
             d.keys("esc").wait(1000);
             assert!(d.menu_open());
-            assert_eq!(d.toast(), None, "the hold's toast goes with the tap");
+            assert_eq!(d.toast(), None);
             d.keys("esc").wait(100);
             assert!(!d.menu_open(), "Esc closes the menu");
+            d.keys("down esc").wait(3000).keys("up esc").wait(100);
             assert!(!d.quit());
-            d.keys("down esc").wait(300);
-            assert_eq!(
-                d.toast(),
-                Some("Hold to exit"),
-                "the same toast as every app"
+            assert!(!d.menu_open(), "let go after the strip showed: no menu");
+            let heard = d.heard();
+            assert!(
+                !heard.iter().any(|m| m == "close-hint"),
+                "the tap is the menu's: {heard:?}"
             );
-            d.wait(500);
-            assert!(d.quit());
         }
 
         #[test]
@@ -2764,24 +2773,38 @@ mod tests {
         }
 
         #[test]
-        fn esc_on_the_first_page_closes_only_when_held() {
+        fn esc_on_the_first_page_never_closes_the_app_and_asks_the_shell_to_say_how() {
             let (mut d, _) = probe(false, false);
+            d.listen().shell_hello(&["5"]);
             d.keys("esc").wait(1000);
-            assert!(!d.quit(), "a tap only asks for a hold");
-            assert_eq!(d.toast(), Some("Hold to exit"));
-            d.keys("down esc").wait(500);
             assert!(!d.quit());
-            d.keys("up esc").wait(1000);
-            assert!(!d.quit(), "let go early: nothing happens");
-            d.keys("down esc").wait(800);
-            assert!(d.quit());
+            assert_eq!(d.toast(), None, "the shell's strip says it");
+            assert_eq!(d.heard(), ["close-hint"]);
+            d.keys("down esc").wait(1500);
+            assert!(!d.quit(), "past the old 0.7 s: closing is the shell's");
+            d.wait(2000);
+            assert!(!d.quit());
+            assert_eq!(d.heard(), ["close-hint"], "once a press");
+            d.keys("up esc");
+            assert_eq!(d.idle_wakes(5000), 0, "nothing waits on the let go");
         }
 
         #[test]
-        fn a_hold_begun_on_a_deeper_page_goes_back_and_no_further() {
+        fn without_a_shell_a_first_page_esc_does_nothing() {
             let (mut d, _) = probe(false, false);
-            d.keys("enter");
-            d.keys("down esc").wait(1500);
+            d.keys("esc\ndown esc").wait(4000).keys("up esc");
+            assert!(!d.quit());
+            assert_eq!(d.toast(), None);
+            assert_eq!(d.depth(), 1);
+        }
+
+        #[test]
+        fn a_held_esc_goes_back_one_page_and_no_further() {
+            let (mut d, _) = probe(false, false);
+            d.keys("enter\nenter");
+            assert_eq!(d.depth(), 3);
+            d.keys("down esc").wait(3000);
+            assert_eq!(d.depth(), 2);
             assert!(!d.quit());
             assert_eq!(d.toast(), None);
         }
@@ -2791,12 +2814,8 @@ mod tests {
             let (mut d, log) = probe(false, false);
             d.keys("enter\n5\n4\n4").wait(100);
             assert_eq!(*log.borrow(), ["Enter", "Soft(5)"]);
-            assert!(!d.quit());
-            assert_eq!(
-                d.toast(),
-                Some("Hold to exit"),
-                "the second 4 was on the first page"
-            );
+            assert!(!d.quit(), "the second 4 was on the first page");
+            assert_eq!(d.depth(), 1);
         }
 
         #[test]
@@ -2877,8 +2896,9 @@ mod tests {
                 got,
                 [format!("raw {esc} fn false"), "raw 6 fn false".into()]
             );
+            d.listen().shell_hello(&["5"]);
             d.keys("esc");
-            assert_eq!(d.toast(), Some("Hold to exit"));
+            assert_eq!(d.heard(), ["close-hint"], "Esc is still the way out");
         }
 
         #[test]
@@ -2897,11 +2917,11 @@ mod tests {
         }
 
         #[test]
-        fn no_deadline_outlives_the_hold() {
+        fn no_deadline_outlives_a_held_chip() {
             let (mut d, _) = probe(false, false);
-            d.keys("down esc").wait(200).keys("up esc").wait(3000);
-            assert!(!d.quit());
-            assert_eq!(d.toast(), None, "the toast has gone too");
+            d.keys("down 6").wait(200).keys("up 6");
+            d.wait(3000);
+            assert_eq!(d.idle_wakes(5000), 0);
         }
 
         /// Asks on Enter: text on 5, a held erase on 6.

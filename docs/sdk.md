@@ -164,7 +164,8 @@ word of the app's own on the right, in a tone: `("REC", Tone::Critical)`.
 ## Pages
 
 The page passed to `run` is the app. `cx.push(page)` opens another page on top,
-and Esc closes the top page. When the last page closes, the app exits.
+and Esc closes the top page, but never the first. When the last page closes,
+the app exits.
 
 A page needs `title` and `draw`. The other methods have defaults:
 
@@ -192,10 +193,13 @@ program paints, or whose text is mid-change. Taken back, the screen is drawn
 whole: the flush compares with the panel itself, so it rewrites whatever the
 other program left.
 
-On the first page, Esc closes the app only when held for 0.7 s: a tap shows
-"Hold to exit", and the toast fills as the key is held. If the app hangs, the
-shell takes over: held for 3 seconds, Esc sends SIGTERM. The SDK then
-calls `stop` on every page, top first, and exits.
+An app never closes itself on Esc. Closing is the shell's, the same for
+every app: Esc held 3 s sends SIGTERM, and its strip in the top bar's place
+says so from 0.5 s. The SDK then calls `stop` on every page, top first, and
+exits. Esc on the first page has no page to go back to, so the SDK tells
+the shell (`close-hint`) and the strip shows at once. Without the shell,
+stock's launcher holds Esc the same 3 s. Close app in the menu and
+`cx.quit()` end the app too.
 
 ## Keys
 
@@ -244,8 +248,8 @@ things from that list, so they never disagree:
   in, then the keys that work everywhere.
   The menu's Help row opens it too, and so does `cx.show_keys()`.
   A page whose `esc_menu` returns true opens the menu when Esc on its
-  first page is let go before the hold ends; the hold still exits. The
-  terminal does this while typing.
+  first page is let go before the shell's strip shows (0.5 s). Held
+  longer, Esc is the shell's. The terminal does this while typing.
 - **The keys.** A command's keys run it while its mode is on. They also pick
   its row while the menu is open.
 - **Chips.** `.chip(5, "search", "Find")` puts a chip over key 5 that runs
@@ -851,7 +855,7 @@ built from these takes a pointer with no code of its own:
 | Press on a dialog's key pill | Presses its key: Enter says yes, Esc no. A held answer still wants its chip held |
 | Press off the menu, Help or a dialog | Goes back, as Esc: a dialog cancels, never says yes. A press on a dialog's or a context menu's own ground does nothing |
 | The right button | The page's menu, opened as a context menu at the pointer, on the row or tile under it. Over a dialog or the busy card, nothing |
-| The middle button, or a side button for back | Esc, a tap: never the hold that leaves the app |
+| The middle button, or a side button for back | Esc, a tap: never the hold that closes the app |
 | The wheel | Up or Down, a notch a step |
 | A drag from a row or a tile, mouse or finger | Scrolls the list or grid with the pointer, a whole row each time it passes a row's height. The press clicks nothing |
 | Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
@@ -1524,8 +1528,8 @@ use gh0st_app::{Options, Steps, run_with};
 run_with(Steps::new("Setup"), Options { closable: false });
 ```
 
-Esc held on the first page then does nothing, the menu has no Close app, and
-the last page never closes. `cx.quit()` and SIGTERM still end the app, so the
+The shell is never asked to show its close strip, the menu has no Close
+app, and the last page never closes. `cx.quit()` and SIGTERM still end the app, so the
 last step quits once its work is done.
 
 ## Tests
@@ -1558,10 +1562,10 @@ impl Page for Count {
 let mut d = Driver::new(Count(0));
 d.keys("enter\nenter");
 assert_eq!(d.depth(), 1);
-// The first page closes only on a held Esc.
-d.keys("esc");
-assert_eq!(d.toast(), Some("Hold to exit"));
-d.keys("down esc").wait(800);
+// Esc never closes the first page: held 3 s, the shell sends SIGTERM.
+d.keys("down esc").wait(4000);
+assert!(!d.quit());
+d.terminate();
 assert!(d.quit());
 ```
 

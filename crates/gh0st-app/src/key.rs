@@ -25,8 +25,8 @@ pub enum Key {
     Right,
     Enter,
     /// Esc, or 4 when not typing, as template apps have it. The SDK goes
-    /// back a page on it unless [`Page::back`] says no; on the first page,
-    /// held 0.7 s, it closes the app.
+    /// back a page on it unless [`Page::back`] says no. It never closes the
+    /// first page: Esc held 3 s, the shell closes the app.
     ///
     /// [`Page::back`]: crate::Page::back
     Back,
