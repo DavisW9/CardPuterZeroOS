@@ -954,9 +954,9 @@ fn low_battery(t: &Theme) -> Canvas {
         lead: &lead,
         before: "",
         key: "",
-        after: "Battery low: shutting down in 27 s",
+        after: "Battery low: shutting down in 12 s",
         tone: Tone::Critical,
-        line: Some(900),
+        line: Some(800),
     };
     widgets::strip(&mut c, t, &s);
     c
