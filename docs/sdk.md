@@ -784,11 +784,13 @@ takes a pointer with no code of its own:
 | Press on a row or a tile | Selects it, as Up and Down, or Left and Right, would |
 | Release on the same one | Opens it, as Enter |
 | Press on a chip | Presses its key; the release lets it go, so a hold chip wants a hold |
+| Press on a printed key (`ui.keys`, `ui.notice`, a header's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
 | Press over the menu or Help, off the chips | Goes back, as Esc |
 | The wheel | Up or Down, a notch a step |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
-or `Target::Command(id)` to run a command on a press. `Page::pointer`
+`Target::Command(id)` to run a command on a press, or `Target::Key(code)` to
+hold a key down while the button is. `Page::pointer`
 hears every press, release and wheel first, with what is under it; return
 true to take it.
 
@@ -852,7 +854,7 @@ Calls stack down the page. To place things otherwise:
 | `ui.columns(&[Size::Share(2), Size::Px(100)], \|ui, i\| ..)` | The rest of the page side by side; each part stacks on its own, and a list in it fills it |
 | `ui.region(rect, \|ui\| ..)` | Any rect as a page of its own |
 | `ui.take(h)` | `h` rows of the flow as a rect, to draw by hand |
-| `ui.keys(&[KeyHint::new("Enter", "open"), KeyHint::new("s", "save").runs(SAVE)])` | Keys and what they do, centred; one with a command runs it on a pointer press |
+| `ui.keys(&[KeyHint::new("Enter", "open"), KeyHint::new("s", "save").runs(SAVE)])` | Keys and what they do, centred; a pointer press runs one's command, or presses the key |
 
 Text wraps with `gh0st_app::gfx::text::wrap`, the same wrap `ui.text` uses.
 

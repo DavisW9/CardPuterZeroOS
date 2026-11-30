@@ -18,6 +18,9 @@ pub enum Target {
     Cell { grid: u8, i: usize, at: usize },
     /// A command: a press runs it, as its key does.
     Command(u32),
+    /// A key, by input code, as a printed key pill names it: held while
+    /// the button is, so a held arrow keeps moving.
+    Key(u16),
     /// The page's own, from [`Ui::hit`](crate::Ui::hit): only
     /// [`Page::pointer`](crate::Page::pointer) hears it.
     Raw(u32),

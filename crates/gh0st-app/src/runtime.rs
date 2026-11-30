@@ -880,6 +880,10 @@ impl Runtime {
                 }
                 self.pointer_down = Some((t, None));
             }
+            (_, Some(Target::Key(code))) => {
+                self.raw_key(code, 1, now);
+                self.pointer_down = Some((Target::Key(code), Some(code)));
+            }
             (_, Some(Target::Command(id))) => {
                 if let Some(top) = self.stack.len().checked_sub(1) {
                     self.call(top, now, |p, cx| p.command(id, Step::Run, cx));

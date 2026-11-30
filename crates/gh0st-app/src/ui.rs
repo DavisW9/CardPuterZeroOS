@@ -203,7 +203,7 @@ impl<'a> Ui<'a> {
     }
 
     /// Keys and what they do, centred on a line: `Enter open`, `Esc back`.
-    /// A key with a command runs it when pressed with a pointer.
+    /// A pointer press on one runs its command, or presses the key.
     pub fn keys(&mut self, keys: &[KeyHint]) {
         let t = self.t;
         let hints = hints(keys);
@@ -215,13 +215,26 @@ impl<'a> Ui<'a> {
         self.y += t.m.pill_h + t.m.margin_v;
     }
 
-    /// Marks each key of a key row drawn from `x` that has a command.
+    /// Marks each key of a key row drawn from `x`: its command, or the
+    /// key its pill names. Pills for two keys, `f x`, are marked apart.
     fn key_hits(&mut self, mut x: i32, y: i32, keys: &[KeyHint], hints: &[widgets::Hint]) {
         let t = self.t;
         for (k, h) in keys.iter().zip(hints) {
             let kw = widgets::key_row_w(t, std::slice::from_ref(h));
+            let whole = Rect::new(x, y, kw, t.m.pill_h);
             if let Some(id) = k.command {
-                self.hit(Rect::new(x, y, kw, t.m.pill_h), Target::Command(id));
+                self.hit(whole, Target::Command(id));
+            } else if let Some(code) = crate::command::printed(k.key) {
+                self.hit(whole, Target::Key(code));
+            } else {
+                let mut px = x;
+                for p in k.key.split(' ').filter(|p| !p.is_empty()) {
+                    let pw = widgets::pills_w(t, p);
+                    if let Some(code) = crate::command::printed(p) {
+                        self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
+                    }
+                    px += pw + widgets::PILL_GAP;
+                }
             }
             x += kw + widgets::KEY_ROW_GAP;
         }
@@ -229,7 +242,7 @@ impl<'a> Ui<'a> {
 
     /// A header: the title in bold, with a picture and a meta line beside
     /// it, a tag or keys on its right, and tags under it, as [`Header`]
-    /// gives. A key with a command runs it when pressed with a pointer.
+    /// gives. A pointer press on a key runs its command, or presses it.
     pub fn header(&mut self, h: &Header) {
         let t = self.t;
         let (x, w) = self.inner();
@@ -281,7 +294,8 @@ impl<'a> Ui<'a> {
     }
 
     /// A message that fills the rest: an icon in a tone (none: muted), a line,
-    /// a note, and the keys that act on it: `&[("Enter", "scan")]`.
+    /// a note, and the keys that act on it: `&[("Enter", "scan")]`. A
+    /// pointer press on a key presses it.
     pub fn notice(
         &mut self,
         icon_name: &str,
@@ -291,18 +305,21 @@ impl<'a> Ui<'a> {
         keys: &[(&str, &str)],
     ) {
         let r = self.rest();
-        let keys: Vec<widgets::Hint> = keys
+        let keys: Vec<KeyHint> = keys
             .iter()
-            .map(|&(key, label)| widgets::Hint { key, label })
+            .map(|&(key, label)| KeyHint::new(key, label))
             .collect();
+        let hints = hints(&keys);
         let m = widgets::Message {
             icon: icon_name,
             tone,
             text,
             note,
-            keys: &keys,
+            keys: &hints,
         };
-        widgets::message(self.c, self.t, r, &m);
+        if let Some((x, y)) = widgets::message(self.c, self.t, r, &m) {
+            self.key_hits(x, y, &keys, &hints);
+        }
         self.y = r.bottom();
     }
 

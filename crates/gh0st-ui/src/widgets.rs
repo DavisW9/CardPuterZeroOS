@@ -1214,12 +1214,15 @@ pub enum Pill {
     Main,
 }
 
+/// The space between two pills of one key's `f x`.
+pub const PILL_GAP: i32 = 3;
+
 /// The width of `keys` as pills: one pill per space-separated key.
 pub fn pills_w(t: &Theme, keys: &str) -> i32 {
     let mut w = 0;
     for k in keys.split(' ').filter(|k| !k.is_empty()) {
         if w > 0 {
-            w += 3;
+            w += PILL_GAP;
         }
         w += pill_w(t, k);
     }
@@ -1250,9 +1253,9 @@ pub fn pills(c: &mut Canvas, t: &Theme, x: i32, y: i32, keys: &str, style: Pill)
             k,
             ink,
         );
-        x = pill.right() + 3;
+        x = pill.right() + PILL_GAP;
     }
-    x - 3
+    x - PILL_GAP
 }
 
 /// A line of a Keys screen: the keys in pills, what they do, and a value on
@@ -1860,8 +1863,9 @@ pub struct Message<'a> {
 }
 
 /// A message that fills `area`: a large icon, a line, a note, and the keys
-/// that act on it. Empty lists and errors use it.
-pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) {
+/// that act on it. Empty lists and errors use it. Returns where the keys'
+/// row starts, if there are keys.
+pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) -> Option<(i32, i32)> {
     let (icon_name, text, note, keys) = (m.icon, m.text, m.note, m.keys);
     let ink = m.tone.map_or(t.c.muted, |k| t.c.tone(k));
     // A note breaks at each `\n`, and wraps where a line is too long.
@@ -1890,10 +1894,13 @@ pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) {
         text_centre(c, t.f.small, lr, line, t.c.muted);
         y += lh;
     }
-    if !keys.is_empty() {
-        let w = key_row_w(t, keys);
-        key_row(c, t, area.x + (area.w - w) / 2, y + 8, keys);
+    if keys.is_empty() {
+        return None;
     }
+    let w = key_row_w(t, keys);
+    let at = (area.x + (area.w - w) / 2, y + 8);
+    key_row(c, t, at.0, at.1, keys);
+    Some(at)
 }
 
 /// A labelled bar 4 px high: what, how far, the bar. With no value a

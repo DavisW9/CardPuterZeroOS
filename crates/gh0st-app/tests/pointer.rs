@@ -337,3 +337,47 @@ fn columns_split_the_rest_and_keys_run_their_commands() {
     assert_eq!(*log.borrow(), [format!("command {SAVE}"), "left 1".into()]);
     assert!(d.lint().is_empty());
 }
+
+struct Empty {
+    log: Log,
+}
+
+impl Page for Empty {
+    fn title(&self) -> &str {
+        "Empty"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        self.log.borrow_mut().push(format!("{key:?}"));
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.keys(&[KeyHint::new("Tab", "next"), KeyHint::new("f x", "move")]);
+        ui.notice(
+            "wifi-off",
+            None,
+            "No networks",
+            "",
+            &[("Enter", "scan"), ("Fn\u{a0}Esc", "quit")],
+        );
+    }
+}
+
+#[test]
+fn a_printed_key_is_pressed_as_its_key() {
+    let log = Log::default();
+    let mut d = Driver::new(Empty { log: log.clone() });
+    let keys: Vec<Target> = d
+        .hits()
+        .iter()
+        .map(|(_, t)| *t)
+        .filter(|t| matches!(t, Target::Key(_)))
+        .collect();
+    assert_eq!(keys.len(), 4, "Tab, f, x and Enter, but no chord: {keys:?}");
+    for code in [28, 15, 33] {
+        let (x, y) = spot(&mut d, |t| t == Target::Key(code));
+        d.click(x, y);
+    }
+    assert_eq!(*log.borrow(), ["Enter", "Tab", "Up"]);
+    assert!(d.lint().is_empty());
+}

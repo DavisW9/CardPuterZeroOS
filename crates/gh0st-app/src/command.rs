@@ -416,6 +416,31 @@ const FN_LAYER: &[(char, u16)] = &[
     ('h', code::HELP),
 ];
 
+/// The input code of a key as a pill prints it: `Enter`, `Bksp`, `5`, `s`,
+/// or `Fn h` for a key the Fn layer sends. None for a chord, a capital
+/// (Shift and the letter) or a symbol, which a lone press can't type.
+pub(crate) fn printed(key: &str) -> Option<u16> {
+    if let Some(ch) = key
+        .strip_prefix("Fn\u{a0}")
+        .or_else(|| key.strip_prefix("Fn+"))
+    {
+        let mut cs = ch.chars();
+        let c = cs.next()?.to_ascii_lowercase();
+        if cs.next().is_some() {
+            return None;
+        }
+        return FN_LAYER.iter().find(|f| f.0 == c).map(|f| f.1);
+    }
+    let mut cs = key.chars();
+    match (cs.next()?, cs.next()) {
+        (c @ ('a'..='z' | '0'..='9'), None) => keys::code_for_char(c),
+        _ => {
+            let low = key.to_ascii_lowercase();
+            NAMES.iter().find(|n| n.0 == low).map(|n| n.1)
+        }
+    }
+}
+
 /// The arrow each of F, X, Z and C stands for where letters move.
 const NAV: &[(char, keys::Nav)] = &[
     ('f', keys::Nav::Up),
@@ -592,6 +617,19 @@ mod tests {
         assert_eq!(c.keys_text(), "r Shift+Fn+L G Fn+F 1-9 Esc Ctrl+s");
         assert!(Chord::parse("Hyper+x").is_none());
         assert_eq!(Chord::parse("Ctrl++").map(|c| c.key), Some(K::Char('+')));
+    }
+
+    #[test]
+    fn a_printed_key_names_one_key_or_none() {
+        assert_eq!(printed("Enter"), Some(code::ENTER));
+        assert_eq!(printed("Bksp"), Some(code::BACKSPACE));
+        assert_eq!(printed("5"), Some(6));
+        assert_eq!(printed("s"), Some(31));
+        assert_eq!(printed("Fn\u{a0}h"), Some(code::HELP));
+        assert_eq!(printed("Fn+F"), Some(code::UP));
+        for none in ["T", "f x", "Fn\u{a0}Esc", "Ctrl+c", "?", "1-5", ""] {
+            assert_eq!(printed(none), None, "{none}");
+        }
     }
 
     #[test]
