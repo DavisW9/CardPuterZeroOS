@@ -149,6 +149,14 @@ impl Screen for Hosts {
         }
     }
 
+    fn detail(&self, s: &Shared) -> Vec<(&'static str, String)> {
+        match self.selected(s) {
+            // Each row shows its state or its system: this is the other.
+            Item::Usb => vec![(words::SYSTEM, s.usb_system.name().into())],
+            Item::Host(a) => vec![(words::LINK, words::BLUETOOTH.into()), (words::ADDRESS, a)],
+        }
+    }
+
     fn draw(&self, s: &Shared, ui: &mut Ui) {
         let usb = s.usb.state();
         let usb_row = if usb == UsbState::Connected {

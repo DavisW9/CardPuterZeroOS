@@ -29,6 +29,11 @@ computer or a phone, over Bluetooth LE or a USB cable. It is an SDK app,
 | Slides | Space, Enter or c for the next slide, Bksp or z for the previous, b black. Start sends F5, or Keynote's Option Cmd P on a Mac. A timer counts while it runs |
 | Macros | The host system's shortcuts (copy, lock screen, app switcher, screenshot), then saved texts. Enter sends one. A text is typed at about 40 characters a second; Esc stops it |
 
+A pointer, on the Desktop, presses what the screen shows: Mouse's keycaps
+and button keys (held while the button is), Media's three marks, and every
+printed key but Fn Esc. In Mouse the wheel scrolls the host. Where the
+screen has room, the session shows the host, the link and the system.
+
 ## Keys in Type
 
 Esc goes back to the hosts, as everywhere in the OS. Fn+Esc sends Esc.

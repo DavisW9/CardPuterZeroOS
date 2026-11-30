@@ -5,7 +5,7 @@
 
 use gh0st_app::gfx::Rect;
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets::{self, Hint, Pill};
+use gh0st_app::gfx::widgets::{self, Pill};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
 use gh0st_core::keys::code;
@@ -23,7 +23,7 @@ pub const MEDIA: usize = 2;
 pub const SLIDES: usize = 3;
 pub const SNIPPETS: usize = 4;
 
-const PICK: u32 = 100;
+pub const PICK: u32 = 100;
 const MODE: u32 = 101; // to MODE + 4
 const SHOW: u32 = 110;
 const UNLINK: u32 = 111;
@@ -156,32 +156,25 @@ impl Session {
     }
 
     fn draw_type(&self, s: &Shared, ui: &mut Ui) {
-        let a = ui.area();
         let t = *ui.theme();
         let system = s.system();
-        let c = ui.canvas();
+        let inset = |r: Rect| Rect::new(r.x + t.m.pad, r.y, r.w - 2 * t.m.pad, r.h);
         // Where the keys go, small, on top.
         let link = if s.target == Some(Target::Usb) {
             "usb"
         } else {
             "bluetooth"
         };
-        let top = Rect::new(
-            a.x + t.m.pad,
-            a.y + t.m.margin_v,
-            a.w - 2 * t.m.pad,
-            t.m.line_h,
-        );
-        let iw = icon::draw(c, link, IconSize::Small, top.x, top.y + 2, t.c.accent);
+        let top = inset(ui.take(t.m.line_h));
+        let c = ui.canvas();
+        let iy = top.y + (top.h - IconSize::Small as i32) / 2;
+        let iw = icon::draw(c, link, IconSize::Small, top.x, iy, t.c.accent);
         let r = Rect::new(top.x + iw + t.m.gap, top.y, top.w - iw, top.h);
         widgets::text_in(c, t.f.small, r, &words::typing_on(&self.title), t.c.muted);
         // What was sent, newest on the right, in a well.
-        let well = Rect::new(
-            a.x + t.m.pad,
-            top.bottom() + t.m.gap,
-            a.w - 2 * t.m.pad,
-            t.m.app_row_h + t.m.pad,
-        );
+        ui.space(t.m.gap);
+        let well = inset(ui.take(t.m.app_row_h + t.m.pad));
+        let c = ui.canvas();
         c.round_rect(well, t.m.radius_large, t.c.surface);
         let inner = Rect::new(well.x + t.m.pad, well.y, well.w - 2 * t.m.pad, well.h);
         draw_echo(c, &t, inner, &self.echo, system, s.show_typed);
@@ -192,27 +185,14 @@ impl Session {
             let r = Rect::new(end + t.m.gap * 2, y, well.right() - end, t.m.pill_h);
             widgets::text_in(c, t.f.small, r, words::LATCHED, t.c.muted);
         }
-        let hints = [
-            Hint {
-                key: "Fn\u{a0}Space",
-                label: "modes",
-            },
-            Hint {
-                key: "Fn\u{a0}Esc",
-                label: "Esc",
-            },
-            Hint {
-                key: "Fn\u{a0}h",
-                label: "keys",
-            },
-        ];
-        let w = widgets::key_row_w(&t, &hints);
-        widgets::key_row(
-            c,
-            &t,
-            a.x + (a.w - w) / 2,
-            a.bottom() - t.m.pill_h - t.m.margin_v,
-            &hints,
+        // Fn Esc is a chord no one key sends, so a pointer can't press it.
+        crate::pages::foot_keys(
+            ui,
+            &[
+                KeyHint::new("Fn\u{a0}Space", "modes").runs(PICK),
+                KeyHint::new("Fn\u{a0}Esc", "Esc"),
+                KeyHint::new("Fn\u{a0}h", "keys"),
+            ],
         );
     }
 
@@ -567,6 +547,29 @@ impl Screen for Session {
             self.snippets.stop(s, cx);
         }
         Nav::Stay
+    }
+
+    fn pointer(&mut self, s: &mut Shared, e: &Pointer, _: &mut Cx) -> bool {
+        // In Mouse the wheel scrolls the host, not the keys' Up and Down.
+        match e.kind {
+            PointerKind::Wheel(n) if self.mode == MOUSE && self.picker.is_none() && s.live() => {
+                self.mouse.wheel(s, n);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn detail(&self, s: &Shared) -> Vec<(&'static str, String)> {
+        let link = match s.target {
+            Some(Target::Usb) => words::USB,
+            _ => words::BLUETOOTH,
+        };
+        vec![
+            (words::HOST, self.title.clone()),
+            (words::LINK, link.into()),
+            (words::SYSTEM, s.system().name().into()),
+        ]
     }
 
     fn frame_ms(&self) -> u64 {
