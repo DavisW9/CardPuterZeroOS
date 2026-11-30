@@ -256,8 +256,12 @@ fn a_linked_app_hears_what_lands_on_its_page_and_its_icon_goes_home() {
          wheel 90 110 -2\nwait 100\n\
          press 50 80\ncancel\nwait 100\n\
          click 100 {}\nwait 100\n\
+         rclick 100 100\nwait 100\nmclick 100 100\nwait 100\nback 110 100\nwait 100\n\
+         touch press 60 60\ntouch release 60 60\nwait 100\n\
+         rclick 100 {}\nwait 100\n\
          click {ix} {iy}\nwait 800\n\
          click {dx} {dy}\nwait 800\n",
+        bar_h / 2,
         bar_h / 2
     );
     let (log, shell) = s.run_v(&keys, "5");
@@ -278,8 +282,14 @@ fn a_linked_app_hears_what_lands_on_its_page_and_its_icon_goes_home() {
             "pointer wheel 90 110 -2",
             "pointer press 50 80",
             "pointer cancel 50 80",
+            "pointer menu 100 100",
+            "pointer back 100 100",
+            "pointer back 110 100",
+            "pointer press 60 60 touch",
+            "pointer release 60 60",
+            format!("pointer menu 100 {}", bar_h / 2).as_str(),
         ],
-        "the bar's rows are the shell's: {shell}"
+        "the bar's rows are the shell's, but the menu over them is the app's: {shell}"
     );
     // The icon went home, and the dock's slot brought it back.
     let after: Vec<&str> = got(&log, "rec")
@@ -435,4 +445,112 @@ fn the_bell_opens_the_notifications() {
     ));
     assert!(log.contains("b argv"), "{log}\n{shell}");
     assert!(!log.contains("a argv"), "{log}");
+}
+
+/// Home with `n` apps, a00 up, each exiting at once.
+fn many(name: &str, n: i32) -> Sim {
+    let s = Sim::new(name);
+    for i in 0..n {
+        s.app(
+            &format!("a{i:02}"),
+            &format!("A{i:02}"),
+            "",
+            "",
+            &["exit".into()],
+        );
+    }
+    s
+}
+
+/// The config file's text, where the layout is kept.
+fn config(s: &Sim) -> String {
+    std::fs::read_to_string(s.dir.join("home/.config/cardputerzero/config.json")).unwrap()
+}
+
+#[test]
+fn the_right_button_opens_home_s_menu_at_the_pointer_and_a_row_click_runs_it() {
+    let s = many("rmenu", 3);
+    let t = theme();
+    let (x, y) = tile(1);
+    // The six rows fill the body: the box sits at the pointer across, and
+    // the second row is Layout.
+    let ly = t.m.bar_h + t.m.menu_row_h + t.m.menu_row_h / 2;
+    let keys = format!(
+        "wait 600\nrclick {x} {y}\nwait 200\nclick {} {ly}\nwait 300\n",
+        x + 20
+    );
+    let (_, shell) = s.run(&keys);
+    assert!(shell.contains(&format!("home menu at {x} {y}")), "{shell}");
+    assert!(
+        config(&s).contains("\"list\""),
+        "Layout stepped: {}",
+        config(&s)
+    );
+    // A press off the box closes it: Enter then opens the app picked.
+    let s = many("rmenu-off", 3);
+    let (log, _) = s.run(&format!(
+        "wait 600\nrclick {x} {y}\nwait 200\nclick 2 {ly}\nwait 200\nenter\nwait 800\n"
+    ));
+    assert!(log.contains("a01 argv"), "the right click picked it: {log}");
+}
+
+#[test]
+fn the_middle_and_back_buttons_are_esc_on_home() {
+    let (x, y) = tile(2);
+    for b in ["mclick", "back"] {
+        let s = many(&format!("esc-{b}"), 3);
+        let keys =
+            format!("wait 600\nrclick {x} {y}\nwait 200\n{b} {x} {y}\nwait 200\nenter\nwait 800\n");
+        let (log, shell) = s.run(&keys);
+        // With the menu still open, Enter would pin instead.
+        assert!(
+            log.contains("a02 argv"),
+            "{b} closed the menu: {log}\n{shell}"
+        );
+    }
+}
+
+#[test]
+fn a_drag_scrolls_home_a_page_and_opens_nothing_and_a_short_one_still_clicks() {
+    let t = theme();
+    let per = t.m.cols * t.m.rows;
+    let s = many("swipe", per + 3);
+    let (x, y) = tile(1);
+    let (_, y2) = tile(t.m.cols + 1);
+    let up = y - (y2 - y) - 2;
+    let keys = format!(
+        "wait 600\npress {x} {y}\nmove {x} {}\nmove {x} {up}\nrelease {x} {up}\nwait 300\n\
+         enter\nwait 800\n",
+        y - 3
+    );
+    let (log, shell) = s.run(&keys);
+    let want = format!("a{:02} argv", per + 1);
+    assert!(
+        log.contains(&want),
+        "the next page, its second tile: {log}\n{shell}"
+    );
+    assert_eq!(
+        log.matches("argv").count(),
+        1,
+        "the drag opened nothing: {log}"
+    );
+    // A press that moves less than the slop is a click.
+    let s = many("swipe-short", 3);
+    let keys = format!(
+        "wait 600\npress {x} {y}\nmove {} {}\nrelease {} {}\nwait 800\n",
+        x + 3,
+        y + 4,
+        x + 3,
+        y + 4
+    );
+    let (log, _) = s.run(&keys);
+    assert!(log.contains("a01 argv"), "{log}");
+    // A finger scrolls as the mouse does.
+    let s = many("swipe-touch", per + 3);
+    let keys = format!(
+        "wait 600\ntouch press {x} {y}\ntouch move {x} {up}\ntouch release {x} {up}\n\
+         wait 300\nenter\nwait 800\n"
+    );
+    let (log, _) = s.run(&keys);
+    assert!(log.contains(&want), "{log}");
 }

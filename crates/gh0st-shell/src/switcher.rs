@@ -230,6 +230,32 @@ impl Switcher {
             .find(|&i| self.frame(i, self.top).contains(x, y))
     }
 
+    /// The first card on screen.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// How far a drag goes across for one card.
+    pub fn pitch(&self) -> i32 {
+        self.geo.card_w + self.geo.gap
+    }
+
+    /// A drag moved the strip `steps` cards on from `top0`: the cursor
+    /// stays on a card on screen. True when anything moved.
+    pub fn scroll_to(&mut self, top0: usize, steps: i32) -> bool {
+        let (top, sel) = (self.top, self.selected);
+        let per = self.geo.per;
+        let last = self.count().saturating_sub(per) as i64;
+        self.top = (top0 as i64 + steps as i64).clamp(0, last) as usize;
+        self.selected = sel.clamp(self.top, (self.top + per - 1).min(self.count() - 1));
+        self.hold.cancel();
+        if (self.top, self.selected) != (top, sel) {
+            self.anim = None;
+            return true;
+        }
+        false
+    }
+
     /// The app under the cursor, or `None` on Home.
     pub fn selected_app(&self) -> Option<&Card> {
         self.selected.checked_sub(1).and_then(|i| self.apps.get(i))

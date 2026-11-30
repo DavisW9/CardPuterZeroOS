@@ -435,6 +435,8 @@ struct Shell {
     esc_armed: bool,
     /// Home's menu, open on 8: the selected row.
     home_menu: Option<usize>,
+    /// The right button opened home's menu here, as a context menu.
+    home_menu_at: Option<(i32, i32)>,
     /// Every notice shown, newest first: posted and not dismissed.
     notices: Vec<Notice>,
     /// Ids and times already seen, so only a new post toasts.
@@ -518,6 +520,26 @@ struct Shell {
     press: Option<Press>,
     /// The last move of a drag on an app's page this wake: one goes.
     drag_to: Option<(i32, i32)>,
+    /// A press on home, the switcher or the notifications, while a drag may
+    /// scroll them.
+    swipe: Option<Swipe>,
+    /// The prompt's card and key pills as last drawn, for a pointer.
+    prompt_spots: Vec<(Rect, Option<u16>)>,
+}
+
+/// A press on one of the shell's own lists: past the slop, a drag scrolls
+/// it and the press clicks nothing.
+struct Swipe {
+    from: (i32, i32),
+    /// Where the screen started: its first row or card, or the row's middle
+    /// card.
+    top0: usize,
+    /// Steps taken so far.
+    went: i32,
+    scrolling: bool,
+    /// The pointer's latest spot, not yet shown: a step a frame at most.
+    pending: Option<(i32, i32)>,
+    at: u64,
 }
 
 fn home_dir() -> PathBuf {
@@ -680,6 +702,7 @@ impl Shell {
             enter_armed: false,
             esc_armed: false,
             home_menu: None,
+            home_menu_at: None,
             notices: Vec::new(),
             notices_known: Vec::new(),
             dismissed: Dismissed::load(&notify::dismissed_path()),
@@ -739,6 +762,8 @@ impl Shell {
             cursor: Cursor::new(cursor_slot),
             press: None,
             drag_to: None,
+            swipe: None,
+            prompt_spots: Vec::new(),
             config,
             wall: None,
             preview: Vec::new(),
@@ -2009,6 +2034,7 @@ impl Shell {
             self.sync_pointers();
             let now = rt::now_ms();
             self.sync_cursor(now);
+            self.sync_swipe(now, false);
             let app = self.app_front();
             // Not while an app is about to come back: it would flash. The
             // unlock's slide draws the app's own last frame, so it may.
@@ -2085,6 +2111,9 @@ impl Shell {
                 .then_some(now + overlay::REFRESH_MS),
                 self.tasks.next_at(now),
                 self.cursor.next_at(self.cursor.wanted(self.cursor_shows())),
+                self.swipe
+                    .as_ref()
+                    .and_then(|s| s.pending.map(|_| s.at + mouse::FRAME_MS)),
             ]);
             let mut fds = vec![rt::pollfd(self.input.fd()), rt::pollfd(self.signals.fd())];
             fds.extend(self.watches.iter().map(|(_, w)| rt::pollfd(w.fd())));
@@ -3841,19 +3870,15 @@ impl Shell {
     fn draw_menu(&mut self, sel: usize) {
         let t = self.t;
         let rows = self.menu_rows();
-        let has_app = self.home.selected().is_some();
-        let rows: Vec<home::MenuRow> = rows
-            .iter()
-            .map(|(act, label, value, keys)| home::MenuRow {
-                label,
-                choice: (*act == MenuAct::Layout).then_some(value.as_str()),
-                count: (*act == MenuAct::Notices && !value.is_empty()).then_some(value.as_str()),
-                keys,
-                // Nothing selected, nothing to pin.
-                dim: *act == MenuAct::Pin && !has_app,
-            })
-            .collect();
-        home::draw_menu(&mut self.canvas, &t, &rows, sel);
+        let view = menu_view(&rows, self.home.selected().is_some());
+        home::draw_menu(&mut self.canvas, &t, &view, sel, self.home_menu_at);
+    }
+
+    /// Where home's menu lies on screen now.
+    fn menu_place(&self) -> home::MenuPlace {
+        let rows = self.menu_rows();
+        let view = menu_view(&rows, self.home.selected().is_some());
+        home::menu_place(&self.t, &view, self.home_menu_at)
     }
 
     fn draw_lock(&mut self, clock: &str) {
@@ -4264,6 +4289,7 @@ impl Shell {
             return;
         }
         // Their held press was cancelled above.
+        self.swipe = None;
         if let Some(mut p) = self.pointers.take() {
             p.close(&mut Vec::new());
         }
@@ -4309,18 +4335,19 @@ impl Shell {
 
     /// Sends `pointer` to the app with group `pgid`, if it hears it.
     fn tell_pointer(&self, pgid: i32, kind: PointerKind, x: i32, y: i32) {
+        self.tell_pointer_from(pgid, kind, x, y, true);
+    }
+
+    /// As `tell_pointer`, saying whether a mouse (`cursor`) or a finger
+    /// made it: a press says so.
+    fn tell_pointer_from(&self, pgid: i32, kind: PointerKind, x: i32, y: i32, cursor: bool) {
         let Some(t) = self.tasks.iter().find(|t| t.pgid == pgid) else {
             return;
         };
         if !self.hears_pointer(t) {
             return;
         }
-        let m = link::pointer_message(&pointer::Event {
-            kind,
-            x,
-            y,
-            cursor: true,
-        });
+        let m = link::pointer_message(&pointer::Event { kind, x, y, cursor });
         if let Some(l) = &t.link {
             l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         }
@@ -4347,6 +4374,7 @@ impl Shell {
         }
         if e.kind == PointerKind::Cancel {
             self.send_drag();
+            self.swipe = None;
             if let Some(p) = self.press.take() {
                 self.end_press(p, e.x, e.y, now);
             }
@@ -4381,18 +4409,23 @@ impl Shell {
                 if let Some(Press::App(_)) = self.press {
                     self.drag_to = Some((e.x, e.y));
                 }
+                self.swipe_to(e.x, e.y, now);
             }
             PointerKind::Press => {
                 self.send_drag();
                 // A press with one already held (a second device) is the
                 // same press.
                 if self.press.is_none() {
-                    let p = self.press_at(e.x, e.y, now);
+                    let p = self.press_at(e.x, e.y, !e.cursor, now);
                     self.press = Some(p);
+                    self.swipe = self.swipe_from(e.x, e.y, now);
                 }
             }
             PointerKind::Release => {
                 self.send_drag();
+                // The drag's last spot shows, then nothing is clicked.
+                self.sync_swipe(now, true);
+                self.swipe = None;
                 if let Some(p) = self.press.take() {
                     self.release(p, e.x, e.y, now);
                 }
@@ -4401,7 +4434,164 @@ impl Shell {
                 self.send_drag();
                 self.wheel_at(e.x, e.y, n, now);
             }
-            PointerKind::Cancel | PointerKind::Menu | PointerKind::Back => {}
+            PointerKind::Menu => {
+                self.send_drag();
+                self.menu_at(e.x, e.y);
+            }
+            PointerKind::Back => {
+                self.send_drag();
+                self.back_at(e.x, e.y, now);
+            }
+            PointerKind::Cancel => {}
+        }
+    }
+
+    /// The right button: over an app that hears the pointer, its menu at
+    /// the pointer, the bar the shell draws over it included. On home, the
+    /// home menu as a context menu, on the item under it. The switcher's 8
+    /// closes an app, so there it does nothing, as on the notifications.
+    fn menu_at(&mut self, x: i32, y: i32) {
+        if let Some(t) = self.tasks.front() {
+            if self.hears_pointer(t) {
+                let pgid = t.pgid;
+                self.tell_pointer(pgid, PointerKind::Menu, x, y);
+            }
+            return;
+        }
+        let home = self.screen == Screen::Home
+            && self.power.is_none()
+            && self.home.mode() == Mode::Nav
+            && y >= self.t.m.bar_h
+            && y < self.t.m.height - self.t.m.hint_h;
+        if !home {
+            return;
+        }
+        if self.home_menu.is_none() {
+            // The menu's Pin acts on what is selected: the click picks it.
+            if let Some(i) = self.home.item_at(x, y) {
+                if self.home.index() != i {
+                    self.home.select(i);
+                    self.sound(Sound::Move);
+                }
+            }
+        }
+        self.home_menu = Some(0);
+        self.home_menu_at = Some((x, y));
+        self.dirty = true;
+        if self.debug {
+            eprintln!("gh0st shell: home menu at {x} {y}");
+        }
+    }
+
+    /// The middle button, or a side button for back: Esc. An app that
+    /// hears the pointer taps its own; a stock app hears nothing, as the
+    /// shell types into no app.
+    fn back_at(&mut self, x: i32, y: i32, now: u64) {
+        if let Some(t) = self.tasks.front() {
+            if self.hears_pointer(t) {
+                let pgid = t.pgid;
+                self.tell_pointer(pgid, PointerKind::Back, x, y);
+            }
+            return;
+        }
+        // A tap: holding Esc on home asks to restart, which a click never does.
+        self.pointer_tap(code::ESC, now);
+    }
+
+    /// A press on home, the switcher or the notifications' body may become a
+    /// drag that scrolls them.
+    fn swipe_from(&self, x: i32, y: i32, now: u64) -> Option<Swipe> {
+        if self.app_front() || y < self.t.m.bar_h || y >= self.t.m.height - self.t.m.hint_h {
+            return None;
+        }
+        let top0 = match self.screen {
+            Screen::Home
+                if self.home.mode() == Mode::Nav
+                    && self.home_menu.is_none()
+                    && self.power.is_none() =>
+            {
+                self.home.top()
+            }
+            Screen::Switcher => self.switcher.top(),
+            Screen::Notices if !self.panel.is_empty() => self.panel.top(),
+            _ => return None,
+        };
+        Some(Swipe {
+            from: (x, y),
+            top0,
+            went: 0,
+            scrolling: false,
+            pending: None,
+            at: now.saturating_sub(mouse::FRAME_MS),
+        })
+    }
+
+    /// The button is down and moved: past the slop the press is a scroll,
+    /// and clicks nothing.
+    fn swipe_to(&mut self, x: i32, y: i32, now: u64) {
+        let Some(s) = self.swipe.as_mut() else {
+            return;
+        };
+        if !s.scrolling {
+            let far = (x - s.from.0).abs().max((y - s.from.1).abs());
+            if far <= gh0st_ui::theme::DRAG_SLOP {
+                return;
+            }
+            s.scrolling = true;
+            if matches!(self.press, Some(Press::Item(_) | Press::Card(_))) {
+                self.press = Some(Press::Nothing);
+            }
+        }
+        if let Some(s) = self.swipe.as_mut() {
+            s.pending = Some((x, y));
+        }
+        self.sync_swipe(now, false);
+    }
+
+    /// Shows the drag's latest spot, a frame after the last unless `now`
+    /// is forced: the list moves a whole row or card for each one the
+    /// pointer passed, as far as its ends.
+    fn sync_swipe(&mut self, now: u64, force: bool) {
+        let Some(s) = self.swipe.as_mut() else {
+            return;
+        };
+        let Some((x, y)) = s.pending else {
+            return;
+        };
+        if !force && now < s.at + mouse::FRAME_MS {
+            return;
+        }
+        s.pending = None;
+        s.at = now;
+        let (from, top0, before) = (s.from, s.top0, s.went);
+        let t = self.t;
+        let (pitch, across) = match self.screen {
+            Screen::Home => self.home.pitch(),
+            Screen::Switcher => (self.switcher.pitch(), true),
+            Screen::Notices => (notices::Panel::pitch(&t), false),
+            _ => return,
+        };
+        let d = if across { from.0 - x } else { from.1 - y };
+        let went = d / pitch.max(1);
+        if let Some(s) = self.swipe.as_mut() {
+            s.went = went;
+        }
+        let moved = match self.screen {
+            Screen::Home if self.home.layout() == Layout::Row => {
+                // The row wraps: step it as the arrows do.
+                let step = (went - before).signum();
+                for _ in 0..(went - before).unsigned_abs() {
+                    self.home.move_by(step, 0, now);
+                }
+                went != before
+            }
+            Screen::Home => self.home.scroll_to(top0, went),
+            Screen::Switcher => self.switcher.scroll_to(top0, went),
+            Screen::Notices => self.panel.scroll_to(&t, top0, went),
+            _ => false,
+        };
+        if moved {
+            self.dirty = true;
         }
     }
 
@@ -4410,8 +4600,9 @@ impl Shell {
         y < self.t.m.bar_h && (self.app_bar.is_some() || self.banner.is_some())
     }
 
-    /// What a press lands on, and what it does at once.
-    fn press_at(&mut self, x: i32, y: i32, now: u64) -> Press {
+    /// What a press lands on, and what it does at once. `touch`: a finger
+    /// made it, which an app hears.
+    fn press_at(&mut self, x: i32, y: i32, touch: bool, now: u64) -> Press {
         if let Some(t) = self.tasks.front() {
             if !self.hears_pointer(t) {
                 return Press::Nothing;
@@ -4420,7 +4611,7 @@ impl Shell {
                 return self.bar_spot(x, y).map_or(Press::Nothing, Press::Bar);
             }
             let pgid = t.pgid;
-            self.tell_pointer(pgid, PointerKind::Press, x, y);
+            self.tell_pointer_from(pgid, PointerKind::Press, x, y, !touch);
             return Press::App(pgid);
         }
         if y < self.t.m.bar_h {
@@ -4433,12 +4624,29 @@ impl Shell {
             }
         }
         match self.screen {
-            // Off the chips, a press closes the menu or the dialog, as a
-            // press outside a menu does.
-            Screen::Home if self.home_menu.is_some() || self.power.is_some() => {
+            // A row of the menu: selected now, run on the release.
+            Screen::Home if self.home_menu.is_some() && self.power.is_none() => {
+                let place = self.menu_place();
+                if let Some(i) = place.rows.iter().position(|r| r.contains(x, y)) {
+                    if self.home_menu != Some(i) {
+                        self.home_menu = Some(i);
+                        self.dirty = true;
+                    }
+                    return Press::MenuRow(i);
+                }
+                // On the context menu's own ground nothing happens; off it
+                // the menu closes, as a press outside a menu does.
+                if !place.popup.is_some_and(|r| r.contains(x, y)) {
+                    self.pointer_tap(code::ESC, now);
+                }
+                Press::Nothing
+            }
+            // Off the chips, a press cancels the dialog: Esc never restarts.
+            Screen::Home if self.power.is_some() => {
                 self.pointer_tap(code::ESC, now);
                 Press::Nothing
             }
+            Screen::Prompt => self.prompt_press(x, y, now),
             Screen::Home => match self.home.item_at(x, y) {
                 Some(i) => {
                     if self.home.index() != i {
@@ -4465,6 +4673,40 @@ impl Shell {
         }
     }
 
+    /// A press on the prompt: its key pills press their keys, an approval's
+    /// chips theirs, the card's ground nothing. Off the card it is Esc,
+    /// which says no and never yes. The colour picker takes no pointer.
+    fn prompt_press(&mut self, x: i32, y: i32, now: u64) -> Press {
+        let Some(ask) = self.prompts.current() else {
+            return Press::Nothing;
+        };
+        let approve = matches!(ask.kind, prompt::Kind::Approve { .. });
+        if ask.kind == prompt::Kind::PickColor {
+            return Press::Nothing;
+        }
+        let key = self
+            .prompt_spots
+            .iter()
+            .find_map(|&(r, k)| k.filter(|_| r.contains(x, y)));
+        if let Some(code) = key {
+            self.pointer_key(code, 1, now);
+            return Press::Key(code);
+        }
+        // Only an approval's chips are keys: a password types digits.
+        if let Some(code) = mouse::chip_key(&self.t, x, y).filter(|_| approve) {
+            self.pointer_key(code, 1, now);
+            return Press::Key(code);
+        }
+        let on_card = self
+            .prompt_spots
+            .iter()
+            .any(|&(r, k)| k.is_none() && r.contains(x, y));
+        if !on_card {
+            self.pointer_tap(code::ESC, now);
+        }
+        Press::Nothing
+    }
+
     /// The release ends what its press began.
     fn release(&mut self, p: Press, x: i32, y: i32, now: u64) {
         match p {
@@ -4482,6 +4724,17 @@ impl Shell {
                     && self.home_menu.is_none()
                     && self.power.is_none();
                 if home && self.home.item_at(x, y) == Some(i) && self.home.index() == i {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
+            Press::MenuRow(i) => {
+                let open = self.screen == Screen::Home && !self.app_front() && self.power.is_none();
+                let on = self
+                    .menu_place()
+                    .rows
+                    .get(i)
+                    .is_some_and(|r| r.contains(x, y));
+                if open && on && self.home_menu == Some(i) {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
@@ -4710,6 +4963,7 @@ impl Shell {
             }
             Some('8') => {
                 self.home_menu = Some(0);
+                self.home_menu_at = None;
                 self.dirty = true;
             }
             Some('p') => self.toggle_pin(),
@@ -5607,7 +5861,16 @@ impl Shell {
                         wrong: self.prompts.wrong,
                         at: self.prompts.at(),
                     };
-                    prompt::draw(&mut self.canvas, &t, &status, &v);
+                    let spots = &mut self.prompt_spots;
+                    spots.clear();
+                    prompt::draw_marked(&mut self.canvas, &t, &status, &v, &mut |r, k| {
+                        let code = match k {
+                            "Esc" => Some(code::ESC),
+                            "Enter" => Some(code::ENTER),
+                            _ => None,
+                        };
+                        spots.push((r, code));
+                    });
                 }
                 None => self.home.draw(&mut self.canvas, &t, &status, now),
             },
@@ -6288,3 +6551,20 @@ enum MenuAct {
 }
 
 const MENU_ROWS: usize = 6;
+
+/// Home's menu rows as `home` draws them.
+fn menu_view<'a>(
+    rows: &'a [(MenuAct, String, String, &'static str)],
+    has_app: bool,
+) -> Vec<home::MenuRow<'a>> {
+    rows.iter()
+        .map(|(act, label, value, keys)| home::MenuRow {
+            label,
+            choice: (*act == MenuAct::Layout).then_some(value.as_str()),
+            count: (*act == MenuAct::Notices && !value.is_empty()).then_some(value.as_str()),
+            keys,
+            // Nothing selected, nothing to pin.
+            dim: *act == MenuAct::Pin && !has_app,
+        })
+        .collect()
+}

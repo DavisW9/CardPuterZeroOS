@@ -393,6 +393,18 @@ pub(crate) fn wrap(f: gh0st_ui::font::Font, s: &str, w: i32, max: usize) -> Vec<
 
 /// The prompt over the shell's ground: the top bar, a card, and keys.
 pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
+    draw_marked(c, t, status, v, &mut |_, _| {});
+}
+
+/// [`draw`], telling `mark` where the card went (with no key) and where
+/// each key pill went (with its key's name), for a pointer.
+pub fn draw_marked(
+    c: &mut Canvas,
+    t: &Theme,
+    status: &Status,
+    v: &View,
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     if v.ask.kind == Kind::PickColor {
         return draw_picker(c, t, v.at);
     }
@@ -457,6 +469,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
     };
     let r = Rect::new(t.m.dialog_margin, y, w, h);
     let body = widgets::card(c, t, r, v.title(), t.c.accent);
+    mark(r, "");
     let mut y = body.y;
     if field {
         let fr = Rect::new(body.x, y, body.w, t.m.field_h);
@@ -495,7 +508,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
                 label: enter,
             },
         ];
-        widgets::hint_bar(c, t, &hints, None);
+        widgets::hint_bar_marked(c, t, &hints, None, mark);
     } else {
         let ky = body.bottom() - t.m.pill_h;
         let hints = [Hint {
@@ -503,6 +516,10 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
             label: "deny",
         }];
         widgets::key_row(c, t, body.x, ky, &hints);
+        mark(
+            Rect::new(body.x, ky, widgets::key_row_w(t, &hints), t.m.pill_h),
+            "Esc",
+        );
         let none = Chip::default();
         let once = Chip {
             icon: "check",

@@ -40,33 +40,83 @@ pub struct MenuRow<'a> {
     pub dim: bool,
 }
 
-/// Home's menu over the grid: its rows with their keys, and the menu chip lit.
-pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
+impl MenuRow<'_> {
+    fn row(&self, t: &Theme) -> widgets::Row<'_> {
+        widgets::Row {
+            icon: None,
+            tint: t.c.accent,
+            label: self.label,
+            trailing: match (self.choice, self.count) {
+                (Some(v), _) => widgets::Trailing::Choice(v),
+                (None, Some(n)) => widgets::Trailing::Tag(n, gh0st_ui::theme::Tone::Info),
+                (None, None) => widgets::Trailing::None,
+            },
+        }
+    }
+}
+
+/// Where home's menu lies: the context menu's box when the right button
+/// opened it at a point, each row's rect, and the keys column's width.
+pub struct MenuPlace {
+    pub popup: Option<Rect>,
+    pub rows: Vec<Rect>,
+    keys_w: i32,
+}
+
+/// Home's menu laid out: over the body, or as a box with its top left at
+/// `at`, kept between the bars.
+pub fn menu_place(t: &Theme, rows: &[MenuRow], at: Option<(i32, i32)>) -> MenuPlace {
     let body = widgets::body(t);
-    c.clear(body, t.c.bg);
-    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin);
     let keys_w = rows
         .iter()
         .map(|r| widgets::pills_w(t, r.keys))
         .max()
         .unwrap_or(0);
-    // Six rows fill the body exactly; the chip on 8 says whose menu it is.
-    let mut y = body.y;
-    for (i, r) in rows.iter().enumerate() {
-        let row = widgets::Row {
-            icon: None,
-            tint: t.c.accent,
-            label: r.label,
-            trailing: match (r.choice, r.count) {
-                (Some(v), _) => widgets::Trailing::Choice(v),
-                (None, Some(n)) => widgets::Trailing::Tag(n, gh0st_ui::theme::Tone::Info),
-                (None, None) => widgets::Trailing::None,
-            },
-        };
-        let rr = Rect::new(x, y, w, t.m.menu_row_h);
-        widgets::menu_row(c, t, rr, &row, r.keys, keys_w, i == sel, r.dim);
-        y += t.m.menu_row_h;
+    let h = t.m.menu_row_h;
+    let (x, y, w, popup) = match at {
+        // Six rows fill the body exactly.
+        None => (t.m.margin, body.y, t.m.width - 2 * t.m.margin, None),
+        Some(at) => {
+            // Six rows fill the body: then the box has no room for padding.
+            let all = rows.len() as i32 * h;
+            let pad = gh0st_ui::theme::POPUP_PAD.min((body.h - all) / 2).max(0);
+            let widest = rows
+                .iter()
+                .map(|r| widgets::menu_row_w(t, &r.row(t), keys_w))
+                .max()
+                .unwrap_or(0);
+            let w = (widest + 2 * pad).max(gh0st_ui::theme::POPUP_MIN_W);
+            let r = widgets::anchored(at, w, all + 2 * pad, body);
+            (r.x + pad, r.y + pad, r.w - 2 * pad, Some(r))
+        }
+    };
+    let rows = (0..rows.len() as i32)
+        .map(|i| Rect::new(x, y + i * h, w, h))
+        .collect();
+    MenuPlace {
+        popup,
+        rows,
+        keys_w,
     }
+}
+
+/// Home's menu over the grid: its rows with their keys, and the menu chip
+/// lit. As a context menu, the grid shows around it.
+pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize, at: Option<(i32, i32)>) {
+    let place = menu_place(t, rows, at);
+    let body = widgets::body(t);
+    match place.popup {
+        None => c.clear(body, t.c.bg),
+        Some(r) => {
+            c.set_clip(body);
+            widgets::popup(c, t, r);
+        }
+    }
+    // The chip on 8 says whose menu it is.
+    for (i, (r, rr)) in rows.iter().zip(&place.rows).enumerate() {
+        widgets::menu_row(c, t, *rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
+    }
+    c.set_clip(c.bounds());
     widgets::action_bar(c, t, &chips(true, false));
 }
 
@@ -433,6 +483,55 @@ impl Home {
     pub fn select(&mut self, index: usize) {
         self.selected = index.min(self.shown.len().saturating_sub(1));
         self.keep_visible();
+    }
+
+    /// Where the screen starts: the list's first row, the grid page's first
+    /// tile, the row's middle card.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// How far a drag goes for one step, and whether it runs across: a
+    /// list row, a grid row (a step is a page), a card in the row.
+    pub fn pitch(&self) -> (i32, bool) {
+        match self.layout {
+            Layout::Grid => (self.geo.tile_h + self.geo.gap, false),
+            Layout::List => (self.geo.row_h, false),
+            Layout::Row => (self.geo.row_pitch, true),
+        }
+    }
+
+    /// A drag moved the list `steps` rows, or the grid `steps` pages, on
+    /// from where it started at `top0`. The selection stays on screen, and
+    /// the screen follows the pointer with no motion of its own. True when
+    /// anything moved. The row wraps, so a drag steps it as the arrows do.
+    pub fn scroll_to(&mut self, top0: usize, steps: i32) -> bool {
+        let n = self.shown.len();
+        if n == 0 {
+            return false;
+        }
+        let (top, sel) = (self.top, self.selected);
+        let per = self.per_screen();
+        match self.layout {
+            Layout::List => {
+                let last = n.saturating_sub(per) as i64;
+                self.top = (top0 as i64 + steps as i64).clamp(0, last) as usize;
+                self.selected = sel.clamp(self.top, (self.top + per - 1).min(n - 1));
+            }
+            Layout::Grid => {
+                let last = (n - 1) / per;
+                let page = (top0 / per) as i64 + steps as i64;
+                self.top = page.clamp(0, last as i64) as usize * per;
+                // The same slot on the new page, or the last tile.
+                self.selected = (self.top + sel.saturating_sub(top) % per).min(n - 1);
+            }
+            Layout::Row => return false,
+        }
+        if (self.top, self.selected) != (top, sel) {
+            self.anim = None;
+            return true;
+        }
+        false
     }
 
     /// The `n`th item on screen (0-based), for the digit keys.

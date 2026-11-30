@@ -69,6 +69,32 @@ impl Panel {
         self.selected = (self.selected as i32 + d).clamp(0, n - 1) as usize;
     }
 
+    /// The first notice on screen.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// How far a drag goes for one notice.
+    pub fn pitch(t: &Theme) -> i32 {
+        row_h(t)
+    }
+
+    /// A drag moved the list `steps` notices on from `top0`: the cursor
+    /// stays on one on screen. True when anything moved.
+    pub fn scroll_to(&mut self, t: &Theme, top0: usize, steps: i32) -> bool {
+        let n = self.rows.len();
+        if n == 0 {
+            return false;
+        }
+        let (top, sel) = (self.top, self.selected);
+        let per = Self::rows_on_screen(t);
+        let last = n.saturating_sub(per) as i64;
+        self.top = (top0 as i64 + steps as i64).clamp(0, last) as usize;
+        self.selected = sel.clamp(self.top, (self.top + per - 1).min(n - 1));
+        self.hold.cancel();
+        (self.top, self.selected) != (top, sel)
+    }
+
     /// Starts the hold that clears every notice, while key `code` is down.
     pub fn hold_all(&mut self, code: u16, now: u64) {
         if !self.rows.is_empty() {

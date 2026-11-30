@@ -159,7 +159,9 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
 - **Version 3** adds `lock`, sent only to an app that said `hello 3`, and
   `inuse` from the app.
 - **Version 5** adds `pointer`, sent only to an app that said `hello 5`
-  while it is in front, and `mouse` from the app.
+  while it is in front, and `mouse` from the app. Its `menu` and `back`
+  kinds and a press's `touch` came later in version 5: an app from before
+  drops a kind it doesn't know and reads past the extra field.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -188,7 +190,7 @@ Shell to app:
 | Message | Meaning |
 |---|---|
 | `hello` `5` [`bar`] [`pointer`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer` |
-| `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down) or `cancel`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
+| `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down), `cancel`, `menu` (the right button: open the page's menu there) or `back` (the middle or a side button: tap Esc). A press from a touchscreen ends in `touch`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |
@@ -252,12 +254,32 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
   wheel steps as the arrows, across in the row. The switcher's cards work
   the same, its wheel across. A press on a chip on home, home's menu, the
   power dialog, the switcher or the notifications is its key, held while
-  the button is. Off the chips, a press closes home's menu or the power
-  dialog, as Esc. The notifications take the wheel. In search, on the lock
-  screen and in a keyring prompt the digits type, so chips there take no
+  the button is. A press on a row of home's menu selects it and the
+  release runs it, as Enter. Off the menu or the power dialog, a press
+  closes it, as Esc. On a prompt its key pills press their keys and an
+  approval's chips theirs; off its card a press is Esc, which says no and
+  never yes. The notifications take the wheel. In search, on the lock
+  screen and in a password prompt the digits type, so chips there take no
   press.
+- **Drags.** On home, the switcher and the notifications, a press that
+  moves past 6 px (`theme::DRAG_SLOP`) scrolls, mouse or finger: the list,
+  the grid a page, the row and the switcher's strip a card for each one
+  the pointer passes, and the release opens nothing. It moves at most once
+  a panel refresh and stops where the pointer lets go: there is no fling.
+  Over an app the moves go to it, and the SDK decides (`sdk.md`).
 - **The Desktop.** While sway runs, the Desktop says `mouse 1`: sway reads
   every mouse on the TV, and the shell reads none and draws no cursor.
+
+The buttons:
+
+| Button | Over a linked app | On the shell's screens |
+|---|---|---|
+| Left | `pointer press`, `move`, `release` | Clicks, as above; a drag scrolls |
+| Right | `pointer menu`: the app's menu at the pointer, the bar over it included | Home: its menu as a context menu at the pointer, on the item under it. The switcher and the notifications: nothing, as the switcher's 8 closes an app |
+| Middle, side back | `pointer back`: the app taps Esc | Esc, a tap: never the hold that asks to restart |
+| Wheel | `pointer wheel` | The arrows |
+
+A stock app hears no button: the shell types into no app.
 
 ## Notifications
 

@@ -26,6 +26,9 @@ pub enum Press {
     Item(usize),
     /// The switcher's card, as `Item`.
     Card(usize),
+    /// A row of home's menu, selected by the press: the release on it runs
+    /// it, as Enter.
+    MenuRow(usize),
     /// A chip: its key is down until the release.
     Key(u16),
     /// It woke the screen, or landed on nothing.
