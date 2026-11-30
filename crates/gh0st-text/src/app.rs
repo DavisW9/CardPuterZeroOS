@@ -1498,11 +1498,15 @@ impl Editor {
         let select = self.anchor.is_some();
         if self.binary {
             let per = self.hex_per();
-            let last = self.doc.borrow().buf.len().saturating_sub(1) / per * per;
-            let top = (self.top / per * per).saturating_add_signed(rows * per as i64);
-            let by = top.min(last) as i64 - (self.top / per * per) as i64;
-            self.top = top.min(last);
-            return self.hex_move(by);
+            // The top of the last full screen, so the end stays at the foot.
+            let lines = self.doc.borrow().buf.len().div_ceil(per);
+            let last = lines.saturating_sub(self.rows() as u64) * per;
+            let was = self.top / per * per;
+            let top = was
+                .saturating_add_signed(rows * per as i64)
+                .min(last.max(was));
+            self.top = top;
+            return self.hex_move(top as i64 - was as i64);
         }
         let (line, seg, went) = self.step_rows(self.top, self.top_seg, rows);
         if went == 0 {

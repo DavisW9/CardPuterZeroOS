@@ -198,3 +198,37 @@ fn the_find_bar_s_esc_takes_a_press() {
     // Find is left: keys type into the text again, at the match.
     assert_eq!(mark(&mut d, &p), b"alpha\nXbeta\n");
 }
+
+#[test]
+fn the_wheel_in_hex_stops_at_the_last_full_screen() {
+    let bin: Vec<u8> = (0..4096u32).map(|i| (i % 7) as u8).collect();
+    let p = temp("bigbin.dat", &bin);
+    let mut d = open(&p, false, None);
+    let a = text_area(&mut d);
+    let before = pixels(&mut d);
+    d.wheel(a.x + 50, a.y + 30, 2);
+    assert_ne!(pixels(&mut d), before, "it scrolled");
+    d.wheel(a.x + 50, a.y + 30, 500);
+    let end = pixels(&mut d);
+    // At the end the last row is on the foot: one more notch moves nothing.
+    d.wheel(a.x + 50, a.y + 30, 1);
+    assert_eq!(pixels(&mut d), end);
+    // The screen is full: its last row has bytes on it.
+    let bg = gh0st_app::gfx::Theme::default().c.bg;
+    let f = d.frame();
+    let cell = gh0st_app::gfx::cells::CellGrid::sized(0).ch;
+    let foot = a.y + a.h / cell * cell;
+    let ink = (foot - cell..foot)
+        .flat_map(|y| (a.x..a.x + 100).map(move |x| (x, y)))
+        .any(|(x, y)| f.get(x, y) != bg);
+    assert!(ink, "the last row is drawn");
+    assert!(d.lint().is_empty());
+}
+
+fn pixels(d: &mut Driver) -> Vec<u16> {
+    let f = d.frame();
+    (0..f.height())
+        .flat_map(|y| (0..f.width()).map(move |x| (x, y)))
+        .map(|(x, y)| f.get(x, y))
+        .collect()
+}
