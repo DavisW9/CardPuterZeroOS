@@ -808,18 +808,16 @@ impl Runtime {
             target: hit.map(|h| h.1),
             rect: hit.map(|h| h.0).unwrap_or_default(),
         };
-        if kind == PointerKind::Release {
-            if let Some((was, held)) = self.pointer_down.take() {
-                if let Some(code) = held {
-                    self.raw_key(code, 0, now);
-                } else if e.target.is_some_and(|t| t.same_spot(was)) {
-                    self.click(was, now);
-                }
-            }
-            return;
-        }
         let covered =
             !matches!(self.overlay, Overlay::None) || self.busy.as_ref().is_some_and(|b| b.shown);
+        let down = match kind {
+            PointerKind::Release => self.pointer_down.take(),
+            _ => None,
+        };
+        // A key a press held goes up whoever takes the release.
+        if let Some((_, Some(code))) = down {
+            self.raw_key(code, 0, now);
+        }
         if let (false, Some(top)) = (covered, self.stack.len().checked_sub(1)) {
             let mut taken = false;
             self.call(top, now, |p, cx| taken = p.pointer(&e, cx));
@@ -827,6 +825,14 @@ impl Runtime {
             if taken {
                 return;
             }
+        }
+        if kind == PointerKind::Release {
+            if let Some((was, None)) = down {
+                if e.target.is_some_and(|t| t.same_spot(was)) {
+                    self.click(was, now);
+                }
+            }
+            return;
         }
         match (kind, e.target) {
             (PointerKind::Wheel(n), _) => {
@@ -910,6 +916,11 @@ impl Runtime {
             self.shell_bar = offered;
             self.bar_sent = None;
             self.dirty = true;
+            if !offered {
+                // The app keeps time again from here.
+                let h24 = self.h24();
+                self.bar.refresh(h24, rt::now_ms());
+            }
         }
     }
 
@@ -1547,6 +1558,8 @@ impl Runtime {
     /// Back in front after a pause: keys held before mean nothing now, and
     /// the whole screen is drawn again.
     pub fn resume_input(&mut self, now: u64) {
+        // The shell may have dropped the bar while the app was behind.
+        self.bar_sent = None;
         // Settings may have changed sounds or the palette meanwhile.
         self.s.settings.reload();
         self.retheme();
@@ -2015,11 +2028,11 @@ fn send_bar(
     if sent.as_ref() == Some(&m) {
         return;
     }
-    if let Some(l) = link {
-        let fields: Vec<&str> = m.iter().map(String::as_str).collect();
-        l.send(&fields);
+    let fields: Vec<&str> = m.iter().map(String::as_str).collect();
+    // Unsent, it goes again with the next frame.
+    if link.as_ref().is_some_and(|l| l.send(&fields)) {
+        *sent = Some(m);
     }
-    *sent = Some(m);
 }
 
 /// Marks the slot of each chip in the bar, its whole key's width, as that

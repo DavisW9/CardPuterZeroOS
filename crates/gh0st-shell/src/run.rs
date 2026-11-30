@@ -377,6 +377,8 @@ struct Shell {
     app_bar: Option<Overlay>,
     /// What `app_bar` shows, so a wake that changes nothing sends nothing.
     app_bar_key: Option<BarKey>,
+    /// The driver refused the bar once: apps draw their own from then on.
+    bar_refused: bool,
     /// What the banner says, so a wake that changes nothing sends nothing.
     banner_text: Option<(String, gh0st_ui::theme::Tone)>,
     banner_owner: Option<BannerOwner>,
@@ -573,6 +575,7 @@ impl Shell {
             banner: None,
             app_bar: None,
             app_bar_key: None,
+            bar_refused: false,
             banner_text: None,
             banner_owner: None,
             tab_hold: TabHold::default(),
@@ -2562,6 +2565,20 @@ impl Shell {
                 let under = self.canvas_for_overlay();
                 let o = Overlay::show(self.display.as_mut(), overlay::BANNER, under, paint);
                 self.log_overlay("app bar", &o);
+                if o.needs_refresh() {
+                    // Not held: the app's next frame would wipe it, and
+                    // keeping it up means repainting. The apps draw their own.
+                    self.spare = Some(o.hide(self.display.as_mut()));
+                    self.bar_refused = true;
+                    let v = link::VERSION.to_string();
+                    for t in self.tasks.iter_mut() {
+                        t.bar = None;
+                        if let Some(l) = &t.link {
+                            l.send(&["hello", &v]);
+                        }
+                    }
+                    return;
+                }
                 self.app_bar = Some(o);
             }
         }
@@ -2573,15 +2590,24 @@ impl Shell {
         if matches!(self.screen, Screen::Off | Screen::Locked | Screen::Prompt) {
             return None;
         }
+        // While the shell animates over the app, its own frames show.
+        if self.lock_slide.is_some() || matches!(self.pending, Some(Pending::Resume(_))) {
+            return None;
+        }
         let bar = self.tasks.front()?.bar.clone()?;
-        Some(BarKey {
+        Some(self.bar_key(bar))
+    }
+
+    /// `bar` with the device's state beside it, as the shell would draw it.
+    fn bar_key(&self, bar: link::Bar) -> BarKey {
+        BarKey {
             bar,
             clock: self.clock.clone(),
             battery: self.battery,
             net: self.net,
             bluetooth: self.bluetooth,
             notices: self.notices.len().min(u8::MAX as usize) as u8,
-        })
+        }
     }
 
     fn log_overlay(&self, what: &str, o: &Overlay) {
@@ -4529,7 +4555,7 @@ impl Shell {
             let v = link::VERSION.to_string();
             // The bar only where the driver holds it: elsewhere the app
             // draws its own, and nothing repaints.
-            if self.display.holds_overlays() {
+            if self.display.holds_overlays() && !self.bar_refused {
                 l.send(&["hello", &v, link::OFFERS_BAR]);
             } else {
                 l.send(&["hello", &v]);
@@ -4670,6 +4696,13 @@ impl Shell {
         if let Some(p) = self.popup.take() {
             self.spare = Some(p.hide(self.display.as_mut()));
         }
+        if let Some(b) = self.app_bar.take() {
+            self.spare = Some(b.hide(self.display.as_mut()));
+        }
+        self.app_bar_key = None;
+        // The app's last frame keeps its bar, as it showed.
+        let device = self.bar_key(link::Bar::default());
+        let t_theme = self.t;
         let mut frame = self.canvas_for_overlay();
         let Some(t) = self.tasks.front_mut() else {
             self.spare = Some(frame);
@@ -4687,6 +4720,7 @@ impl Shell {
                 self.spare = Some(frame);
             } else {
                 self.display.read_into(&mut frame);
+                paint_task_bar(&mut frame, &t_theme, t, &device);
                 t.pixels = Some(frame);
             }
             t.state = tasks::State::Background;
@@ -4710,6 +4744,7 @@ impl Shell {
             return Err(Some(name));
         }
         self.display.read_into(&mut frame);
+        paint_task_bar(&mut frame, &t_theme, t, &device);
         t.pixels = Some(frame);
         t.state = tasks::State::Paused;
         t.used = now;
@@ -5523,6 +5558,18 @@ struct BarKey {
 }
 
 const TABS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// Paints task `t`'s bar into a frame read from the panel, which never
+/// holds it, if the shell was drawing one.
+fn paint_task_bar(c: &mut Canvas, theme: &Theme, t: &Task, device: &BarKey) {
+    if let Some(bar) = &t.bar {
+        let k = BarKey {
+            bar: bar.clone(),
+            ..device.clone()
+        };
+        paint_bar(c, theme, &k);
+    }
+}
 
 /// Draws an app's top bar into `c`, as its SDK would.
 fn paint_bar(c: &mut Canvas, t: &Theme, k: &BarKey) {

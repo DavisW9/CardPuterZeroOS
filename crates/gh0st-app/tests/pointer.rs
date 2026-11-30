@@ -148,10 +148,15 @@ impl Page for Canvas {
     }
 
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
-        if e.target == Some(Target::Raw(SWATCH)) && e.kind == PointerKind::Press {
+        if e.target == Some(Target::Raw(SWATCH)) {
+            let what = match e.kind {
+                PointerKind::Press => "swatch",
+                PointerKind::Release => "let go",
+                PointerKind::Wheel(_) => "wheel",
+            };
             self.log
                 .borrow_mut()
-                .push(format!("swatch at {},{}", e.x, e.y));
+                .push(format!("{what} at {},{}", e.x, e.y));
             return true;
         }
         false
@@ -172,7 +177,10 @@ fn a_page_hears_its_own_spots() {
     let mut d = Driver::new(Canvas { log: log.clone() });
     let (x, y) = spot(&mut d, |t| t == Target::Raw(SWATCH));
     d.click(x, y);
-    assert_eq!(*log.borrow(), [format!("swatch at {x},{y}")]);
+    assert_eq!(
+        *log.borrow(),
+        [format!("swatch at {x},{y}"), format!("let go at {x},{y}")]
+    );
 }
 
 struct Shelf {
