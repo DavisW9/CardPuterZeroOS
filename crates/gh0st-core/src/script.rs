@@ -38,6 +38,9 @@ pub struct Script {
     queue: VecDeque<(u64, Step)>,
     /// When the last queued event happens; later lines follow it.
     cursor: u64,
+    /// Where the last pointer line left the pointer: a line there again
+    /// makes no motion, as a still mouse sends none.
+    at: Option<(i32, i32)>,
     eof: bool,
 }
 
@@ -49,6 +52,7 @@ impl Script {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: false,
         }
     }
@@ -60,6 +64,7 @@ impl Script {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         for l in text.lines() {
@@ -160,7 +165,9 @@ impl Script {
             }
             _ => return false,
         };
-        for &kind in kinds {
+        let moved = self.at != Some((n[0], n[1]));
+        self.at = Some((n[0], n[1]));
+        for &kind in kinds.iter().filter(|&&k| moved || k != Kind::Move) {
             let e = pointer::Event {
                 kind,
                 x: n[0],
@@ -269,6 +276,7 @@ mod tests {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         for l in text.lines() {
@@ -301,6 +309,7 @@ mod tests {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         s.parse("down esc", 1000);
