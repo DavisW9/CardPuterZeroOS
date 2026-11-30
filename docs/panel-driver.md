@@ -93,7 +93,8 @@ path without changes.
 `gh0st boot` runs as `fb_load.service`, through gh0st's drop-in. It shows the mark with a moving
 bar until setup or the shell takes the panel.
 
-- It waits for `/dev/fb_lcd` and the panel's DRM node with inotify on `/dev`.
+- It finds the panel's fbdev and DRM nodes through sysfs, with inotify on `/dev`. udev's
+  names for them (`/dev/fb_lcd`) come seconds later on a busy boot.
 - It writes the first frame into fbdev, then opens and closes the DRM node once. The close makes
   the kernel restore fbdev's mode, which turns the pipe on, so the first send is the splash. No
   other logo shows.

@@ -13,9 +13,8 @@ use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets;
 use std::path::Path;
 
-const FB: &str = "/dev/fb_lcd";
-/// The panel's DRM node, M5's udev name for it.
-const DRM: &str = "/dev/dri/cardputer-zero-internal";
+/// The panel's device-tree compatible, as M5's udev rule matches it.
+const PANEL: &[u8] = b"st7789";
 
 #[derive(Clone, Copy)]
 struct Timing {
@@ -220,34 +219,36 @@ mod linux {
             }
         };
         let found = wait_for(
-            &[Path::new(FB), Path::new(DRM)],
+            &[Path::new("/dev/fb"), Path::new("/dev/dri/card")],
+            &mut || find_panel(Path::new("/sys/class"), Path::new("/dev")),
             sig.fd(),
             start + READY_BY,
             start + GIVE_UP,
             &mut say_ready,
         );
-        if !found {
+        let Some((fb_path, drm_path)) = found else {
             say_ready();
             eprintln!("gh0st boot: no panel by {} ms", rt::now_ms());
             return 0;
-        }
+        };
         let panel_at = rt::now_ms();
-        let mut fb = match gh0st_ui::fb::Framebuffer::open(Path::new(FB)) {
+        let mut fb = match gh0st_ui::fb::Framebuffer::open(&fb_path) {
             Ok(f) => f,
             Err(e) => {
                 say_ready();
-                eprintln!("gh0st boot: {FB}: {e}");
+                eprintln!("gh0st boot: {}: {e}", fb_path.display());
                 return 0;
             }
         };
-        // Added after our own open, so it reports only a drawer's.
+        // Added after our own open, so it reports only a drawer's. A watch
+        // is on the inode, so an open through /dev/fb_lcd counts.
         let opened = Inotify::new().and_then(|i| {
-            i.watch(Path::new(FB), libc::IN_OPEN)?;
+            i.watch(&fb_path, libc::IN_OPEN)?;
             Ok(i)
         });
         let t = Theme::default();
         let mut c = Canvas::new(fb.width, fb.height);
-        let Some(bar) = first_frame(&mut fb, &mut c, &t, enable) else {
+        let Some(bar) = first_frame(&mut fb, &mut c, &t, || enable(&drm_path)) else {
             say_ready();
             eprintln!("gh0st boot: the panel was taken by {panel_at} ms");
             return 0;
@@ -280,39 +281,63 @@ mod linux {
     /// Opening and closing the DRM node once makes the kernel restore
     /// fbdev's mode (lastclose), which turns the pipe on. Its first send is
     /// what fbdev holds: the splash.
-    fn enable() {
-        if let Err(e) = std::fs::OpenOptions::new().read(true).write(true).open(DRM) {
-            eprintln!("gh0st boot: {DRM}: {e}");
+    fn enable(drm: &Path) {
+        if let Err(e) = std::fs::OpenOptions::new().read(true).write(true).open(drm) {
+            eprintln!("gh0st boot: {}: {e}", drm.display());
         }
     }
 
-    /// Blocks until every path exists, a signal comes, or `give_up`. Calls
-    /// `ready` at `ready_by`. Wakes only when a directory on the way gains
-    /// an entry. True once they all exist.
-    pub(super) fn wait_for(
-        paths: &[&Path],
+    /// The panel's fbdev and DRM nodes, found through sysfs: the kernel's
+    /// own nodes are there at once, udev's names for them seconds later.
+    pub(super) fn find_panel(sys: &Path, dev: &Path) -> Option<(PathBuf, PathBuf)> {
+        let fb = node(&sys.join("graphics"), "fb", dev)?;
+        let drm = node(&sys.join("drm"), "card", &dev.join("dri"))?;
+        Some((fb, drm))
+    }
+
+    /// The `<prefix>N` entry of a sysfs class whose device is the panel,
+    /// once its node is in `dev`.
+    fn node(class: &Path, prefix: &str, dev: &Path) -> Option<PathBuf> {
+        std::fs::read_dir(class).ok()?.flatten().find_map(|e| {
+            let name = e.file_name();
+            let n = name.to_str()?.strip_prefix(prefix)?;
+            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let compatible = std::fs::read(e.path().join("device/of_node/compatible")).ok()?;
+            let node = dev.join(&name);
+            (compatible.windows(PANEL.len()).any(|w| w == PANEL) && node.exists()).then_some(node)
+        })
+    }
+
+    /// Blocks until `find` finds, a signal comes, or `give_up`. Calls
+    /// `ready` at `ready_by`. Wakes only when a directory above one of
+    /// `near` gains an entry.
+    pub(super) fn wait_for<T>(
+        near: &[&Path],
+        find: &mut dyn FnMut() -> Option<T>,
         sig: RawFd,
         ready_by: u64,
         give_up: u64,
         ready: &mut dyn FnMut(),
-    ) -> bool {
+    ) -> Option<T> {
         let Ok(ino) = Inotify::new() else {
-            return paths.iter().all(|p| p.exists());
+            return find();
         };
         loop {
-            // A watch for each path's nearest directory that exists. Added
-            // before the check, so an entry made in between still wakes us.
-            for p in paths {
+            // A watch on each nearest directory that exists. Added before
+            // the check, so an entry made in between still wakes us.
+            for p in near {
                 if let Some(dir) = nearest_dir(p) {
                     let _ = ino.watch(&dir, libc::IN_CREATE | libc::IN_MOVED_TO);
                 }
             }
-            if paths.iter().all(|p| p.exists()) {
-                return true;
+            if let Some(found) = find() {
+                return Some(found);
             }
             let now = rt::now_ms();
             if now >= give_up {
-                return false;
+                return None;
             }
             if now >= ready_by {
                 ready();
@@ -320,7 +345,7 @@ mod linux {
             let deadline = if now >= ready_by { give_up } else { ready_by };
             let mut fds = [rt::pollfd(sig), rt::pollfd(ino.fd.as_raw_fd())];
             if rt::wait(&mut fds, Some(deadline)).is_err() || rt::readable(&fds[0]) {
-                return false;
+                return None;
             }
             if rt::readable(&fds[1]) {
                 ino.drain();
@@ -585,47 +610,65 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn it_waits_for_the_devices_and_a_rename_counts() {
-        let dir = std::env::temp_dir().join(format!("gh0st-boot-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (fb, drm) = (dir.join("fb_lcd"), dir.join("dri/card"));
-        let (fb2, dri) = (fb.clone(), dir.join("dri"));
+    fn it_finds_the_panel_by_sysfs_as_its_nodes_appear() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("gh0st-boot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (sys, dev) = (root.join("sys"), root.join("dev"));
+        let class = |c: &str, n: &str, compatible: &[u8]| {
+            let d = sys.join(c).join(n).join("device/of_node");
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("compatible"), compatible).unwrap();
+        };
+        class("graphics", "fbcon", b"");
+        class("drm", "card0", b"brcm,bcm2835-vc4\0");
+        class("drm", "card0-HDMI-A-1", b"cardputerzero,st7789v_lcd\0");
+        fs::create_dir_all(&dev).unwrap();
+        assert!(linux::find_panel(&sys, &dev).is_none());
+        let (sys2, dev2) = (sys.clone(), dev.clone());
         let maker = std::thread::spawn(move || {
+            let class = |c: &str, n: &str| {
+                let d = sys2.join(c).join(n).join("device/of_node");
+                fs::create_dir_all(&d).unwrap();
+                fs::write(d.join("compatible"), b"cardputerzero,st7789v_lcd\0panel\0").unwrap();
+            };
             std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::create_dir(&dri).unwrap();
+            class("drm", "card1");
+            fs::create_dir(dev2.join("dri")).unwrap();
+            fs::write(dev2.join("dri/card1"), b"").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::write(dri.join("tmp"), b"").unwrap();
-            std::fs::rename(dri.join("tmp"), dri.join("card")).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::write(&fb2, b"").unwrap();
+            class("graphics", "fb0");
+            fs::write(dev2.join("fb0.tmp"), b"").unwrap();
+            fs::rename(dev2.join("fb0.tmp"), dev2.join("fb0")).unwrap();
         });
         let (r, _w) = rt::pipe().unwrap();
         use std::os::fd::AsRawFd;
         let now = rt::now_ms();
         let mut readied = 0;
         let found = linux::wait_for(
-            &[&fb, &drm],
+            &[&dev.join("fb"), &dev.join("dri/card")],
+            &mut || linux::find_panel(&sys, &dev),
             r.as_raw_fd(),
             now + 20,
             now + 10_000,
             &mut || readied += 1,
         );
         maker.join().unwrap();
-        assert!(found);
+        assert_eq!(found, Some((dev.join("fb0"), dev.join("dri/card1"))));
         assert!(readied > 0, "ready went out while the panel was missing");
         assert!(
             rt::now_ms() < now + 5_000,
             "woken by the events, not the give-up"
         );
         let none = linux::wait_for(
-            &[&dir.join("never")],
+            &[&dev.join("never")],
+            &mut || None::<()>,
             r.as_raw_fd(),
             0,
             rt::now_ms() + 30,
             &mut || {},
         );
-        assert!(!none);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(none.is_none());
+        fs::remove_dir_all(&root).unwrap();
     }
 }
