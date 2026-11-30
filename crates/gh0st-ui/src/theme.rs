@@ -309,6 +309,15 @@ pub struct Metrics {
     pub rail_w: i32,
     /// Between the tiles of a grid of pictures (`gh0st_app::Tiles`).
     pub tile_gap: i32,
+    /// A tile of that grid, 4:3: three rows fill the panel's page. A
+    /// bigger screen shows more of them.
+    pub thumb_w: i32,
+    pub thumb_h: i32,
+    /// A tile's corner badge: an icon on a plate this far in from the
+    /// tile's bottom left, padded across and down.
+    pub thumb_badge_in: i32,
+    pub thumb_badge_px: i32,
+    pub thumb_badge_py: i32,
     /// Words over a picture sit on a dark plate this far around them.
     pub plate_pad: i32,
     /// Where a zoomed picture's view is: a map at most this big.
@@ -1250,6 +1259,11 @@ pub const CARDPUTER: Metrics = Metrics {
     // (320 - 170 * 4 / 3) / 2: what a 226x170 picture leaves each side.
     rail_w: 47,
     tile_gap: 3,
+    thumb_w: 53,
+    thumb_h: 40,
+    thumb_badge_in: 2,
+    thumb_badge_px: 2,
+    thumb_badge_py: 1,
     plate_pad: 5,
     map_w: 40,
     map_h: 30,

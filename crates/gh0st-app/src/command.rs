@@ -306,6 +306,16 @@ impl Commands {
         self
     }
 
+    /// The four arrows, as a grid moves or a picture is looked around:
+    /// commands `ids` named `labels`, left, right, up and down. Keys only,
+    /// held to repeat, and F, X, Z and C stand for them.
+    pub fn arrows(&mut self, ids: [u32; 4], labels: [&'static str; 4]) -> &mut Commands {
+        for ((id, label), key) in ids.into_iter().zip(labels).zip(["z", "c", "f", "x"]) {
+            self.add(Command::action(id, label).keys(key).keys_only().repeats());
+        }
+        self
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Command> {
         self.list.iter()
     }

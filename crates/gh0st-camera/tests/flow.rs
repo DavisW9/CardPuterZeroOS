@@ -473,3 +473,37 @@ fn video_has_no_look() {
     drv.keys("l\nl").pump(50);
     assert_eq!(saved_look(&drv).as_deref(), Some("slide"));
 }
+
+/// What the frame marked as tiles of the gallery, with their places.
+fn cells(drv: &mut Driver) -> Vec<(gh0st_app::gfx::Rect, usize)> {
+    drv.hits()
+        .into_iter()
+        .filter_map(|(r, t)| match t {
+            gh0st_app::Target::Cell { i, .. } => Some((r, i)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tile_pressed_selects_it_and_its_release_opens_it() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "tile");
+    drv.keys("enter").pump(150);
+    drv.keys("enter").pump(150);
+    drv.keys("p").pump(200);
+    let tiles = cells(&mut drv);
+    assert_eq!(tiles.len(), 2);
+    let r = tiles[1].0;
+    drv.click(r.x + r.w / 2, r.y + r.h / 2).pump(200);
+    assert!(
+        cells(&mut drv).is_empty(),
+        "the shot opened on the whole screen"
+    );
+    drv.keys("esc").pump(200);
+    let at = drv.hits().into_iter().find_map(|(_, t)| match t {
+        gh0st_app::Target::Cell { at, .. } => Some(at),
+        _ => None,
+    });
+    assert_eq!(at, Some(1), "the one pressed");
+}

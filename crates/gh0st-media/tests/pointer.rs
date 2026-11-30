@@ -1,0 +1,91 @@
+//! A pointer on Media, and the grid on a bigger screen.
+
+use gh0st_app::Target;
+use gh0st_app::gfx::Rect;
+use gh0st_app::gfx::theme::MINT;
+use gh0st_app::testing::Driver;
+use gh0st_media::app::Media;
+use gh0st_media::helper::Source;
+use std::path::PathBuf;
+
+/// A home whose Pictures holds `n` pictures, the first the newest.
+fn home(name: &str, n: usize) -> PathBuf {
+    use std::time::{Duration, SystemTime};
+    let h = std::env::temp_dir().join(format!("gh0st-media-pointer-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    let pics = h.join("Pictures");
+    std::fs::create_dir_all(&pics).unwrap();
+    for i in 0..n {
+        let f = std::fs::File::create(pics.join(format!("p{i:02}.jpg"))).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(60 * (i as u64 + 1)))
+            .unwrap();
+    }
+    h
+}
+
+/// Each key, then time and a frame, as on the device.
+fn step(d: &mut Driver, keys: &str) {
+    for k in keys.lines() {
+        d.keys(k);
+        d.pump(300);
+        d.frame();
+    }
+}
+
+fn cells(d: &mut Driver) -> Vec<(Rect, usize)> {
+    d.hits()
+        .into_iter()
+        .filter_map(|(r, t)| match t {
+            Target::Cell { i, .. } => Some((r, i)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn centre(r: Rect) -> (i32, i32) {
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+#[test]
+fn a_tile_pressed_selects_it_and_its_release_opens_it() {
+    let h = home("open", 6);
+    let mut d = Driver::new(Media::with(Source::Fake, h.clone(), None));
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter");
+    let (r, _) = cells(&mut d).into_iter().find(|c| c.1 == 3).unwrap();
+    let (x, y) = centre(r);
+    d.press(x, y).pump(100);
+    assert!(d.recent().is_empty(), "a press only selects");
+    d.release(x, y).pump(300);
+    assert_eq!(d.recent().first(), Some(&h.join("Pictures/p03.jpg")));
+}
+
+#[test]
+fn a_bigger_screen_shows_more_tiles_each_with_its_picture() {
+    let h = home("big", 120);
+    let mut d = Driver::sized(Media::with(Source::Fake, h, None), 640, 344);
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter");
+    let surface = MINT.surface;
+    let check = |d: &mut Driver| {
+        let shown = cells(d);
+        assert!(shown.len() > 15, "more than the panel's 5x3");
+        let f = d.frame();
+        for (r, i) in &shown {
+            let (x, y) = centre(*r);
+            assert_ne!(f.get(x, y), surface, "tile {i} has its picture");
+        }
+        shown
+    };
+    check(&mut d);
+    // Down to the last row: the selection stays on screen.
+    for _ in 0..30 {
+        d.keys("x");
+    }
+    d.pump(600);
+    let shown = check(&mut d);
+    assert!(shown.iter().any(|c| c.1 == 119), "the last tile shows");
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}

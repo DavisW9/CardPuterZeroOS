@@ -355,23 +355,68 @@ Help.
 
 ## A grid of tiles
 
-`Tiles` keeps a grid's selection and scroll and lays its tiles out; the page
-draws each one. Bind the arrows as commands and step it; draw the selected
-tile's ring with `widgets::tile_focus`, and the gap between tiles is
-`theme().m.tile_gap`. The camera's Photos is one.
+`Tiles` keeps a grid's selection and scroll; `ui.pictures` draws it as a
+grid of pictures, as the camera's gallery and Media's folders do. Each tile
+is `theme().m.thumb_w` by `thumb_h`, `tile_gap` apart, and as many fit as
+the page has room for: a bigger screen shows more of them. The closure says
+what each tile on screen shows: its picture, an icon in its place, a
+warning when it could not be drawn, and a badge in its corner. The selected
+tile is ringed, and a pointer press on a tile selects it as the arrows
+would; the release opens it, as Enter.
+
+`Tiles::fitting(&m)` starts a grid with the room the page has between the
+bars, so the tiles to ask a helper for are known before the first frame.
+That frame learns the room it really has (a detail panel takes rows), and
+`window()` then says which tiles show. `c.arrows(ids, labels)` binds the
+four arrows as commands; step the grid with `Tiles::step`.
 
 ```rust
 use gh0st_app::Tiles;
-use gh0st_app::gfx::Rect;
+use gh0st_app::gfx::theme::CARDPUTER;
+use gh0st_app::media::{Picture, Thumb};
+use gh0st_app::prelude::*;
 
-let mut grid = Tiles::new(5, 3); // five across, three rows on screen
-grid.set_len(40);
-grid.step(0, 3); // down three rows: it scrolls
-let (first, shown) = grid.window(); // for a scrollbar
-for (i, r) in grid.layout(Rect::new(0, 21, 320, 129), (53, 40), 3) {
-    let _ = (i, r); // draw tile i in r
+const LEFT: u32 = 1;
+const RIGHT: u32 = 2;
+const UP: u32 = 3;
+const DOWN: u32 = 4;
+
+struct Shots {
+    pics: Vec<Picture>,
+    grid: Tiles,
 }
-assert_eq!((grid.at(), first, shown), (15, 5, 15));
+
+impl Page for Shots {
+    fn title(&self) -> &str {
+        "Shots"
+    }
+
+    fn commands(&self, c: &mut Commands) {
+        c.arrows([LEFT, RIGHT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
+    }
+
+    fn command(&mut self, id: u32, _: Step, _: &mut Cx) {
+        let (dx, dy) = match id {
+            LEFT => (-1, 0),
+            RIGHT => (1, 0),
+            UP => (0, -1),
+            _ => (0, 1),
+        };
+        self.grid.step(dx, dy);
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.pictures(&self.grid, |i| match &self.pics[i] {
+            p if p.is_empty() => Thumb::waiting(),
+            p => Thumb::picture(p).badge("video"),
+        });
+    }
+}
+
+let mut grid = Tiles::fitting(&CARDPUTER);
+grid.set_len(40);
+assert_eq!(grid.window(), (0, 15)); // five across, three rows on the panel
+# let _ = Shots { pics: Vec::new(), grid };
 ```
 
 ## Chips
@@ -787,8 +832,8 @@ picks List.
 
 A mouse, or a touch, acts where it lands, as the keys for that spot would.
 Each frame records what it drew: `ui.list` and `ui.apps` mark their rows,
-`ui.tiles` its tiles, and the bar its chips. So a page built from these
-takes a pointer with no code of its own:
+`ui.tiles` and `ui.pictures` their tiles, and the bar its chips. So a page
+built from these takes a pointer with no code of its own:
 
 | Pointer | Does |
 |---|---|
@@ -854,6 +899,7 @@ margins, fonts and colours:
 | `message` | An icon and a line, centred, for an empty or waiting state |
 | `notice` | An icon in a tone, a line, a note and the keys that act: empty lists, errors |
 | `progress` | A labelled bar, or a moving segment while the end isn't known |
+| `pictures` | A grid of pictures, as above |
 | `qr` | A QR code for a phone camera, with labelled values beside it |
 | `space` | A gap, in pixels |
 

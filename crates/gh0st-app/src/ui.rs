@@ -530,6 +530,40 @@ impl<'a> Ui<'a> {
         self.y = rest.bottom();
     }
 
+    /// A grid of pictures, as the camera's gallery and Media's folders:
+    /// as many [`Tiles`](crate::Tiles) as fit, `metrics.thumb_w` by
+    /// `thumb_h`, the selection ringed and a scrollbar when there are more.
+    /// `tile` says what each one on screen shows. A pointer press on one
+    /// selects it, as the arrows would, and the release opens it (Enter).
+    /// Fills the rest.
+    pub fn pictures<'p>(
+        &mut self,
+        tiles: &crate::Tiles,
+        mut tile: impl FnMut(usize) -> crate::media::Thumb<'p>,
+    ) {
+        let t = self.t;
+        let rest = if self.y == self.area.y + t.m.margin_v {
+            self.area
+        } else {
+            self.rest()
+        };
+        let inner = crate::tiles::inner(&t.m, rest);
+        let (cols, rows) = crate::tiles::fit(&t.m, inner);
+        tiles.fit(cols, rows);
+        let id = self.hits.next_grid();
+        let mut drawn = Rect::new(0, 0, 0, 0);
+        let size = (t.m.thumb_w, t.m.thumb_h);
+        for (i, r) in tiles.layout(inner, size, t.m.tile_gap) {
+            let at = tiles.at();
+            tile(i).draw(self.c, t, r, i == at);
+            self.hit(r, Target::Cell { grid: id, i, at });
+            drawn = drawn.union(&r);
+        }
+        let (first, n) = tiles.window();
+        widgets::scrollbar(self.c, t, drawn, first, n, tiles.len());
+        self.y = rest.bottom();
+    }
+
     /// A QR code for a phone camera on the left, as large as the rest
     /// allows, and labelled values beside it for when there is no camera.
     pub fn qr(&mut self, text: &str, lines: &[(&str, &str)]) {

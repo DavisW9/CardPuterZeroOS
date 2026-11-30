@@ -9,8 +9,11 @@
 //! - [`AskQueue`]: pictures asked of a helper, one in flight, so the newest
 //!   view is never stuck behind a screenful of tiles.
 //! - [`plate_text`]: words over a picture, on a dark plate.
+//! - [`Thumb`]: a tile of [`Ui::pictures`](crate::Ui::pictures), a grid
+//!   of pictures.
 
 use crate::frames::Ring;
+use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::theme::{ON_PICTURE, PICTURE_PLATE};
 use gh0st_ui::{Canvas, Color, Rect, Theme, widgets};
 use std::collections::VecDeque;
@@ -65,6 +68,107 @@ impl Picture {
             &self.px,
         );
         c.set_clip(old);
+    }
+}
+
+/// One tile of [`Ui::pictures`](crate::Ui::pictures): its picture, or
+/// what stands in for one, and an icon in its corner that says what it
+/// is.
+///
+/// ```
+/// use gh0st_app::media::{Picture, Thumb};
+///
+/// let shot = Picture::default();
+/// let video = Thumb::picture(&shot).badge("video");
+/// let folder = Thumb::icon("folder");
+/// # let _ = (video, folder, Thumb::failed(), Thumb::waiting());
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Thumb<'a> {
+    face: Face<'a>,
+    badge: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Face<'a> {
+    Picture(&'a Picture),
+    Icon(&'a str),
+    Failed,
+    Waiting,
+}
+
+impl<'a> Thumb<'a> {
+    /// The picture, centred and cut to the tile.
+    pub fn picture(p: &'a Picture) -> Thumb<'a> {
+        Thumb {
+            face: Face::Picture(p),
+            badge: None,
+        }
+    }
+
+    /// An icon in its place: a folder with no picture, a song with no cover.
+    pub fn icon(name: &'a str) -> Thumb<'a> {
+        Thumb {
+            face: Face::Icon(name),
+            badge: None,
+        }
+    }
+
+    /// It could not be drawn: a small warning.
+    pub fn failed() -> Thumb<'a> {
+        Thumb {
+            face: Face::Failed,
+            badge: None,
+        }
+    }
+
+    /// Not drawn yet: the tile alone.
+    pub fn waiting() -> Thumb<'a> {
+        Thumb {
+            face: Face::Waiting,
+            badge: None,
+        }
+    }
+
+    /// An icon on a plate in the bottom left corner: a video, a folder.
+    pub fn badge(self, icon: &'a str) -> Thumb<'a> {
+        Thumb {
+            badge: Some(icon),
+            ..self
+        }
+    }
+
+    /// Draws it in `r`, ringed when `selected`.
+    pub(crate) fn draw(&self, c: &mut Canvas, t: &Theme, r: Rect, selected: bool) {
+        c.fill(r, t.c.surface);
+        let centred = |c: &mut Canvas, name: &str, size: IconSize| {
+            let s = size as i32;
+            let (x, y) = (r.x + (r.w - s) / 2, r.y + (r.h - s) / 2);
+            icon::draw(c, name, size, x, y, t.c.muted);
+        };
+        match self.face {
+            Face::Picture(p) => p.draw(c, r),
+            Face::Icon(name) => centred(c, name, IconSize::Medium),
+            Face::Failed => centred(c, "triangle-alert", IconSize::Small),
+            Face::Waiting => {}
+        }
+        if let Some(name) = self.badge {
+            let m = &t.m;
+            let s = IconSize::Small as i32;
+            let (px, py) = (m.thumb_badge_px, m.thumb_badge_py);
+            let h = s + 2 * py;
+            let b = Rect::new(
+                r.x + m.thumb_badge_in,
+                r.bottom() - m.thumb_badge_in - h,
+                s + 2 * px,
+                h,
+            );
+            plate(c, b);
+            icon::draw(c, name, IconSize::Small, b.x + px, b.y + py, ON_PICTURE);
+        }
+        if selected {
+            widgets::tile_focus(c, t, r);
+        }
     }
 }
 

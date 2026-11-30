@@ -18,7 +18,7 @@ use crate::resume::Resume;
 use gh0st_app::gfx::icon::{self, IconSize};
 use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF};
 use gh0st_app::gfx::{Canvas, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, plate, plate_text};
+use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, Thumb, plate, plate_text};
 use gh0st_app::prelude::*;
 use gh0st_app::watch::{Changes, DirWatch};
 use gh0st_app::{Pick, PickSpec, Post};
@@ -68,8 +68,6 @@ const SEEK_MS: u64 = 10_000;
 /// A slideshow's picture stays this long.
 const SLIDE_MS: u64 = 4000;
 /// The grid: columns, and rows on screen.
-const GRID_COLS: usize = 5;
-const GRID_ROWS: usize = 3;
 const SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
 /// Times the helper is started again with no answer between: one that
 /// dies whatever it is asked would otherwise start for ever.
@@ -246,7 +244,7 @@ impl Media {
             relist_at: None,
             trail: Vec::new(),
             entries: Vec::new(),
-            tiles: gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS),
+            tiles: gh0st_app::Tiles::fitting(m),
             sort: Sort::Newest,
             context: String::new(),
             faces: HashMap::new(),
@@ -342,15 +340,12 @@ impl Media {
         let id = self.id();
         let m = &{ self.m };
         let cmd = match &what {
-            For::Tile(path) => {
-                let (w, h) = tile_size(m);
-                Cmd::Thumb {
-                    id,
-                    w: w as u16,
-                    h: h as u16,
-                    path: p(path),
-                }
-            }
+            For::Tile(path) => Cmd::Thumb {
+                id,
+                w: m.thumb_w as u16,
+                h: m.thumb_h as u16,
+                path: p(path),
+            },
             For::Probe(path) => Cmd::Probe { id, path: p(path) },
             For::Tags(path) => Cmd::Tags { id, path: p(path) },
             For::Full(path) => Cmd::View {
@@ -413,7 +408,7 @@ impl Media {
         self.dir_title = self.title_of_dir();
         self.watch_dir(cx);
         self.entries = self.listing();
-        self.tiles = gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS);
+        self.tiles = gh0st_app::Tiles::fitting(&self.m);
         self.tiles.set_len(self.entries.len());
         self.tiles.select(select);
         self.trim();
@@ -428,8 +423,9 @@ impl Media {
     /// failed keeps its empty picture, so it is not asked for again.
     fn trim(&mut self) {
         let (first, n) = self.tiles.window();
-        let from = first.saturating_sub(GRID_COLS);
-        let to = (first + n + GRID_COLS).min(self.entries.len());
+        let cols = self.tiles.cols();
+        let from = first.saturating_sub(cols);
+        let to = (first + n + cols).min(self.entries.len());
         let near: HashSet<PathBuf> = self
             .entries
             .get(from..to)
@@ -601,7 +597,7 @@ impl Media {
             self.trim();
         }
         let (first, n) = self.tiles.window();
-        let end = (first + n + GRID_COLS).min(self.entries.len());
+        let end = (first + n + self.tiles.cols()).min(self.entries.len());
         for i in first..end {
             let e = self.entries[i].clone();
             if let Some(f) = self.face_of(&e) {
@@ -1435,12 +1431,6 @@ fn shuffle_from(q: &mut [usize], first: usize, seed: u64) {
     }
 }
 
-/// A grid tile: 4:3, three rows between the bars.
-fn tile_size(m: &Metrics) -> (i32, i32) {
-    let h = (m.height - m.bar_h - m.hint_h - 3 - 2 * m.tile_gap) / GRID_ROWS as i32 - 1;
-    (h * 4 / 3, h)
-}
-
 /// A song's cover on its page: square, as tall as the page lets it be.
 fn cover_side(m: &Metrics) -> i32 {
     m.height - m.bar_h - m.hint_h - 2 * m.margin_v
@@ -1475,90 +1465,35 @@ impl Media {
     }
 
     fn draw_grid(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        let area = ui.area();
         if self.entries.is_empty() {
             ui.message("images", "Nothing to show in this folder");
             return;
         }
-        let c = ui.canvas();
-        let (tw, th) = tile_size(&t.m);
-        let gap = t.m.tile_gap;
-        let inner = Rect::new(area.x, area.y + 3, area.w, area.h - 3);
-        let mut last = Rect::new(0, 0, 0, 0);
-        for (i, r) in self.tiles.layout(inner, (tw, th), gap) {
-            let Some(e) = self.entries.get(i) else {
-                continue;
-            };
-            c.fill(r, t.c.surface);
+        ui.pictures(&self.tiles, |i| {
+            let e = &self.entries[i];
             let face = if e.look == Look::Folder {
                 self.folder_faces.get(&e.path).cloned().flatten()
             } else {
                 Some(e.path.clone())
             };
-            match face.as_ref().and_then(|f| self.faces.get(f)) {
-                Some(p) if !p.is_empty() => p.draw(c, r),
-                None if e.look == Look::Folder && face.is_none() => {
-                    let sz = IconSize::Medium as i32;
-                    icon::draw(
-                        c,
-                        "folder",
-                        IconSize::Medium,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
+            let pic = face.as_ref().and_then(|f| self.faces.get(f));
+            let thumb = match pic {
+                Some(p) if !p.is_empty() => Thumb::picture(p),
+                None if e.look == Look::Folder && face.is_none() => Thumb::icon("folder"),
                 // A song with no cover: a note, not a fault.
-                Some(_) if e.look == Look::Sound => {
-                    let sz = IconSize::Medium as i32;
-                    icon::draw(
-                        c,
-                        "music",
-                        IconSize::Medium,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                Some(_) if e.look != Look::Folder => {
-                    let sz = IconSize::Small as i32;
-                    icon::draw(
-                        c,
-                        "triangle-alert",
-                        IconSize::Small,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                _ => {}
-            }
-            // A song with no cover already shows a note: no badge on it.
-            let bare = face
-                .as_ref()
-                .and_then(|f| self.faces.get(f))
-                .is_some_and(|p| p.is_empty());
-            let badge = match e.look {
-                Look::Folder => Some("folder"),
-                Look::Video => Some("video"),
-                Look::Sound if bare => None,
-                Look::Sound => Some("music"),
-                Look::Picture => None,
+                Some(_) if e.look == Look::Sound => Thumb::icon("music"),
+                Some(_) if e.look != Look::Folder => Thumb::failed(),
+                _ => Thumb::waiting(),
             };
-            if let Some(name) = badge {
-                let sz = IconSize::Small as i32;
-                let b = Rect::new(r.x + 2, r.bottom() - sz - 4, sz + 4, sz + 2);
-                plate(c, b);
-                icon::draw(c, name, IconSize::Small, b.x + 2, b.y + 1, ON_PICTURE);
+            // A song with no cover already shows a note: no badge on it.
+            let bare = pic.is_some_and(|p| p.is_empty());
+            match e.look {
+                Look::Folder => thumb.badge("folder"),
+                Look::Video => thumb.badge("video"),
+                Look::Sound if !bare => thumb.badge("music"),
+                Look::Sound | Look::Picture => thumb,
             }
-            if i == self.tiles.at() {
-                widgets::tile_focus(c, &t, r);
-            }
-            last = last.union(&r);
-        }
-        let (first, n) = self.tiles.window();
-        widgets::scrollbar(c, &t, last, first, n, self.tiles.len());
+        });
     }
 
     /// Over a picture on the whole screen: where it is in the folder, its
@@ -2163,14 +2098,7 @@ impl Page for Media {
         match self.view {
             View::Start => {}
             View::Grid => {
-                arrows(c, "Left", "Right");
-                c.add(Command::action(UP, "Up").keys("f").keys_only().repeats());
-                c.add(
-                    Command::action(DOWN, "Down")
-                        .keys("x")
-                        .keys_only()
-                        .repeats(),
-                );
+                c.arrows([LEFT, RIGHT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
                 c.add(Command::action(OPEN, "Open").keys("Enter").keys_only());
                 c.add(Command::choice(SORT, "Sort", self.sort.word()).keys("s"));
                 c.add(Command::action(SLIDES, "Slideshow").keys("p"));
@@ -2178,18 +2106,9 @@ impl Page for Media {
             View::Viewer => {
                 let moves = self.pv.moves();
                 if moves {
-                    arrows(c, "Look left", "Look right");
-                    c.add(
-                        Command::action(UP, "Look up")
-                            .keys("f")
-                            .keys_only()
-                            .repeats(),
-                    );
-                    c.add(
-                        Command::action(DOWN, "Look down")
-                            .keys("x")
-                            .keys_only()
-                            .repeats(),
+                    c.arrows(
+                        [LEFT, RIGHT, UP, DOWN],
+                        ["Look left", "Look right", "Look up", "Look down"],
                     );
                 } else {
                     arrows(c, "Previous", "Next");

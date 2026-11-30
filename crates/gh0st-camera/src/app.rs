@@ -12,7 +12,7 @@ use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
 use gh0st_app::gfx::icon::{self, IconSize};
 use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
 use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, clock, plate, plate_text};
+use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, Thumb, clock, plate, plate_text};
 use gh0st_app::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -76,8 +76,6 @@ const REC_LEAD_MS: u64 = 350;
 const SEEK_MS: u64 = 5000;
 
 /// The gallery grid: columns, and rows on screen.
-const GRID_COLS: usize = 5;
-const GRID_ROWS: usize = 3;
 const ZOOMS: [(f32, &str); 7] = [
     (1.0, "1\u{d7}"),
     (1.25, "1.25\u{d7}"),
@@ -274,7 +272,7 @@ impl Camera {
             last_pic: Picture::default(),
             tiles_pic: HashMap::new(),
             asks: AskQueue::new(),
-            tiles: gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS),
+            tiles: gh0st_app::Tiles::fitting(&panel),
             full_pic: Picture::default(),
             full: PictureView::new(panel.width, panel.height),
             m: panel,
@@ -409,8 +407,8 @@ impl Camera {
     /// The tiles on screen and the row past it, asked for if not drawn.
     fn want_tiles(&mut self) {
         let (first, n) = self.tiles.window();
-        let size = tile_size(&self.m);
-        let end = (first + n + GRID_COLS).min(self.shots.len());
+        let size = (self.m.thumb_w, self.m.thumb_h);
+        let end = (first + n + self.tiles.cols()).min(self.shots.len());
         for i in first..end {
             let p = self.shots[i].path.clone();
             self.ask(
@@ -735,7 +733,7 @@ impl Camera {
         // behind the gallery.
         self.cancel_count(cx);
         self.cancel_wait(cx);
-        self.tiles = gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS);
+        self.tiles = gh0st_app::Tiles::fitting(&self.m);
         self.tiles.set_len(self.shots.len());
         self.view = View::Gallery;
         // The sensor rests while you look back.
@@ -945,12 +943,6 @@ pub fn preview_size(m: &Metrics, video: bool) -> (i32, i32) {
 fn thumb_size(m: &Metrics) -> (u16, u16) {
     let w = rail_w(m) - 2 * m.margin - 2;
     (w as u16, (w * 3 / 4) as u16)
-}
-
-/// A gallery tile: 4:3, three rows between the bars.
-fn tile_size(m: &Metrics) -> (i32, i32) {
-    let h = (m.height - m.bar_h - m.hint_h - 3 - 2 * m.tile_gap) / GRID_ROWS as i32 - 1;
-    (h * 4 / 3, h)
 }
 
 /// Where the preview goes: 4:3 between the rails, or 16:9 across, above
@@ -1256,46 +1248,19 @@ impl Camera {
     }
 
     fn draw_gallery(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        let area = ui.area();
-        let c = ui.canvas();
-        let (tw, th) = tile_size(&t.m);
-        let gap = t.m.tile_gap;
-        let inner = Rect::new(area.x, area.y + 3, area.w, area.h - 3);
-        let mut last = Rect::new(0, 0, 0, 0);
-        for (i, r) in self.tiles.layout(inner, (tw, th), gap) {
-            let Some(s) = self.shots.get(i) else {
-                continue;
+        ui.pictures(&self.tiles, |i| {
+            let s = &self.shots[i];
+            let thumb = match self.tiles_pic.get(&s.path) {
+                Some(p) if p.w > 0 => Thumb::picture(p),
+                Some(_) => Thumb::failed(),
+                None => Thumb::waiting(),
             };
-            c.fill(r, t.c.surface);
-            match self.tiles_pic.get(&s.path) {
-                Some(p) if p.w > 0 => p.draw(c, r),
-                Some(_) => {
-                    let sz = IconSize::Small as i32;
-                    icon::draw(
-                        c,
-                        "triangle-alert",
-                        IconSize::Small,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                None => {}
-            }
             if s.kind == Kind::Video {
-                let sz = IconSize::Small as i32;
-                let b = Rect::new(r.x + 2, r.bottom() - sz - 4, sz + 4, sz + 2);
-                plate(c, b);
-                icon::draw(c, "video", IconSize::Small, b.x + 2, b.y + 1, ON_PICTURE);
+                thumb.badge("video")
+            } else {
+                thumb
             }
-            if i == self.tiles.at() {
-                widgets::tile_focus(c, &t, r);
-            }
-            last = last.union(&r);
-        }
-        let (first, n) = self.tiles.window();
-        widgets::scrollbar(c, &t, last, first, n, self.tiles.len());
+        });
     }
 
     fn draw_full(&self, c: &mut Canvas, t: &Theme) {
@@ -1599,25 +1564,7 @@ impl Page for Camera {
         let rec = self.rec.is_some();
         let live = self.phase == Phase::Live;
         if self.view == View::Gallery {
-            c.add(
-                Command::action(PREV, "Left")
-                    .keys("z")
-                    .keys_only()
-                    .repeats(),
-            );
-            c.add(
-                Command::action(NEXT, "Right")
-                    .keys("c")
-                    .keys_only()
-                    .repeats(),
-            );
-            c.add(Command::action(UP, "Up").keys("f").keys_only().repeats());
-            c.add(
-                Command::action(DOWN, "Down")
-                    .keys("x")
-                    .keys_only()
-                    .repeats(),
-            );
+            c.arrows([PREV, NEXT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
             c.add(Command::action(FULL, "Open").keys("Enter").keys_only());
             return;
         }
@@ -1642,24 +1589,21 @@ impl Page for Camera {
             return;
         }
         if self.view == View::Full {
-            let zoomed = self.full.zoomed();
-            let (l, r) = if zoomed {
-                ("Look left", "Look right")
+            if self.full.zoomed() {
+                c.arrows(
+                    [PREV, NEXT, UP, DOWN],
+                    ["Look left", "Look right", "Look up", "Look down"],
+                );
             } else {
-                ("Newer", "Older")
-            };
-            c.add(Command::action(PREV, l).keys("z").keys_only().repeats());
-            c.add(Command::action(NEXT, r).keys("c").keys_only().repeats());
-            if zoomed {
                 c.add(
-                    Command::action(UP, "Look up")
-                        .keys("f")
+                    Command::action(PREV, "Newer")
+                        .keys("z")
                         .keys_only()
                         .repeats(),
                 );
                 c.add(
-                    Command::action(DOWN, "Look down")
-                        .keys("x")
+                    Command::action(NEXT, "Older")
+                        .keys("c")
                         .keys_only()
                         .repeats(),
                 );
