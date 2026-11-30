@@ -189,6 +189,8 @@ kernel pointers are root-only, and core dumps go nowhere. The hostname is
 ## Kernel and boot
 
 - No initramfs. Root is found by PARTUUID.
+- `/boot/firmware` mounts on first use (`x-systemd.automount`), so boot doesn't wait for udev
+  to name the partition and fsck to check it.
 - `raspi-firmware` and the kernel hooks fill `/boot/firmware` in the chroot.
   The boot partition then keeps only what `boot-files.list` names: the
   CM0's firmware, kernel and dtb, and all overlays. Our four overlays are
