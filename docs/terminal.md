@@ -6,7 +6,9 @@ CLI page and runs `Terminal=true` apps (`apps.md`).
 ## On the screen
 
 Two layouts; the menu's Grid row, or `m` in scroll mode, switches. The table gives what fits on the
-screen at each size.
+panel at each size. A bigger screen fits more cells of the same size:
+Fit gives programs more rows and columns, and magnify shows more of its
+grid.
 
 | Terminus | Cells | Fits, top bar on | Fits, top bar off |
 |---|---|---|---|

@@ -73,6 +73,8 @@ cargo run --release -p gh0st-text --example bench -- FILE   # timings
 The mark on the right edge is where the screen is in the file, by bytes:
 the line count is a guess until the index is done.
 
+A bigger screen shows more rows and columns at the same text size.
+
 With a mouse or a touch, a press in the text puts the cursor on the
 character drawn there: on the line numbers, at the line's start; past a
 line's end, at its end; under the last line, at the file's end. A press
