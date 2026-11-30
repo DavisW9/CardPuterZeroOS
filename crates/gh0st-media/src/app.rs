@@ -1690,25 +1690,26 @@ impl Page for Media {
     }
 
     /// Where the screen has room, under the grid: the selected file's
-    /// date and size, and its pixels and length once probed.
+    /// date and size, with its pixels or length once probed. Always two
+    /// lines, so the grid keeps its rows as the selection moves.
     fn detail(&self) -> Vec<(&str, String)> {
         let (View::Grid, Some(e)) = (self.view, self.entry()) else {
             return Vec::new();
         };
-        let mut d = vec![("Date", media::date(e.when))];
+        let date = ("Date", media::date(e.when));
         if e.look == Look::Folder {
-            return d;
+            return vec![date, ("Kind", "Folder".into())];
         }
-        d.push(("Size", files::size(e.bytes)));
+        let mut size = vec![files::size(e.bytes)];
         if let Some(i) = self.infos.get(&e.path) {
             if i.w > 0 {
-                d.push(("Pixels", format!("{}\u{d7}{}", i.w, i.h)));
+                size.push(format!("{}\u{d7}{}", i.w, i.h));
             }
             if i.dur_ms > 0 {
-                d.push(("Length", media::clock(i.dur_ms)));
+                size.push(media::clock(i.dur_ms));
             }
         }
-        d
+        vec![date, ("Size", size.join(" \u{b7} "))]
     }
 
     fn bars(&self) -> Bars {

@@ -167,3 +167,42 @@ fn a_taller_screen_shows_the_selected_file_s_detail() {
     let below = cells(&mut d).iter().map(|c| c.0.bottom()).max();
     assert!(below < Some(170), "the grid stays above it");
 }
+
+#[test]
+fn the_chips_over_a_picture_win_over_its_halves() {
+    let h = home("chips", 4);
+    let mut d = Driver::new(Media::with(Source::Fake, h, None));
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter\nc\nenter");
+    let chip = |d: &mut Driver, n: u8| {
+        d.hits()
+            .into_iter()
+            .find(|h| h.1 == Target::Chip(n))
+            .map(|h| centre(h.0))
+            .unwrap()
+    };
+    let (x, y) = chip(&mut d, 7);
+    d.click(x, y).pump(300);
+    let (x, y) = chip(&mut d, 8);
+    d.click(x, y).pump(100);
+    assert!(d.menu_open(), "8 opens the menu");
+    step(&mut d, "esc\nesc");
+    assert_eq!(selected(&mut d), Some(1), "no half stepped the picture");
+}
+
+#[test]
+fn the_grid_keeps_its_rows_as_the_detail_changes() {
+    let h = home("rows", 80);
+    std::fs::create_dir_all(h.join("Pictures/Trip")).unwrap();
+    let mut d = Driver::sized(Media::with(Source::Fake, h, None), 640, 344);
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter");
+    let on_folder = cells(&mut d).len();
+    // A file, then the same one opened and back, its pixels known.
+    step(&mut d, "c");
+    assert_eq!(cells(&mut d).len(), on_folder, "a file's detail");
+    step(&mut d, "enter\nesc");
+    assert_eq!(cells(&mut d).len(), on_folder, "once probed");
+}
