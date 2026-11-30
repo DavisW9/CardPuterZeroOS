@@ -65,7 +65,8 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
     let mut d = camera("video", true);
     d.keys("tab").pump(150);
     each("05-video", &mut d);
-    d.keys("enter").pump(1200);
+    // Recording starts once its sound has played.
+    d.keys("enter").wait(400).pump(1200);
     each("06-video-recording", &mut d);
     d.keys("enter").pump(150);
 

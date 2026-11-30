@@ -11,10 +11,13 @@ use crate::helper::{Helper, Source};
 use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
 use gh0st_app::Slider;
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{CONTROL_PLATE, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
+use gh0st_app::gfx::theme::{
+    CONTROL_PLATE, FINDER_GRID, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE, SHUTTER_FLASH,
+};
 use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
 use gh0st_app::media::{
     self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer, clock, plate, plate_text,
+    plate_text_right,
 };
 use gh0st_app::prelude::*;
 use std::collections::HashMap;
@@ -967,7 +970,7 @@ pub fn preview_size(m: &Metrics, video: bool) -> (i32, i32) {
 
 /// The rail's last-shot picture: 4:3 inside the rail's margins.
 fn thumb_size(m: &Metrics) -> (u16, u16) {
-    let w = rail_w(m) - 2 * m.margin - 2;
+    let w = rail_w(m) - 2 * m.rail_shot_in;
     (w as u16, (w * 3 / 4) as u16)
 }
 
@@ -992,17 +995,17 @@ impl Camera {
         if self.grid {
             let ink = ON_PICTURE;
             for i in 1..3 {
-                c.fill_alpha(Rect::new(p.x + p.w * i / 3, p.y, 1, p.h), ink, 90);
-                c.fill_alpha(Rect::new(p.x, p.y + p.h * i / 3, p.w, 1), ink, 90);
+                c.fill_alpha(Rect::new(p.x + p.w * i / 3, p.y, 1, p.h), ink, FINDER_GRID);
+                c.fill_alpha(Rect::new(p.x, p.y + p.h * i / 3, p.w, 1), ink, FINDER_GRID);
             }
         }
         if self.flash {
-            c.fill_alpha(p, ON_PICTURE, 200);
+            c.fill_alpha(p, ON_PICTURE, SHUTTER_FLASH);
         }
         if let Some((n, _)) = self.count {
             let s = n.to_string();
             let f = t.f.big;
-            let side = f.measure("10") + 24;
+            let side = f.measure("10") + 2 * t.m.count_pad;
             let r = Rect::new(p.x + (p.w - side) / 2, p.y + (p.h - side) / 2, side, side);
             plate(c, r);
             widgets::text_centre(c, f, r, &s, ON_PICTURE);
@@ -1010,29 +1013,32 @@ impl Camera {
         if self.video {
             self.draw_video_marks(c, t, p);
         } else {
-            self.draw_rails(c, t);
+            self.draw_rails(ui);
         }
         if self.light {
             self.draw_light(ui, p);
         }
     }
 
-    /// One control in the left rail: its icon, its value, and the keys
-    /// that move it. Returns the next free row.
+    /// One control in a rail from `x0`: its icon, its value, and the keys
+    /// that move it. A pointer press on its icon or value runs `target`,
+    /// and on a key presses it. Returns the next free row.
     #[allow(clippy::too_many_arguments)]
     fn rail_control(
-        c: &mut Canvas,
-        t: &Theme,
+        ui: &mut Ui,
         x0: i32,
         y: i32,
         icon_name: &str,
         value: &str,
         set: bool,
         keys: &str,
+        target: Target,
     ) -> i32 {
+        let t = *ui.theme();
         let rw = rail_w(&t.m);
         let line = t.m.line_h;
         let s = IconSize::Small as i32;
+        let c = ui.canvas();
         icon::draw(
             c,
             icon_name,
@@ -1042,71 +1048,62 @@ impl Camera {
             t.c.muted,
         );
         let ink = if set { t.c.accent } else { t.c.fg };
-        widgets::text_centre(
-            c,
-            t.f.small_bold,
-            Rect::new(x0, y + s + 1, rw, line),
-            value,
-            ink,
-        );
-        let pw = widgets::pills_w(t, keys);
-        let py = y + s + 1 + line + 2;
-        widgets::pills(c, t, x0 + (rw - pw) / 2, py, keys, widgets::Pill::Normal);
+        let vy = y + s + t.m.rail_icon_gap;
+        let words = Rect::new(x0, vy, rw, line);
+        widgets::text_centre(c, t.f.small_bold, words, value, ink);
+        ui.hit(Rect::new(x0, y, rw, vy + line - y), target);
+        let pw = widgets::pills_w(&t, keys);
+        let py = vy + line + t.m.rail_pills_gap;
+        ui.pills(x0 + (rw - pw) / 2, py, keys);
         py + t.m.pill_h
     }
 
-    /// An icon and a few words, centred in a rail.
-    fn rail_mark(
-        c: &mut Canvas,
-        t: &Theme,
-        x0: i32,
-        y: i32,
-        icon_name: &str,
-        word: &str,
-        ink: Color,
-    ) {
+    /// An icon and a few words in an ink, centred in a rail; a pointer
+    /// press on it runs `target`.
+    fn rail_mark(ui: &mut Ui, x0: i32, y: i32, mark: (&str, &str, Color), target: Target) {
+        let (icon_name, word, ink) = mark;
+        let t = *ui.theme();
         let rw = rail_w(&t.m);
         let s = IconSize::Small as i32;
-        let w = s + 3 + t.f.small.measure(word);
+        let gap = t.m.rail_mark_gap;
+        let w = s + gap + t.f.small.measure(word);
         let x = x0 + (rw - w) / 2;
-        icon::draw(
-            c,
-            icon_name,
-            IconSize::Small,
-            x,
-            y + (t.m.line_h - s) / 2,
-            ink,
-        );
-        widgets::text_in(
-            c,
-            t.f.small,
-            Rect::new(x + s + 3, y, w - s - 3, t.m.line_h),
-            word,
-            ink,
-        );
+        let line = t.m.line_h;
+        let c = ui.canvas();
+        icon::draw(c, icon_name, IconSize::Small, x, y + (line - s) / 2, ink);
+        let words = Rect::new(x + s + gap, y, w - s - gap, line);
+        widgets::text_in(c, t.f.small, words, word, ink);
+        ui.hit(Rect::new(x0, y, rw, line), target);
     }
 
-    fn draw_rails(&self, c: &mut Canvas, t: &Theme) {
+    fn draw_rails(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let t = &t;
         let rw = rail_w(&t.m);
         let h = finder_h(&t.m);
         let x0 = t.m.width - rw;
+        let c = ui.canvas();
         c.fill(Rect::new(0, 0, rw, h), t.c.bg);
         c.fill(Rect::new(x0, 0, rw, h), t.c.bg);
         let line = t.m.line_h;
         let s = IconSize::Small as i32;
+        let top = t.m.margin_v + t.m.rail_top;
         // Left: zoom, the look, and the last shot over its button on 4.
-        let y = t.m.margin_v + 2;
+        let zoom = ZOOMS[self.zoom].1;
         let y = Self::rail_control(
-            c,
-            t,
+            ui,
             0,
-            y,
+            top,
             "zoom-in",
-            ZOOMS[self.zoom].1,
+            zoom,
             self.zoom != 0,
             "z c",
-        ) + 6;
-        Self::rail_control(c, t, 0, y, "film", LOOKS[self.look].1, self.look != 0, "l");
+            Target::Command(ZOOM),
+        );
+        let look = LOOKS[self.look].1;
+        let y = y + t.m.rail_gap;
+        let set = self.look != 0;
+        Self::rail_control(ui, 0, y, "film", look, set, "l", Target::Command(LOOK));
         let (tw, th) = thumb_size(&t.m);
         let box_ = Rect::new(
             (rw - tw as i32) / 2,
@@ -1114,6 +1111,7 @@ impl Camera {
             tw as i32,
             th as i32,
         );
+        let c = ui.canvas();
         if self.last_pic.w > 0 {
             self.last_pic.draw(c, box_);
         } else {
@@ -1123,57 +1121,38 @@ impl Camera {
             plate(c, box_);
             widgets::text_centre(c, t.f.small_bold, box_, "\u{2026}", ON_PICTURE);
         }
+        ui.hit(box_, Target::Command(GALLERY));
         // Right: the mode and the photos left, the light over its button
         // on 7, then the timer and grid when on.
-        let mut y = t.m.margin_v + 2;
-        icon::draw(
-            c,
-            "camera",
-            IconSize::Small,
-            x0 + (rw - s) / 2,
-            y,
-            t.c.accent,
-        );
-        y += s + 1;
+        let mut y = top;
+        let c = ui.canvas();
+        let x = x0 + (rw - s) / 2;
+        icon::draw(c, "camera", IconSize::Small, x, y, t.c.accent);
+        y += s + t.m.rail_icon_gap;
         if let Some(f) = self.free {
             let ink = if f < files::MIN_FREE_MB + 4 * files::PHOTO_MB {
                 t.c.warning
             } else {
                 t.c.muted
             };
-            widgets::text_centre(
-                c,
-                t.f.small,
-                Rect::new(x0, y, rw, line),
-                &files::left(f, Kind::Photo),
-                ink,
-            );
+            let words = Rect::new(x0, y, rw, line);
+            widgets::text_centre(c, t.f.small, words, &files::left(f, Kind::Photo), ink);
         }
-        y += line + 6;
-        let mut y = Self::rail_control(
-            c,
-            t,
-            x0,
-            y,
-            "sun",
-            EVS[self.ev].1,
-            self.ev != EV_ZERO,
-            "x f",
-        ) + 4;
+        y += line + t.m.rail_gap;
+        let ev = EVS[self.ev].1;
+        let set = self.ev != EV_ZERO;
+        let light = Target::Command(LIGHT);
+        let y = Self::rail_control(ui, x0, y, "sun", ev, set, "x f", light);
+        let mut y = y + t.m.rail_marks_gap;
         if TIMERS[self.timer] > 0 {
-            Self::rail_mark(
-                c,
-                t,
-                x0,
-                y,
-                "timer",
-                &format!("{}s", TIMERS[self.timer]),
-                t.c.accent,
-            );
+            let word = format!("{}s", TIMERS[self.timer]);
+            let mark = ("timer", word.as_str(), t.c.accent);
+            Self::rail_mark(ui, x0, y, mark, Target::Command(TIMER));
             y += line;
         }
         if self.grid {
-            Self::rail_mark(c, t, x0, y, "layout-grid", "", t.c.muted);
+            let mark = ("layout-grid", "", t.c.muted);
+            Self::rail_mark(ui, x0, y, mark, Target::Command(GRID));
         }
     }
 
@@ -1220,38 +1199,31 @@ impl Camera {
             VideoSize::Wide720 => "720p",
         };
         let r = plate_text(c, t, p.x + m, y, size, ON_PICTURE);
+        let pad = t.m.plate_pad;
         if !self.mic {
             let s = IconSize::Small as i32;
-            let mr = Rect::new(r.right() + 4, r.y, s + 10, r.h);
+            let mr = Rect::new(r.right() + t.m.gap, r.y, s + 2 * pad, r.h);
             plate(c, mr);
-            icon::draw(
-                c,
-                "volume-x",
-                IconSize::Small,
-                mr.x + 5,
-                mr.y + (mr.h - s) / 2,
-                ON_PICTURE,
-            );
+            let iy = mr.y + (mr.h - s) / 2;
+            icon::draw(c, "volume-x", IconSize::Small, mr.x + pad, iy, ON_PICTURE);
         }
         if let Some(rec) = &self.rec {
+            // A dot, then the time: as a plate of words, the dot first.
             let s = clock(rec.ms);
             let f = t.f.small_bold;
-            let w = 12 + f.measure(&s) + 10;
-            let r = Rect::new(p.x + (p.w - w) / 2, y, w, t.m.pill_h + 4);
+            let d = 2 * t.m.rec_dot_r;
+            let w = 2 * pad + d + t.m.plate_gap + f.measure(&s);
+            let r = Rect::new(p.x + (p.w - w) / 2, y, w, t.m.plate_h);
             plate(c, r);
             let cy = r.y as f32 + r.h as f32 / 2.0;
-            c.circle(r.x as f32 + 8.0, cy, 4.0, t.c.critical);
-            widgets::text_in(
-                c,
-                f,
-                Rect::new(r.x + 15, r.y, r.w - 18, r.h),
-                &s,
-                ON_PICTURE,
-            );
+            let dot = (r.x + pad + t.m.rec_dot_r) as f32;
+            c.circle(dot, cy, t.m.rec_dot_r as f32, t.c.critical);
+            let tx = r.x + pad + d + t.m.plate_gap;
+            let words = Rect::new(tx, r.y, r.right() - pad - tx, r.h);
+            widgets::text_in(c, f, words, &s, ON_PICTURE);
         } else if let Some(f) = self.free {
             let s = files::left(f, Kind::Video);
-            let w = t.f.small_bold.measure(&s) + 10;
-            plate_text(c, t, p.right() - m - w, y, &s, ON_PICTURE);
+            plate_text_right(c, t, p.right() - m, y, &s, ON_PICTURE);
         }
         if self.light {
             return;
@@ -1264,7 +1236,7 @@ impl Camera {
             words.push(format!("{} EV", EVS[self.ev].1));
         }
         if !words.is_empty() {
-            let foot = foot(&t.m) - t.m.margin_v - t.m.pill_h - 4;
+            let foot = foot(&t.m) - t.m.margin_v - t.m.plate_h;
             plate_text(c, t, p.x + m, foot, &words.join("  "), ON_PICTURE);
         }
     }

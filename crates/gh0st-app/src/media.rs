@@ -18,7 +18,7 @@ use crate::frames::Ring;
 use crate::hit::Target;
 use crate::ui::Ui;
 use gh0st_ui::icon::{self, IconSize};
-use gh0st_ui::theme::{ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
+use gh0st_ui::theme::{MAP_VIEW, MARK_PLATE, ON_PICTURE, PANEL_OFF, PICTURE_PLATE, TRACK_REST};
 use gh0st_ui::{Canvas, Color, Rect, Theme, widgets};
 use std::collections::VecDeque;
 
@@ -366,14 +366,14 @@ pub fn date(secs: i64) -> String {
 
 /// A dark plate under marks drawn over a picture.
 pub fn plate(c: &mut Canvas, r: Rect) {
-    c.fill_alpha(r, PICTURE_PLATE, 150);
+    c.fill_alpha(r, PICTURE_PLATE, MARK_PLATE);
 }
 
 /// Words on a plate over the picture, starting at `x`. Returns the plate.
 pub fn plate_text(c: &mut Canvas, t: &Theme, x: i32, y: i32, s: &str, ink: Color) -> Rect {
     let f = t.f.small_bold;
     let p = t.m.plate_pad;
-    let r = Rect::new(x, y, f.measure(s) + 2 * p, t.m.pill_h + 4);
+    let r = Rect::new(x, y, f.measure(s) + 2 * p, t.m.plate_h);
     plate(c, r);
     widgets::text_in(c, f, Rect::new(r.x + p, r.y, r.w - 2 * p, r.h), s, ink);
     r
@@ -473,15 +473,21 @@ impl SeekBar {
         if self.dur_ms == 0 {
             return;
         }
-        self.line(c, t, self.track_over(t), PICTURE_PLATE, 150);
+        self.line(c, t, self.track_over(t), PICTURE_PLATE, MARK_PLATE);
+    }
+
+    /// How tall [`draw_in`](SeekBar::draw_in) draws: the line and the
+    /// times under it.
+    pub fn height_in(t: &Theme) -> i32 {
+        t.m.track_h + t.m.track_gap + t.m.line_h
     }
 
     /// On a page, across `r`: the line, then the time under its left end
     /// and the length under its right.
     pub fn draw_in(&self, c: &mut Canvas, t: &Theme, r: Rect) {
         let track = Rect::new(r.x, r.y, r.w, t.m.track_h);
-        self.line(c, t, track, t.c.muted, 90);
-        let words = Rect::new(r.x, r.y + t.m.track_h + 2, r.w, t.m.line_h);
+        self.line(c, t, track, t.c.muted, TRACK_REST);
+        let words = Rect::new(r.x, r.y + t.m.track_h + t.m.track_gap, r.w, t.m.line_h);
         let soft = widgets::soft(t);
         widgets::text_in(c, t.f.small, words, &clock(self.pos_ms), soft);
         if self.dur_ms > 0 {
@@ -712,7 +718,7 @@ impl PictureView {
             ((fw * map.w as f32) as i32).max(2),
             ((fh * map.h as f32) as i32).max(2),
         );
-        c.fill_alpha(v, ON_PICTURE, 160);
+        c.fill_alpha(v, ON_PICTURE, MAP_VIEW);
     }
 }
 

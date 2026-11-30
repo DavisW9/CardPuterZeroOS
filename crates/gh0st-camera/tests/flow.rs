@@ -583,3 +583,38 @@ fn a_press_on_the_light_slider_sets_the_light() {
         .any(|h| matches!(h.1, gh0st_app::Target::Raw(_)));
     assert!(!raw, "the slider is gone");
 }
+
+#[test]
+fn a_pointer_works_the_rails() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "rails");
+    let keys = |drv: &mut Driver| -> Vec<u16> {
+        drv.hits()
+            .into_iter()
+            .filter_map(|(_, t)| match t {
+                gh0st_app::Target::Key(k) => Some(k),
+                _ => None,
+            })
+            .collect()
+    };
+    use gh0st_app::codes::{C, F, X, Z};
+    let printed = keys(&mut drv);
+    for k in [Z, C, X, F] {
+        assert!(printed.contains(&k), "each printed key takes a pointer");
+    }
+    let raw = |drv: &mut Driver| {
+        drv.hits()
+            .into_iter()
+            .any(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+    };
+    // The light's value opens its slider.
+    let w = drv.frame().bounds().w;
+    drv.click(w - 20, 70).pump(100);
+    assert!(raw(&mut drv), "the light control is open");
+    drv.keys("esc").pump(100);
+    // The last shot opens the gallery.
+    drv.keys("enter").pump(300);
+    let h = drv.frame().bounds().h;
+    drv.click(20, h - 40).pump(200);
+    assert_eq!(cells(&mut drv).len(), 1, "the gallery, with the shot");
+}

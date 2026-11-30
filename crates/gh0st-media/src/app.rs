@@ -1620,23 +1620,14 @@ impl Media {
         };
         let line = t.m.line_h;
         let mut y = cover.y;
-        widgets::text_in(
-            c,
-            t.f.body_bold,
-            Rect::new(x, y, w, line + 4),
-            &title,
-            t.c.fg,
-        );
-        y += line + 6;
+        let h = t.m.song_title_h;
+        widgets::text_in(c, t.f.body_bold, Rect::new(x, y, w, h), &title, t.c.fg);
+        y += h + t.m.song_title_gap;
         if !tags.artist.is_empty() {
-            widgets::text_in(
-                c,
-                t.f.body,
-                Rect::new(x, y, w, line + 2),
-                &tags.artist,
-                t.c.fg,
-            );
-            y += line + 3;
+            let h = t.m.song_artist_h;
+            let r = Rect::new(x, y, w, h);
+            widgets::text_in(c, t.f.body, r, &tags.artist, t.c.fg);
+            y += h + t.m.song_artist_gap;
         }
         if !tags.album.is_empty() {
             let soft = widgets::soft(&t);
@@ -1664,7 +1655,7 @@ impl Media {
             muted,
         );
         if let Some(p) = &self.play {
-            let bar = Rect::new(x, cover.bottom() - t.m.track_h - line - 2, w, line);
+            let bar = Rect::new(x, cover.bottom() - SeekBar::height_in(&t), w, line);
             p.bar.draw_in(c, &t, bar);
             if p.bar.dur_ms > 0 {
                 ui.hit(p.bar.spot_in(&t, bar), Target::Raw(SEEK));

@@ -307,6 +307,24 @@ pub struct Metrics {
     /// A full-screen page's side rails, beside a 4:3 picture as tall as the
     /// screen. The menu chip of `Bars::full` stands in the right one.
     pub rail_w: i32,
+    /// The camera's rails: their controls start `rail_top` under the
+    /// margin, each an icon, a value `rail_icon_gap` under it and its keys
+    /// `rail_pills_gap` under that, `rail_gap` apart. Marks follow the last
+    /// control `rail_marks_gap` under it, an icon and a word
+    /// `rail_mark_gap` apart. The last shot sits `rail_shot_in` from the
+    /// rail's sides.
+    pub rail_top: i32,
+    pub rail_icon_gap: i32,
+    pub rail_pills_gap: i32,
+    pub rail_gap: i32,
+    pub rail_marks_gap: i32,
+    pub rail_mark_gap: i32,
+    pub rail_shot_in: i32,
+    /// The timer's count over the picture: its plate this far around the
+    /// widest number.
+    pub count_pad: i32,
+    /// The dot that says a video records, on its plate.
+    pub rec_dot_r: i32,
     /// Between the tiles of a grid of pictures (`gh0st_app::Tiles`).
     pub tile_gap: i32,
     /// A tile of that grid, 4:3: three rows fill the panel's page. A
@@ -318,8 +336,10 @@ pub struct Metrics {
     pub thumb_badge_in: i32,
     pub thumb_badge_px: i32,
     pub thumb_badge_py: i32,
-    /// Words over a picture sit on a dark plate this far around them.
+    /// Words over a picture sit on a dark plate this far around them, as
+    /// tall as `plate_h`.
     pub plate_pad: i32,
+    pub plate_h: i32,
     /// Between plates stacked down a picture: a picture's details. They
     /// sit twice as far under where it is in its folder.
     pub plate_gap: i32,
@@ -329,6 +349,14 @@ pub struct Metrics {
     /// A video's progress line over the buttons, and its room to them.
     pub track_h: i32,
     pub track_lift: i32,
+    /// On a page, the times sit this far under the line.
+    pub track_gap: i32,
+    /// A song's page: its title's row and the space under it, then its
+    /// artist's.
+    pub song_title_h: i32,
+    pub song_title_gap: i32,
+    pub song_artist_h: i32,
+    pub song_artist_gap: i32,
     /// A slider's row, its track, the tick at its default and its knob.
     pub slider_h: i32,
     pub slider_track_h: i32,
@@ -1268,6 +1296,15 @@ pub const CARDPUTER: Metrics = Metrics {
     lock_gap: 7,
     // (320 - 170 * 4 / 3) / 2: what a 226x170 picture leaves each side.
     rail_w: 47,
+    rail_top: 2,
+    rail_icon_gap: 1,
+    rail_pills_gap: 2,
+    rail_gap: 6,
+    rail_marks_gap: 4,
+    rail_mark_gap: 3,
+    rail_shot_in: 7,
+    count_pad: 12,
+    rec_dot_r: 4,
     tile_gap: 3,
     thumb_w: 53,
     thumb_h: 40,
@@ -1275,11 +1312,17 @@ pub const CARDPUTER: Metrics = Metrics {
     thumb_badge_px: 2,
     thumb_badge_py: 1,
     plate_pad: 5,
+    plate_h: 19,
     plate_gap: 2,
     map_w: 40,
     map_h: 30,
     track_h: 3,
     track_lift: 6,
+    track_gap: 2,
+    song_title_h: 22,
+    song_title_gap: 2,
+    song_artist_h: 20,
+    song_artist_gap: 1,
     slider_h: 23,
     slider_track_h: 2,
     slider_tick_h: 8,
@@ -1399,11 +1442,20 @@ pub const PANEL_OFF: Color = crate::color::rgb(0, 0, 0);
 /// palette, since the picture's colours are its own.
 pub const ON_PICTURE: Color = crate::color::rgb(255, 255, 255);
 pub const PICTURE_PLATE: Color = crate::color::rgb(0, 0, 0);
-/// How strongly a control over a picture darkens it, out of 255: darker
-/// than a mark's plate, as its keys must read.
+/// How strongly a mark's plate darkens a picture, out of 255.
+pub const MARK_PLATE: u8 = 150;
+/// A control over a picture: darker than a mark's plate, as its keys must
+/// read.
 pub const CONTROL_PLATE: u8 = 190;
 /// A slider's track, of its ink.
 pub const SLIDER_TRACK: u8 = 110;
+/// Where a zoomed picture's view is, on its map.
+pub const MAP_VIEW: u8 = 160;
+/// A progress line's rest on a page, of `muted`.
+pub const TRACK_REST: u8 = 90;
+/// The viewfinder's thirds, and the flash that says a photo was taken.
+pub const FINDER_GRID: u8 = 90;
+pub const SHUTTER_FLASH: u8 = 200;
 
 /// A QR code is dark on light on every palette: that is what cameras read.
 pub const QR_DARK: Color = crate::color::rgb(0, 0, 0);
