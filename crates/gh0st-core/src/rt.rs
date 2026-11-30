@@ -249,7 +249,15 @@ pub fn local_epoch(y: i32, mon: u32, d: u32, h: u32, min: u32) -> Option<i64> {
 /// next minute change. With the battery read, the only timers a lit, idle home
 /// screen keeps.
 pub fn clock_text(h24: bool) -> (String, u64) {
-    let (h, m, s) = local_hms();
+    // A fixed time (`GH0ST_CLOCK=9:41`) for frames that must come out the
+    // same on every run.
+    let (h, m, s) = std::env::var("GH0ST_CLOCK")
+        .ok()
+        .and_then(|v| {
+            let (h, m) = v.split_once(':')?;
+            Some((h.parse().ok()?, m.parse().ok()?, 0))
+        })
+        .unwrap_or_else(local_hms);
     (
         clock_format(h, m, h24),
         now_ms() + (60 - s.min(59)) as u64 * 1000,

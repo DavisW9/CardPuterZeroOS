@@ -55,6 +55,9 @@ needed, and the tests stub every system tool they touch.
   to look at.
 - **No golden images.** The lint holds the rules a picture would; a change
   of look is reviewed by eye from the mockups.
+- **A refactor keeps its pixels.** `scripts/frames-hash.sh` hashes every
+  mockup, with the clock fixed by `GH0ST_CLOCK`. Run it before and after and
+  diff the two. The hashes are not kept.
 - **Shared keys have one reader.** A key more than one program reads is
   named in `gh0st_core::config::key`, with its default in one place.
 - **Each setting has one home.** `no_setting_is_on_two_pages` fails if an

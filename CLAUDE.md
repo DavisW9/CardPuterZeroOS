@@ -134,6 +134,8 @@ are in `docs/hardware-facts.md`.
 - `os/`: the image build. `os/build.sh` runs it in a container, `os/lock.json`
   pins every input, `os/packages/` holds our debs. How: `docs/image-build.md`.
 - `scripts/deploy.sh`, `scripts/measure.sh`: install on a device, measure it.
+- `scripts/frames-hash.sh`: hash every mockup, to diff before and after a
+  refactor that must not change a pixel.
   `scripts/flash.sh`: write an image to an SD card.
 
 ## Rules
@@ -237,3 +239,5 @@ the first run (the shell then moves it to `.config/gh0st/settings.json`).
 Under `--sim` apps start unsandboxed.
 `GH0ST_PASSWD` and `GH0ST_CHKPWD` swap `passwd -S` and `unix_chkpwd` for test
 scripts.
+`GH0ST_CLOCK=9:41` fixes the top bar's clock, so frames come out the same
+on every run.
