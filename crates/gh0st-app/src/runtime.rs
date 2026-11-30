@@ -1618,7 +1618,8 @@ impl Runtime {
         let about = self.stack.get(i).map(|p| p.about()).unwrap_or("");
         let w = t.m.width - 2 * t.m.margin - t.m.scrollbar_w - 18;
         let about = gh0st_ui::text::wrap(t.f.small, about, w);
-        Sheet::new(about, under, keys, listed.into_iter(), menu)
+        let head = crate::menu::chips_head(t.m.keys_under);
+        Sheet::new(about, head, under, keys, listed.into_iter(), menu)
     }
 
     fn take(&mut self, code: u16) {

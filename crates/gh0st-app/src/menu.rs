@@ -428,12 +428,23 @@ const EVERYWHERE: &[(&str, &str)] = &[
     ("Fn h", "This help"),
 ];
 
+/// The heading over the chips' keys in Help. Only the CardputerZero has
+/// them under its screen.
+pub(crate) fn chips_head(keys_under: bool) -> &'static str {
+    if keys_under {
+        "Under the screen"
+    } else {
+        "Number keys"
+    }
+}
+
 impl Sheet {
     /// `about`: the page's own words, wrapped. `under`: the chips on screen,
-    /// by key, then the menu. `keys`: what Esc and Enter do here. Then the
-    /// page's commands, then the keys that work everywhere.
+    /// by key, then the menu, under `chips_head`. `keys`: what Esc and Enter
+    /// do here. Then the page's commands, then the keys that work everywhere.
     pub fn new<'a>(
         about: Vec<String>,
+        chips_head: &'static str,
         under: Vec<(String, String)>,
         keys: Vec<(String, String)>,
         cmds: impl Iterator<Item = &'a Command>,
@@ -452,7 +463,7 @@ impl Sheet {
             lines.push(Entry::Head("About"));
             lines.extend(about.into_iter().map(Entry::Text));
         }
-        for (head, list) in [("Under the screen", under), ("Keys", keys)] {
+        for (head, list) in [(chips_head, under), ("Keys", keys)] {
             if list.is_empty() {
                 continue;
             }
@@ -653,7 +664,8 @@ mod tests {
         let under = vec![("5".to_string(), "Find".to_string())];
         let keys = vec![("Esc".to_string(), "Back".to_string())];
         let about = vec!["Where the data comes from.".to_string()];
-        let s = Sheet::new(about, under, keys, cs.iter(), None);
+        let s = Sheet::new(about, chips_head(true), under, keys, cs.iter(), None);
+        assert_eq!(chips_head(false), "Number keys", "no keys under a TV");
         let heads: Vec<&str> = s
             .lines
             .iter()
