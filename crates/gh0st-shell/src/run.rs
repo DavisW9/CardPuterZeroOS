@@ -324,6 +324,9 @@ struct Shell {
     lock_password: bool,
     /// `gh0st.lock.after`, or None for only by hand.
     lock_after_ms: Option<u64>,
+    /// Apps on link version 3 were told `lock 1`: at the lock screen, or
+    /// once a dark outlasted Lock after.
+    apps_locked: bool,
     /// What `passwd -S` said; None before it answered or when it failed.
     account: Option<Account>,
     probing: bool,
@@ -334,6 +337,9 @@ struct Shell {
     /// left by Esc, is not this one's.
     check_input: Option<Vec<u8>>,
     check_pid: i32,
+    /// The check under way is an app's unlock, as the Desktop's on the TV:
+    /// its group, to hear a refusal.
+    remote_check: Option<i32>,
     /// This check already ran a second time.
     check_retried: bool,
     tries: Tries,
@@ -586,11 +592,13 @@ impl Shell {
             wake_to: None,
             lock_password: config.lock_password(),
             lock_after_ms: config.lock_after_ms(),
+            apps_locked: false,
             account: None,
             probing: false,
             probe_retried: false,
             check_input: None,
             check_pid: 0,
+            remote_check: None,
             check_retried: false,
             tries: Tries::default(),
             tries_path: None,
@@ -819,7 +827,9 @@ impl Shell {
                     return;
                 }
                 // Dark or Esc meanwhile rested the field: the answer is stale.
-                let current = self.screen == Screen::Locked && self.lock.checking;
+                // An app's unlock stays current until its answer.
+                let current = (self.screen == Screen::Locked && self.lock.checking)
+                    || self.remote_check.is_some();
                 if result == password::Check::Broken && current && !self.check_retried {
                     if let Some(input) = self.check_input.take() {
                         self.check_retried = true;
@@ -856,11 +866,17 @@ impl Shell {
                 if current {
                     let ok = result != password::Check::Wrong;
                     self.sound(if ok { Sound::Unlock } else { Sound::Error });
-                    self.lock.checked(ok, rt::now_ms());
+                    let remote = self.remote_check.take();
+                    if remote.is_none() || self.lock.checking {
+                        self.lock.checked(ok, rt::now_ms());
+                    }
                     if ok {
                         // Broken twice lets the user in this once: a
                         // lockout means a reflash. The next lock asks again.
                         self.unlock();
+                    } else if let Some(pgid) = remote {
+                        let wait = self.tries.wait(password::boottime());
+                        self.tell_app(pgid, &["unlock-refused", &wait.to_string()]);
                     }
                 }
                 self.dirty = true;
@@ -1158,6 +1174,20 @@ impl Shell {
         for t in self.tasks.iter() {
             if let Some(l) = t.link.as_ref().filter(|_| t.link_v >= 2) {
                 l.send(&["lowmem", level]);
+            }
+        }
+    }
+
+    /// The device locked or unlocked: every app on link version 3 hears it,
+    /// in front or behind. The Desktop locks its TV with it.
+    fn lock_apps(&mut self, locked: bool) {
+        if self.apps_locked == locked {
+            return;
+        }
+        self.apps_locked = locked;
+        for t in self.tasks.iter() {
+            if let Some(l) = t.link.as_ref().filter(|_| t.link_v >= 3) {
+                l.send(&["lock", if locked { "1" } else { "0" }]);
             }
         }
     }
@@ -1975,6 +2005,7 @@ impl Shell {
                 (shell && self.lock_waiting()).then_some(now + 1000),
                 self.wifi_off_at(),
                 self.keyring_lock_at(),
+                self.apps_lock_at(),
                 (self.low.warning() == Warning::Countdown).then_some(now + 1000),
                 self.input.next_at(),
                 shell
@@ -2278,6 +2309,12 @@ impl Shell {
         if self.wifi_off_at().is_some_and(|t| now >= t) {
             self.wifi_sleep();
         }
+        if self.apps_lock_at().is_some_and(|t| now >= t) {
+            if self.debug {
+                eprintln!("gh0st shell: apps locked in the dark");
+            }
+            self.lock_apps(true);
+        }
         if self.keyring_lock_at().is_some_and(|t| now >= t) {
             self.services.tell(&ToDaemon::Lock);
             self.keyring_open = false;
@@ -2374,7 +2411,10 @@ impl Shell {
             }
             self.pending = Some(Pending::Lock);
         }
-        let d = self.esc.update(now, self.esc_down);
+        // An app that passes Esc on (the Desktop's TV) closes from the
+        // switcher instead.
+        let closable = self.tasks.front().is_none_or(|t| t.closable);
+        let d = self.esc.update(now, self.esc_down && closable);
         if d.hide_hint {
             self.hide_banner(BannerOwner::Esc);
         }
@@ -2695,7 +2735,27 @@ impl Shell {
         if !self.keyring_open || self.screen != Screen::Off {
             return None;
         }
-        Some(self.dark_since? + self.lock_after_ms?)
+        Some(self.lock_from()? + self.lock_after_ms?)
+    }
+
+    /// The dark has lasted Lock after: apps hear `lock 1` now, so the
+    /// Desktop's TV locks with the device, not at the wake.
+    fn apps_lock_at(&self) -> Option<u64> {
+        if self.apps_locked || self.screen != Screen::Off {
+            return None;
+        }
+        Some(self.lock_from()? + self.lock_after_ms?)
+    }
+
+    /// One of our apps says the user is at it away from the panel.
+    fn in_use(&self) -> bool {
+        self.tasks.iter().any(|t| t.ours && t.in_use)
+    }
+
+    /// When the Lock after count starts: the dark, unless an app of ours
+    /// is in use, which holds it off. Apps already locked stay so.
+    fn lock_from(&self) -> Option<u64> {
+        lock_start(self.dark_since, self.in_use(), self.apps_locked)
     }
 
     fn wifi_off_at(&self) -> Option<u64> {
@@ -2735,7 +2795,12 @@ impl Shell {
     /// A key in the dark: the lock screen at rest once Lock after has
     /// passed, else straight back to where it was. True if it locked.
     fn wake(&mut self, now: u64) -> bool {
-        let locked = lock_due(self.lock_secure, self.dark_since, self.lock_after_ms, now);
+        let locked = lock_due(
+            self.lock_secure || self.apps_locked,
+            self.lock_from(),
+            self.lock_after_ms,
+            now,
+        );
         if locked {
             self.screen_on(now);
         } else {
@@ -2815,6 +2880,7 @@ impl Shell {
         // Nothing queued before the lock may run past it.
         self.pending = None;
         self.services.tell(&ToDaemon::Lock);
+        self.lock_apps(true);
         // What was copied may be a password: it goes with the lock, unless
         // Settings keeps it.
         if self.config.get_bool(config::key::CLIPBOARD_KEEP) != Some(true) {
@@ -2838,6 +2904,54 @@ impl Shell {
         self.sync_grab();
     }
 
+    /// An app of ours sent the password typed past the panel. It is checked
+    /// as the lock screen's: one try, the waits after wrong ones, the vault
+    /// opened by a right one. A refusal goes back to the app.
+    fn unlock_from(&mut self, pgid: i32, mut pw: Vec<u8>) {
+        let locked = self.lock_secure || matches!(self.screen, Screen::Locked);
+        if !locked || self.remote_check.is_some() || self.lock.checking {
+            password::wipe(&mut pw);
+            return;
+        }
+        if !self.lock_password {
+            password::wipe(&mut pw);
+            self.sound(Sound::Unlock);
+            self.unlock();
+            return;
+        }
+        let wait = self.tries.wait(password::boottime());
+        if wait > 0 {
+            password::wipe(&mut pw);
+            let secs = wait.to_string();
+            self.tell_app(pgid, &["unlock-refused", &secs]);
+            return;
+        }
+        self.remote_check = Some(pgid);
+        self.check_password(pw);
+    }
+
+    fn tell_app(&self, pgid: i32, fields: &[&str]) {
+        if let Some(l) = self
+            .tasks
+            .iter()
+            .find(|t| t.pgid == pgid)
+            .and_then(|t| t.link.as_ref())
+        {
+            l.send(fields);
+        }
+    }
+
+    /// Locked while the panel is dark, as from the Desktop's TV: the panel
+    /// stays dark, the wake asks the password, and apps and the keyring
+    /// lock now.
+    fn lock_in_dark(&mut self) {
+        self.lock_secure = true;
+        self.lock_apps(true);
+        self.services.tell(&ToDaemon::Lock);
+        self.keyring_open = false;
+        self.unlock_sent = false;
+    }
+
     /// Locked by hand, from home or the switcher: the password is asked.
     fn lock_now(&mut self, now: u64) {
         self.unlock_to = match self.screen {
@@ -2850,6 +2964,7 @@ impl Shell {
     }
 
     fn unlock(&mut self) {
+        self.lock_apps(false);
         self.lock.rest();
         self.lock_secure = false;
         self.dark_since = None;
@@ -2908,8 +3023,8 @@ impl Shell {
 
     fn wants_password(&self, now: u64) -> bool {
         asks_password(
-            self.lock_secure,
-            self.dark_since,
+            self.lock_secure || self.apps_locked,
+            self.lock_from(),
             self.lock_after_ms,
             now,
             self.lock_password,
@@ -2989,9 +3104,26 @@ impl Shell {
         let mut sounds = Vec::new();
         let mut open_files: Vec<(Option<String>, PathBuf)> = Vec::new();
         let mut leave = false;
+        let mut released = false;
+        let mut lock = false;
+        let mut unlock: Option<Vec<u8>> = None;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
-            while let Some(m) = t.link.as_ref().and_then(|l| l.recv()) {
+            while let Some(mut m) = t.link.as_ref().and_then(|l| l.recv()) {
+                // Ours only: a password typed past the panel, as on the
+                // Desktop's TV. Its field is wiped here.
+                if t.ours && m.first().map(String::as_str) == Some("unlock") {
+                    if let Some(f) = m.get_mut(1) {
+                        let field = std::mem::take(f);
+                        if let Some(pw) = link::secret_of(&field) {
+                            if let Some(mut old) = unlock.replace(pw) {
+                                password::wipe(&mut old);
+                            }
+                        }
+                        field.into_bytes().fill(0);
+                    }
+                    continue;
+                }
                 match m.first().map(String::as_str) {
                     Some("hello") => {
                         t.linked = true;
@@ -3017,6 +3149,14 @@ impl Shell {
                         slept |= t.awake && !on;
                         t.awake = on;
                     }
+                    // Ours only: a hold on the lock is a hold on security.
+                    // Ours only, as inuse: the Desktop's Lock on the TV.
+                    Some("lock") if t.ours => lock = true,
+                    Some("inuse") if t.ours => {
+                        let on = m.get(1).is_some_and(|v| v == "1");
+                        released |= t.in_use && !on;
+                        t.in_use = on;
+                    }
                     _ => {}
                 }
             }
@@ -3025,7 +3165,12 @@ impl Shell {
             if t.link.as_ref().is_some_and(|l| l.closed()) {
                 t.link = None;
                 t.awake = false;
+                released |= std::mem::take(&mut t.in_use);
             }
+        }
+        // In use until now: the Lock after count starts again from here.
+        if released && self.dark_since.is_some() && !self.apps_locked {
+            self.dark_since = Some(rt::now_ms());
         }
         // The full timeout again from here, not at once.
         if slept {
@@ -3046,6 +3191,17 @@ impl Shell {
         }
         if leave && self.pending.is_none() {
             self.pending = Some(Pending::Leave);
+        }
+        let locked = self.lock_secure || self.screen == Screen::Locked;
+        let dark = self.screen == Screen::Off;
+        if let Some(pw) = unlock {
+            self.unlock_from(pgid, pw);
+        }
+        match lock_asked(lock, locked, dark, self.app_front()) {
+            LockAsk::OverApp if self.pending.is_none() => self.pending = Some(Pending::Lock),
+            LockAsk::Now => self.lock_now(rt::now_ms()),
+            LockAsk::InDark => self.lock_in_dark(),
+            _ => {}
         }
         // What an app says stays private while the device is locked.
         if self.locked() {
@@ -4278,6 +4434,7 @@ impl Shell {
             cgroup: cgroup.as_deref(),
             env,
             keep_fd: go.as_ref().map(|(r, _)| r.as_raw_fd()),
+            parent_death: None,
         };
         let fb_path = self.display.device();
         let kb_path = self.input.path();
@@ -4368,6 +4525,9 @@ impl Shell {
             sound_parked: false,
             sandboxed,
             started: now,
+            closable: !(app.ours && app.entry.no_esc_close),
+            ours: app.ours,
+            in_use: false,
         });
         self.esc = EscHold::default();
         self.toast = None;
@@ -5215,6 +5375,41 @@ fn wifi_marker() -> PathBuf {
         .join("gh0st-wifi-slept")
 }
 
+/// When Lock after starts counting: at the dark, unless an app of ours is
+/// in use away from the panel. Once apps are locked, use changes nothing.
+/// What an app's `lock` asks of the shell.
+#[derive(Debug, PartialEq)]
+enum LockAsk {
+    None,
+    /// An app is in front: it parks first, once the keys are up, as a
+    /// long Tab does.
+    OverApp,
+    Now,
+    /// The panel is dark, as while the TV is used from a mouse: locked
+    /// without lighting it.
+    InDark,
+}
+
+fn lock_asked(asked: bool, locked: bool, dark: bool, app_front: bool) -> LockAsk {
+    if !asked || locked {
+        LockAsk::None
+    } else if dark {
+        LockAsk::InDark
+    } else if app_front {
+        LockAsk::OverApp
+    } else {
+        LockAsk::Now
+    }
+}
+
+fn lock_start(dark_since: Option<u64>, in_use: bool, apps_locked: bool) -> Option<u64> {
+    if in_use && !apps_locked {
+        None
+    } else {
+        dark_since
+    }
+}
+
 /// Whether a wake finds the device locked: by hand or at start, or dark at
 /// least `after`. None for `after` locks only by hand.
 fn lock_due(secure: bool, dark_since: Option<u64>, after: Option<u64>, now: u64) -> bool {
@@ -5326,6 +5521,35 @@ fn parse_volume(s: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_apps_lock_locks_once_over_the_app_or_at_once() {
+        assert_eq!(lock_asked(false, false, false, true), LockAsk::None);
+        assert_eq!(
+            lock_asked(true, true, false, true),
+            LockAsk::None,
+            "already locked"
+        );
+        assert_eq!(lock_asked(true, false, false, true), LockAsk::OverApp);
+        assert_eq!(lock_asked(true, false, false, false), LockAsk::Now);
+        // Dark, the TV used from a mouse: the commonest case.
+        assert_eq!(lock_asked(true, false, true, true), LockAsk::InDark);
+        assert_eq!(lock_asked(true, false, true, false), LockAsk::InDark);
+    }
+
+    #[test]
+    fn an_app_in_use_holds_the_lock_off_until_apps_are_locked() {
+        assert_eq!(lock_start(Some(100), false, false), Some(100));
+        assert_eq!(lock_start(Some(100), true, false), None);
+        assert!(!lock_due(
+            false,
+            lock_start(Some(0), true, false),
+            Some(1000),
+            99_999
+        ));
+        // Already locked in the dark: in use again can't undo it.
+        assert_eq!(lock_start(Some(100), true, true), Some(100));
+    }
 
     #[test]
     fn a_wake_locks_past_lock_after_only() {

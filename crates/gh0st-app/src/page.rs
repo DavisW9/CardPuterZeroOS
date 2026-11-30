@@ -141,6 +141,19 @@ pub trait Page {
         let _ = (level, cx);
     }
 
+    /// The device locked (true) or unlocked. Every page on the stack hears
+    /// it, in front or behind: an app that shows something past the panel,
+    /// as the Desktop's TV, hides it here. Needs a shell on link version 3.
+    fn locked(&mut self, locked: bool, cx: &mut Cx) {
+        let _ = (locked, cx);
+    }
+
+    /// The shell refused [`Cx::unlock_device`]: a wrong password, or too
+    /// many tries. `wait_ms` is how long before another try counts.
+    fn unlock_refused(&mut self, wait_ms: u64, cx: &mut Cx) {
+        let _ = (wait_ms, cx);
+    }
+
     /// The answer to [`Cx::pick`]: the paths picked, or None when the user
     /// gave up or no chooser was there.
     fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
@@ -312,6 +325,9 @@ pub(crate) enum Request {
     Links,
     Notify(String),
     KeepAwake(bool),
+    InUse(bool),
+    LockDevice,
+    UnlockDevice(Vec<u8>),
     Open(String),
     /// Step back to the app that opened this one, running on behind.
     Leave,
@@ -421,6 +437,10 @@ pub(crate) struct Shared {
     pub clip: crate::clipboard::Clip,
     /// Whose recent list: the home folder, or a test's own.
     pub home: PathBuf,
+    /// The loop's time at this call, and whether its minutes are the test
+    /// driver's own: for [`Cx::to_next_minute`].
+    pub now: u64,
+    pub own_minutes: bool,
 }
 
 impl Shared {
@@ -442,6 +462,8 @@ impl Shared {
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp")),
+            now: 0,
+            own_minutes: false,
         }
     }
 
@@ -538,6 +560,17 @@ impl Cx<'_> {
                 .requests
                 .iter()
                 .any(|r| matches!(r, Request::Ask(..)))
+    }
+
+    /// Milliseconds until the clock's next minute: the wall clock's on a
+    /// device, the test driver's own in tests. For a page that shows the
+    /// time: [`after`](Cx::after) this, and again from its timer.
+    pub fn to_next_minute(&self) -> u64 {
+        if self.s.own_minutes {
+            return 60_000 - self.s.now % 60_000;
+        }
+        let (_, at) = gh0st_core::rt::clock_text(true);
+        at.saturating_sub(gh0st_core::rt::now_ms()).max(1)
     }
 
     /// Fires [`Page::timer`] once, `ms` from now.
@@ -837,6 +870,31 @@ impl Cx<'_> {
     /// clock the user watches without typing. False lets it go dark again.
     pub fn keep_awake(&mut self, on: bool) {
         self.s.requests.push(Request::KeepAwake(on));
+    }
+
+    /// The user is at this app away from the panel, as on the Desktop's
+    /// TV: the device doesn't lock while this holds, in front or behind.
+    /// The panel may still go dark. The shell honours it for our own apps
+    /// only; false lets the lock count start again.
+    pub fn in_use(&mut self, on: bool) {
+        self.s.requests.push(Request::InUse(on));
+    }
+
+    /// Locks the device, as a long Tab does: the lock screen asks for the
+    /// password, and every linked app hears `lock`. The shell honours it
+    /// for our own apps only, as the Desktop's power menu on the TV.
+    pub fn lock_device(&mut self) {
+        self.s.requests.push(Request::LockDevice);
+    }
+
+    /// Unlocks the device with `password`, typed somewhere past the panel
+    /// (the Desktop's lock screen on the TV). The shell checks it as its
+    /// own lock screen does, tries and waits included: right, every app
+    /// hears `locked(false)`; wrong, this one hears
+    /// [`Page::unlock_refused`]. Our own apps only. The password is wiped
+    /// once sent.
+    pub fn unlock_device(&mut self, password: Vec<u8>) {
+        self.s.requests.push(Request::UnlockDevice(password));
     }
 
     /// False while the shell has another app, or itself, in front.

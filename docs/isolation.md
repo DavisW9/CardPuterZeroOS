@@ -64,6 +64,11 @@ reads those drop-ins at each launch (`sandbox::bridges`).
 - An app the user turned Isolation off for.
 - Files' root worker, while root mode is on: `gh0st-helper files-worker`
   starts it as root after the user's password (`files.md`, Root mode).
+- Desktop (`X-Gh0st-Sandbox=false`), and sway and swaybg under it. The
+  apps it opens on the TV run sandboxed, each in its own cgroup, with
+  only the Wayland socket from the runtime folder: not sway's IPC socket,
+  which runs any command (`desktop.md`). A device app on the TV gets a
+  virtual panel and keyboard bound over the device's own.
 
 The two automatic ones come from the app itself, so a hostile app can opt
 out. Settings > Apps shows why an app runs outside ("Built in" or "Runs as

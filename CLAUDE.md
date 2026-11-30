@@ -86,6 +86,24 @@ are in `docs/hardware-facts.md`.
   hold`, `src/link/usb.rs`). `src/engine.rs` turns keys into HID reports,
   `src/link/fake.rs` stands in for both links. `examples/mockups.rs` renders
   its screens into `mockups/keyboard`; `docs/keyboard.md` is its guide.
+- `crates/gh0st-desktop`: the HDMI desktop, its own package outside the
+  image, and Desktop, the SDK app on the panel that runs it. sway on card0
+  with the device's look: `src/sway.rs` writes sway's config from the
+  palette and speaks its IPC, `src/look.rs` the GTK, editor and foot
+  colours, `src/session.rs` runs sway, `src/app.rs` is the page (windows,
+  apps, keys and mouse on the TV), `src/bar.rs` the TV's top bar and its
+  menus and `src/topbar.rs` them live, `src/tree.rs` sway's tree through
+  `src/json.rs`, a small JSON reader, `src/panel.rs` a device app on a
+  `gh0st-vfb` virtual panel, `src/real.rs` its TV and `src/fake.rs` a fake
+  one. `examples/mockups.rs` renders its screens into `mockups/desktop`;
+  `docs/desktop.md` is its guide.
+- `crates/gh0st-wayland`: our Wayland client, as `gh0st-dbus` is for D-Bus.
+  The wire format with every length checked, one poll loop, and the wlroots
+  protocols the desktop uses: windows (list, focus, close), a virtual
+  keyboard and pointer, the display's power, the lock, idle, and surfaces
+  of our own (toplevels, layer-shell, the pointer over them).
+  `tests/fuzz.rs` mutates real events; `examples/windows.rs` drives a
+  running compositor.
 - `crates/gh0st`: one multi-call binary. The name it runs under picks the
   program. `gh0st update` is the update engine and `gh0st store` the
   Store's, both run as root by systemd. `gh0st audio` parks a paused
@@ -126,6 +144,8 @@ are in `docs/hardware-facts.md`.
   saving, colour, budgets and limits.
 - `docs/media.md`: Media, its views and keys, the formats, the helper and
   its messages, and the limits.
+- `docs/desktop.md`: the HDMI desktop, what runs, the look, keys, the apps
+  and their size.
 - `docs/panel-driver.md`: how a frame reaches the panel, how the driver times
   sends against the scan, the present ioctl that paces animations, and the
   overlays it lays over an app.
@@ -133,6 +153,8 @@ are in `docs/hardware-facts.md`.
   our `.desktop` entries. The `gh0st` package installs from here too.
 - `os/`: the image build. `os/build.sh` runs it in a container, `os/lock.json`
   pins every input, `os/packages/` holds our debs. How: `docs/image-build.md`.
+  `os/kernel/` holds our modules: the panel driver, `gh0st-power`, and
+  `gh0st-vfb`, the Desktop's virtual panels.
 - `scripts/deploy.sh`, `scripts/measure.sh`: install on a device, measure it.
 - `scripts/frames-hash.sh`: hash every mockup, to diff before and after a
   refactor that must not change a pixel.
@@ -177,6 +199,8 @@ are in `docs/hardware-facts.md`.
   preview), libwebpdemux (animated WebP) and libass (subtitles); all but
   libwebpdemux, and libavfilter, load only when a file needs them. Its
   picture, player and link code is the camera helper's, in `native/av`.
+  The desktop package, outside the image, brings sway, swaybg
+  and Xwayland, and light apps that share GTK 3: no daemons behind them.
 
 ## Build and test
 

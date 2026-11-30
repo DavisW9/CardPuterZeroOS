@@ -247,6 +247,12 @@ impl Driver {
         self
     }
 
+    /// The shell's `lock 1` or `lock 0`.
+    pub fn locked(&mut self, locked: bool) -> &mut Driver {
+        self.rt.locked(locked, self.now);
+        self
+    }
+
     pub fn low_memory(&mut self, level: u8) -> &mut Driver {
         self.rt.low_memory(level, self.now);
         self
@@ -302,6 +308,27 @@ impl Driver {
     }
 
     /// The app asked the shell to keep the screen on.
+    /// What the app's `inuse` says now.
+    /// How many times the page asked the device to lock.
+    pub fn lock_asks(&self) -> u32 {
+        self.rt.lock_asks
+    }
+
+    /// How many times the page asked the device to unlock.
+    pub fn unlock_asks(&self) -> u32 {
+        self.rt.unlock_asks
+    }
+
+    /// The shell refusing an unlock, `wait_ms` before the next try counts.
+    pub fn unlock_refused(&mut self, wait_ms: u64) -> &mut Driver {
+        self.rt.unlock_refused(wait_ms, self.now);
+        self
+    }
+
+    pub fn in_use(&self) -> bool {
+        self.rt.in_use
+    }
+
     pub fn awake(&self) -> bool {
         self.rt.awake
     }

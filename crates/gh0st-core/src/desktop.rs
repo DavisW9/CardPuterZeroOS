@@ -31,6 +31,9 @@ pub struct DesktopEntry {
     /// `X-Gh0st-Sandbox=false`: runs outside the sandbox. Honoured only
     /// for our own apps, which need the whole home or pkexec.
     pub no_sandbox: bool,
+    /// `X-Gh0st-Closable=false`: Esc held doesn't close the app. Honoured
+    /// only for our own apps: the Desktop app passes Esc on to the TV.
+    pub no_esc_close: bool,
 }
 
 /// At most this many `MimeType=` entries are kept.
@@ -130,6 +133,7 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
             "Sysplause" => e.sysplause = truthy(&v),
             "X-Gh0st-Background" => e.background = truthy(&v),
             "X-Gh0st-Sandbox" => e.no_sandbox = !truthy(&v),
+            "X-Gh0st-Closable" => e.no_esc_close = !truthy(&v),
             "MimeType" => {
                 e.mime_types = v
                     .split(';')
@@ -377,6 +381,17 @@ mod tests {
         assert_eq!(e.icon, "share/images/claw_100.png");
         assert!(!e.terminal);
         assert!(e.sysplause, "Sysplause defaults to true");
+    }
+
+    #[test]
+    fn closable_false_is_read() {
+        let e = parse("[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-Closable=false\n").unwrap();
+        assert!(e.no_esc_close);
+        assert!(
+            !parse("[Desktop Entry]\nName=A\nExec=/bin/a\n")
+                .unwrap()
+                .no_esc_close
+        );
     }
 
     #[test]

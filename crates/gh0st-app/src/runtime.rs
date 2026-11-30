@@ -240,6 +240,12 @@ pub(crate) struct Runtime {
     busy: Option<Busy>,
     /// The app asked to keep the screen on.
     pub awake: bool,
+    /// `inuse` as last sent.
+    pub in_use: bool,
+    /// How many times the page asked the device to lock: for tests.
+    pub lock_asks: u32,
+    /// And to unlock.
+    pub unlock_asks: u32,
     hold: Option<Hold>,
     /// A key whose hold has run: its repeats and release go nowhere, so
     /// they can't type into what the hold opened.
@@ -287,6 +293,9 @@ impl Runtime {
             toast: None,
             busy: None,
             awake: false,
+            in_use: false,
+            lock_asks: 0,
+            unlock_asks: 0,
             hold: None,
             spent: None,
             pressed: None,
@@ -301,6 +310,7 @@ impl Runtime {
     /// The test driver's virtual time: the clock ticks on its minutes.
     pub(crate) fn own_time(&mut self) {
         self.bar.own_minutes = true;
+        self.s.own_minutes = true;
     }
 
     /// Under `--sim` and in tests: no battery, as in the shell.
@@ -379,6 +389,20 @@ impl Runtime {
         }
     }
 
+    /// The device locked or unlocked: every page hears it.
+    /// The shell refused an unlock: every page hears it.
+    pub fn unlock_refused(&mut self, wait_ms: u64, now: u64) {
+        for i in (0..self.stack.len()).rev() {
+            self.call_quiet(i, now, |p, cx| p.unlock_refused(wait_ms, cx));
+        }
+    }
+
+    pub fn locked(&mut self, locked: bool, now: u64) {
+        for i in (0..self.stack.len()).rev() {
+            self.call_quiet(i, now, |p, cx| p.locked(locked, cx));
+        }
+    }
+
     /// Hands `files` to the page on top.
     pub fn opened(&mut self, files: Vec<PathBuf>, now: u64) {
         let top = self.stack.len().saturating_sub(1);
@@ -420,6 +444,7 @@ impl Runtime {
         let Some(page) = self.stack.get_mut(i) else {
             return;
         };
+        self.s.now = now;
         f(page.as_mut(), &mut Cx { s: &mut self.s });
         self.apply(i, now);
     }
@@ -540,6 +565,28 @@ impl Runtime {
                     }
                 }
                 Request::KeepAwake(_) => {}
+                Request::InUse(on) if on != self.in_use => {
+                    self.in_use = on;
+                    if let Some(l) = &self.link {
+                        l.send(&["inuse", if on { "1" } else { "0" }]);
+                    }
+                }
+                Request::InUse(_) => {}
+                Request::UnlockDevice(mut pw) => {
+                    self.unlock_asks += 1;
+                    if let Some(l) = &self.link {
+                        let field = gh0st_core::link::secret_field(&pw);
+                        l.send(&["unlock", &field]);
+                        field.into_bytes().fill(0);
+                    }
+                    pw.fill(0);
+                }
+                Request::LockDevice => {
+                    self.lock_asks += 1;
+                    if let Some(l) = &self.link {
+                        l.send(&["lock"]);
+                    }
+                }
                 Request::Open(name) => {
                     if let Some(l) = &self.link {
                         l.send(&["open", &name]);
