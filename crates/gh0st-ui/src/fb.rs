@@ -284,6 +284,11 @@ impl Framebuffer {
         self.overlay_ioctl(&arg)
     }
 
+    /// The driver took an overlay call: it lays overlays over every send.
+    pub fn holds_overlays(&self) -> bool {
+        self.can_overlay == Some(true)
+    }
+
     /// Takes a slot off. Asked once even before a set, so a shell that
     /// starts after a crash clears what it left.
     pub fn overlay_clear(&mut self, slot: u8) {

@@ -49,6 +49,11 @@ pub trait Display {
         let _ = (slot, area, px, mask);
         false
     }
+    /// The driver has held an overlay: what the shell lays over an app costs
+    /// no repaints.
+    fn holds_overlays(&self) -> bool {
+        false
+    }
     /// Takes slot `slot` off; the driver sends the app's own pixels again.
     fn overlay_clear(&mut self, slot: u8) {
         let _ = slot;
@@ -68,6 +73,10 @@ pub trait Display {
 }
 
 impl Display for Framebuffer {
+    fn holds_overlays(&self) -> bool {
+        Framebuffer::holds_overlays(self)
+    }
+
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize {
         Framebuffer::flush(self, c, area)
     }
@@ -162,6 +171,10 @@ impl Frames {
 }
 
 impl Display for Frames {
+    fn holds_overlays(&self) -> bool {
+        self.slots.is_some()
+    }
+
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize {
         // `c` may be a strip smaller than the panel (the ESC hint), drawn at
         // the top. Copy its rows into the full picture, as the panel would.

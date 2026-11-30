@@ -121,9 +121,12 @@ An entry without a field code opens no files.
 
 ## Shell link
 
-Each app has a socket to the shell, for the messages below. The shell draws
-no OS bars over an app: every app draws all 170 rows, its own top and
-bottom bars included. The SDK draws them for Rust apps (`sdk.md`). An app
+Each app has a socket to the shell, for the messages below. An app draws
+all 170 rows, its own action bar included. Where gh0st's panel driver
+holds overlays, the shell offers to draw the top bar (`hello 4 bar`): the
+app sends what the bar shows with `bar`, leaves its top rows blank, and
+keeps no clock or battery of its own. Elsewhere, and with no shell, the app
+draws the top bar too. The SDK does all of this for Rust apps (`sdk.md`). An app
 that never speaks on the link sees no change.
 
 ### Transport
@@ -155,7 +158,9 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `3` | The app speaks the link, at that version. Without it the shell treats the app as stock |
+| `hello` `4` | The app speaks the link, at that version. Without it the shell treats the app as stock |
+| `bar` `1` icon title context status tone tabs front | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. The shell lays the bar over rows 0 to 17 while the app is in front |
+| `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
 | `inuse` `1` or `0` | The user is at the app away from the panel (the Desktop's TV): the device doesn't lock while it holds, though the panel may go dark. Our own apps only; `0` starts the Lock after count again |
 | `lock` | Lock the device, as a long Tab does; with an app in front it parks first. Our own apps only: the Desktop's Lock on the TV |
@@ -172,7 +177,7 @@ Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `3` | The protocol version, sent first |
+| `hello` `4` [`bar`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar` |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |

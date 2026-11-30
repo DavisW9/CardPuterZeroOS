@@ -467,6 +467,22 @@ impl Driver {
         self
     }
 
+    /// The shell says `hello` with these words after the verb: `["4",
+    /// "bar"]` offers to draw the top bar.
+    pub fn shell_hello(&mut self, words: &[&str]) -> &mut Driver {
+        let mut m = vec!["hello".to_string()];
+        m.extend(words.iter().map(|w| w.to_string()));
+        self.rt.hello(&m);
+        self
+    }
+
+    /// The shell went away.
+    pub fn shell_gone(&mut self) -> &mut Driver {
+        self.shell = None;
+        self.rt.shell_gone(self.now);
+        self
+    }
+
     /// What the app said to the shell since the last call, a line each:
     /// `sound move`, `awake 1`.
     pub fn heard(&mut self) -> Vec<String> {

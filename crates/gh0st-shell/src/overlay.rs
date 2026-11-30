@@ -124,6 +124,12 @@ impl Overlay {
 
     /// Puts back what was underneath. A pixel the app changed since keeps
     /// the app's colour. Returns a canvas for reuse.
+    /// Lets go of a held overlay another has taken the slot from, leaving
+    /// the driver as it is. Returns the spare canvas.
+    pub fn forget(self) -> Canvas {
+        self.under
+    }
+
     pub fn hide(self, d: &mut dyn Display) -> Canvas {
         let Overlay {
             slot,

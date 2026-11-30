@@ -11,7 +11,10 @@ The SDK draws all of it, so an app follows it by using the SDK.
 Settings (`crates/gh0st-settings`) is built on this SDK, plus `gh0st-core`
 for the app list, pins and the backlight. Read it for a full app. Apps in other languages use the contract in `apps.md` directly.
 
-The SDK draws the OS bars inside the app.
+The SDK draws the OS bars inside the app. Under Gh0st, on its panel driver,
+the shell draws the top bar over the app instead, from what the page says
+it shows, so an idle app keeps no clock of its own. A page sees no
+difference.
 
 ## Hello
 

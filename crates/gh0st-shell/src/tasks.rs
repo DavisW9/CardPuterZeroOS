@@ -83,6 +83,9 @@ pub struct Task {
     /// It said `inuse 1`: the user is at it away from the panel, the
     /// Desktop's TV.
     pub in_use: bool,
+    /// The top bar the app asked the shell to draw (link `bar`), while its
+    /// page shows one.
+    pub bar: Option<gh0st_core::link::Bar>,
 }
 
 impl Task {
@@ -301,6 +304,7 @@ mod tests {
             closable: true,
             ours: false,
             in_use: false,
+            bar: None,
         }
     }
 

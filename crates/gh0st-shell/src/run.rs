@@ -372,6 +372,11 @@ struct Shell {
     esc_down: bool,
     /// Over an app: the ESC hint or the battery countdown.
     banner: Option<Overlay>,
+    /// Over an app that asked for it: its top bar, in the banner's slot.
+    /// The banner takes the slot while it shows.
+    app_bar: Option<Overlay>,
+    /// What `app_bar` shows, so a wake that changes nothing sends nothing.
+    app_bar_key: Option<BarKey>,
     /// What the banner says, so a wake that changes nothing sends nothing.
     banner_text: Option<(String, gh0st_ui::theme::Tone)>,
     banner_owner: Option<BannerOwner>,
@@ -566,6 +571,8 @@ impl Shell {
             esc: EscHold::default(),
             esc_down: false,
             banner: None,
+            app_bar: None,
+            app_bar_key: None,
             banner_text: None,
             banner_owner: None,
             tab_hold: TabHold::default(),
@@ -1955,6 +1962,7 @@ impl Shell {
     fn run(&mut self) -> i32 {
         let mut keys_buf = Vec::new();
         loop {
+            self.sync_app_bar();
             let app = self.app_front();
             // Not while an app is about to come back: it would flash. The
             // unlock's slide draws the app's own last frame, so it may.
@@ -1972,8 +1980,10 @@ impl Shell {
             let shell = !app && self.screen != Screen::Off;
             let deadline = rt::earliest([
                 self.root_go.iter().map(|g| g.until).min(),
-                shell.then_some(self.clock_at),
-                (shell && self.battery_dir.is_some()).then_some(self.battery_at),
+                // An app's bar of ours keeps the clock and battery too.
+                (shell || self.app_bar.is_some()).then_some(self.clock_at),
+                ((shell || self.app_bar.is_some()) && self.battery_dir.is_some())
+                    .then_some(self.battery_at),
                 // Over an app no shell key repeats, so no repeat wakeups.
                 (!app).then(|| self.kb.repeat_at()).flatten(),
                 self.toast.as_ref().map(|t| t.1),
@@ -2521,6 +2531,57 @@ impl Shell {
         if let Some(b) = self.banner.take() {
             self.spare = Some(b.hide(self.display.as_mut()));
         }
+    }
+
+    /// The front app's top bar, laid over it while its page shows one. The
+    /// banner takes the same rows; the bar comes back when it goes.
+    fn sync_app_bar(&mut self) {
+        let want = self.wanted_bar();
+        let Some(key) = want.filter(|_| self.banner.is_none()) else {
+            if let Some(o) = self.app_bar.take() {
+                // Under a banner the slot is the banner's now: leave it.
+                self.spare = Some(match self.banner {
+                    Some(_) => o.forget(),
+                    None => o.hide(self.display.as_mut()),
+                });
+            }
+            self.app_bar_key = None;
+            return;
+        };
+        if self.app_bar.is_some() && self.app_bar_key.as_ref() == Some(&key) {
+            return;
+        }
+        let t = self.t;
+        let paint = |c: &mut Canvas| {
+            paint_bar(c, &t, &key);
+            Rect::new(0, 0, t.m.width, t.m.bar_h)
+        };
+        match &mut self.app_bar {
+            Some(o) => o.update(self.display.as_mut(), paint),
+            None => {
+                let under = self.canvas_for_overlay();
+                let o = Overlay::show(self.display.as_mut(), overlay::BANNER, under, paint);
+                self.log_overlay("app bar", &o);
+                self.app_bar = Some(o);
+            }
+        }
+        self.app_bar_key = Some(key);
+    }
+
+    /// What the front app's bar should show now, if the shell draws one.
+    fn wanted_bar(&self) -> Option<BarKey> {
+        if matches!(self.screen, Screen::Off | Screen::Locked | Screen::Prompt) {
+            return None;
+        }
+        let bar = self.tasks.front()?.bar.clone()?;
+        Some(BarKey {
+            bar,
+            clock: self.clock.clone(),
+            battery: self.battery,
+            net: self.net,
+            bluetooth: self.bluetooth,
+            notices: self.notices.len().min(u8::MAX as usize) as u8,
+        })
     }
 
     fn log_overlay(&self, what: &str, o: &Overlay) {
@@ -3130,6 +3191,7 @@ impl Shell {
                         t.link_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
                     }
                     Some("toast") => toasts.extend(m.get(1).cloned()),
+                    Some("bar") => t.bar = link::Bar::parse(&m).flatten(),
                     // Only the app in front may bring another up.
                     Some("open") if front => open = m.get(1).cloned(),
                     Some("sound") if front => {
@@ -3770,6 +3832,10 @@ impl Shell {
         self.display.read_into(&mut shot);
         for o in [&self.banner, &self.popup].into_iter().flatten() {
             o.patch_under(&mut shot);
+        }
+        // The app's own bar is part of its picture, though the shell draws it.
+        if let (Some(_), Some(k)) = (&self.app_bar, &self.app_bar_key) {
+            paint_bar(&mut shot, &self.t, k);
         }
         shot
     }
@@ -4460,7 +4526,14 @@ impl Shell {
         // The app holds its own copy now.
         drop(app_end);
         if let Some(l) = &link {
-            l.send(&["hello", &link::VERSION.to_string()]);
+            let v = link::VERSION.to_string();
+            // The bar only where the driver holds it: elsewhere the app
+            // draws its own, and nothing repaints.
+            if self.display.holds_overlays() {
+                l.send(&["hello", &v, link::OFFERS_BAR]);
+            } else {
+                l.send(&["hello", &v]);
+            }
         }
         let pgid = match spawned {
             Ok(p) => p,
@@ -4528,6 +4601,7 @@ impl Shell {
             closable: !(app.ours && app.entry.no_esc_close),
             ours: app.ours,
             in_use: false,
+            bar: None,
         });
         self.esc = EscHold::default();
         self.toast = None;
@@ -5435,6 +5509,35 @@ fn asks_password(
         Some(_) => false,
     };
     real && on && has
+}
+
+/// An app's bar as the shell draws it, and the device's state beside it.
+#[derive(Clone, Debug, PartialEq)]
+struct BarKey {
+    bar: link::Bar,
+    clock: String,
+    battery: Option<Reading>,
+    net: Net,
+    bluetooth: bool,
+    notices: u8,
+}
+
+const TABS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// Draws an app's top bar into `c`, as its SDK would.
+fn paint_bar(c: &mut Canvas, t: &Theme, k: &BarKey) {
+    let b = &k.bar;
+    let tone = gh0st_ui::theme::Tone::from_name(&b.tone);
+    let mut status = status_of(&k.clock, k.battery, k.net, &[], None);
+    status.icon = &b.icon;
+    status.title = &b.title;
+    status.context = &b.context;
+    status.tabs = &TABS[..(b.tabs as usize).min(TABS.len())];
+    status.front_tab = b.front_tab as usize;
+    status.item = (!b.status.is_empty()).then_some((b.status.as_str(), tone));
+    status.bluetooth = k.bluetooth;
+    status.notices = k.notices;
+    widgets::status_bar(c, t, &status);
 }
 
 fn status_of<'a>(

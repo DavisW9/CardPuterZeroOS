@@ -58,12 +58,12 @@ the refresh. M5's driver answers `ENOTTY`, and gh0st falls back to a 20 ms timer
 ### Overlay ioctl
 
 `GH0ST_FBIO_OVERLAY` (`_IOW('F', 0xC1, struct gh0st_fb_overlay)`) hands the driver an image to lay
-over every send. The shell's banner and toasts go there, so an app drawing underneath never covers
+over every send. The shell's banner, an app's top bar and toasts go there, so an app drawing underneath never covers
 them, and the app's buffer never holds them.
 
 ```c
 struct gh0st_fb_overlay {
-    __u32 slot;		/* 0 banner, 1 popup */
+    __u32 slot;		/* 0 banner or an app's top bar, 1 popup */
     __u32 flags;		/* 0 */
     __u16 x, y, w, h;	/* w or h 0 clears the slot */
     __u64 pixels;		/* w*h RGB565, row by row */

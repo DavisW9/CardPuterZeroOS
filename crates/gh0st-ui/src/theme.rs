@@ -146,6 +146,26 @@ pub enum Tone {
 }
 
 impl Tone {
+    /// Its name on the shell link.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tone::Info => "info",
+            Tone::Ok => "ok",
+            Tone::Warning => "warning",
+            Tone::Critical => "critical",
+        }
+    }
+
+    /// The tone a name gives; Info for one it doesn't know.
+    pub fn from_name(name: &str) -> Tone {
+        match name {
+            "ok" => Tone::Ok,
+            "warning" => Tone::Warning,
+            "critical" => Tone::Critical,
+            _ => Tone::Info,
+        }
+    }
+
     /// The icon a toast or banner of this tone shows.
     pub fn icon(self) -> &'static str {
         match self {

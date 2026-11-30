@@ -126,7 +126,7 @@ fn main_loop(
         // The shell says hello first, as it starts the app: know its
         // version before a page can ask it for anything.
         if let Some(m) = l.wait_msg("hello", 0) {
-            rt_.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+            rt_.hello(&m);
         }
     }
 
@@ -250,9 +250,7 @@ fn main_loop(
                         rt_.dirty = true;
                         full = true;
                     }
-                    Some("hello") => {
-                        rt_.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
-                    }
+                    Some("hello") => rt_.hello(&m),
                     Some("action") => {
                         if let (Some(tag), Some(id)) = (m.get(1), m.get(2)) {
                             rt_.notice_action(tag, id, now);
@@ -280,7 +278,7 @@ fn main_loop(
             }
             // The shell is gone: run on alone rather than spin on its socket.
             if rt_.link.as_ref().is_some_and(|l| l.closed()) {
-                rt_.link = None;
+                rt_.shell_gone(now);
             }
         }
         if portal_at.is_some_and(|i| fds[i].revents != 0) {

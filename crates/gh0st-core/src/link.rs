@@ -11,8 +11,73 @@ use std::path::{Path, PathBuf};
 /// Where an app finds its end: the fd number, in its env.
 pub const ENV: &str = "GH0ST_SHELL_FD";
 /// The link's version, sent in `hello`. Version 1 peers read at most
-/// [`LEGACY_MAX`] bytes a message; version 3 hears `lock`.
-pub const VERSION: u32 = 3;
+/// [`LEGACY_MAX`] bytes a message; version 3 hears `lock`; version 4 has
+/// the shell draw an app's top bar ([`Bar`]).
+pub const VERSION: u32 = 4;
+
+/// What the shell's `hello` adds when it draws apps' top bars: only where
+/// the panel driver holds overlays, so the bar costs no repaints.
+pub const OFFERS_BAR: &str = "bar";
+
+/// An app's top bar as the `bar` message carries it: `bar 1 icon title
+/// context status tone tabs front`, or `bar 0` while the page shows none.
+/// The shell draws it over the app with the clock, battery and network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bar {
+    pub icon: String,
+    pub title: String,
+    pub context: String,
+    /// One word of the app's own, and its tone: `info`, `ok`, `warning`
+    /// or `critical`.
+    pub status: String,
+    pub tone: String,
+    /// Sessions numbered in the bar, and the one in front.
+    pub tabs: u8,
+    pub front_tab: u8,
+}
+
+impl Bar {
+    /// The message for `bar`, or for none shown.
+    pub fn message(bar: Option<&Bar>) -> Vec<String> {
+        let Some(b) = bar else {
+            return vec!["bar".into(), "0".into()];
+        };
+        let clean = |s: &str| s.replace(['\t', '\n'], " ");
+        vec![
+            "bar".into(),
+            "1".into(),
+            clean(&b.icon),
+            clean(&b.title),
+            clean(&b.context),
+            clean(&b.status),
+            clean(&b.tone),
+            b.tabs.to_string(),
+            b.front_tab.to_string(),
+        ]
+    }
+
+    /// The bar a `bar` message gives: `Some(None)` for none shown, `None`
+    /// if it isn't one.
+    pub fn parse(m: &[String]) -> Option<Option<Bar>> {
+        if m.first().map(String::as_str) != Some("bar") {
+            return None;
+        }
+        if m.get(1).map(String::as_str) != Some("1") {
+            return Some(None);
+        }
+        let f = |i: usize| m.get(i).cloned().unwrap_or_default();
+        let n = |i: usize| m.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+        Some(Some(Bar {
+            icon: f(2),
+            title: f(3),
+            context: f(4),
+            status: f(5),
+            tone: f(6),
+            tabs: n(7),
+            front_tab: n(8),
+        }))
+    }
+}
 /// The longest message a version 1 peer reads.
 pub const LEGACY_MAX: usize = 512;
 /// The longest message either side sends: a path and its verb fit. macOS
@@ -255,6 +320,25 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_survives_the_trip_and_tabs_in_a_title_do_not_split_it() {
+        let b = Bar {
+            icon: "folder".into(),
+            title: "My\tfiles".into(),
+            context: "~".into(),
+            status: "REC".into(),
+            tone: "critical".into(),
+            tabs: 2,
+            front_tab: 1,
+        };
+        let m = Bar::message(Some(&b));
+        let back = Bar::parse(&m).flatten().unwrap();
+        assert_eq!(back.title, "My files");
+        assert_eq!((back.icon, back.tabs, back.front_tab), (b.icon, 2, 1));
+        assert_eq!(Bar::parse(&Bar::message(None)), Some(None));
+        assert_eq!(Bar::parse(&["toast".into()]), None);
+    }
 
     #[test]
     fn messages_keep_their_bounds_and_fields() {

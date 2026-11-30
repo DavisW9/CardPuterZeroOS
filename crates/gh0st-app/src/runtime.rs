@@ -217,6 +217,11 @@ pub(crate) struct Runtime {
     pub link: Option<gh0st_core::link::Link>,
     /// The link version the shell's `hello` gave; 0 before it says.
     pub shell_v: u32,
+    /// The shell draws the top bar over the app: the app sends it what
+    /// to show and keeps no clock or battery of its own.
+    pub shell_bar: bool,
+    /// The `bar` message sent last, so an unchanged bar sends nothing.
+    bar_sent: Option<Vec<String>>,
     /// Files the app was started with, for [`Page::opened`] after start.
     pub files: Vec<PathBuf>,
     /// Every file a page asked to open, and in which app: what a test
@@ -289,6 +294,8 @@ impl Runtime {
             net_behind: false,
             link: None,
             shell_v: 0,
+            shell_bar: false,
+            bar_sent: None,
             files: Vec::new(),
             open_log: Vec::new(),
             left: false,
@@ -887,6 +894,33 @@ impl Runtime {
     fn tap(&mut self, code: u16, now: u64) {
         self.raw_key(code, 1, now);
         self.raw_key(code, 0, now);
+    }
+
+    /// The shell draws the top bar, as its `hello` offered.
+    fn shell_draws_bar(&self) -> bool {
+        self.shell_bar && self.link.is_some()
+    }
+
+    /// The shell said hello: its version, and whether it draws the bar.
+    pub fn hello(&mut self, m: &[String]) {
+        self.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+        let offered =
+            self.shell_v >= 4 && m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_BAR);
+        if offered != self.shell_bar {
+            self.shell_bar = offered;
+            self.bar_sent = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The shell is gone: the app draws its own bar from now on.
+    pub fn shell_gone(&mut self, now: u64) {
+        self.link = None;
+        if std::mem::take(&mut self.shell_bar) {
+            let h24 = self.h24();
+            self.bar.refresh(h24, now);
+            self.dirty = true;
+        }
     }
 
     /// What the frame on screen marked, for tests.
@@ -1602,7 +1636,7 @@ impl Runtime {
         }
         // Held: what only the screen needs waits until it is taken back.
         let draws = !self.s.held;
-        let top = draws && self.top_bars().top;
+        let top = draws && self.top_bars().top && !self.shell_draws_bar();
         let clock = top.then_some(self.bar.clock_at);
         let battery = (top && self.bar.battery_dir.is_some()).then_some(self.bar.battery_at);
         rt::earliest(self.timers.iter().map(|t| Some(t.at)).chain([
@@ -1653,7 +1687,7 @@ impl Runtime {
             self.toast = None;
             self.dirty = true;
         }
-        if !self.paused && self.top_bars().top {
+        if !self.paused && self.top_bars().top && !self.shell_draws_bar() {
             if now >= self.bar.clock_at {
                 let h24 = self.h24();
                 self.bar.refresh(h24, now);
@@ -1739,6 +1773,7 @@ impl Runtime {
         self.canvas.set_clip(full);
         let top = self.stack.len() - 1;
         let root = &self.stack[0];
+        let shell_bar = self.shell_bar && self.link.is_some();
         if bars.top {
             let icon = match page.icon() {
                 "" => root.icon(),
@@ -1750,22 +1785,41 @@ impl Runtime {
                 None => "",
             };
             let (n, front) = page.tabs();
-            let s = Status {
-                dock: &[],
-                front: None,
-                icon,
-                title: page.title(),
-                context,
-                tabs: &TABS[..n.min(TABS.len())],
-                front_tab: front,
-                item: page.status(),
-                clock: &self.bar.clock,
-                battery: self.bar.battery,
-                net: self.bar.net,
-                bluetooth: self.bar.bluetooth,
-                notices: 0,
-            };
-            widgets::status_bar(&mut self.canvas, &t, &s);
+            if shell_bar {
+                // The shell lays its bar over these rows.
+                self.canvas
+                    .fill(Rect::new(0, 0, t.m.width, t.m.bar_h), t.c.bg);
+                let (status, tone) = page.status().unwrap_or(("", Tone::Info));
+                let bar = gh0st_core::link::Bar {
+                    icon: icon.to_string(),
+                    title: page.title().to_string(),
+                    context: context.to_string(),
+                    status: status.to_string(),
+                    tone: tone.name().to_string(),
+                    tabs: n.min(TABS.len()) as u8,
+                    front_tab: front.min(u8::MAX as usize) as u8,
+                };
+                send_bar(&self.link, &mut self.bar_sent, Some(&bar));
+            } else {
+                let s = Status {
+                    dock: &[],
+                    front: None,
+                    icon,
+                    title: page.title(),
+                    context,
+                    tabs: &TABS[..n.min(TABS.len())],
+                    front_tab: front,
+                    item: page.status(),
+                    clock: &self.bar.clock,
+                    battery: self.bar.battery,
+                    net: self.bar.net,
+                    bluetooth: self.bar.bluetooth,
+                    notices: 0,
+                };
+                widgets::status_bar(&mut self.canvas, &t, &s);
+            }
+        } else if shell_bar {
+            send_bar(&self.link, &mut self.bar_sent, None);
         }
         let none = widgets::Chip::default();
         let menu = |look| widgets::Chip {
@@ -1949,6 +2003,23 @@ fn draw_detail(c: &mut Canvas, t: &Theme, r: Rect, lines: &[(&str, String)]) {
         widgets::readout(c, t, line, label, value);
         y += t.m.line_h;
     }
+}
+
+/// Tells the shell what the top bar shows, if that changed.
+fn send_bar(
+    link: &Option<gh0st_core::link::Link>,
+    sent: &mut Option<Vec<String>>,
+    bar: Option<&gh0st_core::link::Bar>,
+) {
+    let m = gh0st_core::link::Bar::message(bar);
+    if sent.as_ref() == Some(&m) {
+        return;
+    }
+    if let Some(l) = link {
+        let fields: Vec<&str> = m.iter().map(String::as_str).collect();
+        l.send(&fields);
+    }
+    *sent = Some(m);
 }
 
 /// Marks the slot of each chip in the bar, its whole key's width, as that
