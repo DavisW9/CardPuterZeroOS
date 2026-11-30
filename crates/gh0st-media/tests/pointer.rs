@@ -89,3 +89,56 @@ fn a_bigger_screen_shows_more_tiles_each_with_its_picture() {
     assert!(shown.iter().any(|c| c.1 == 119), "the last tile shows");
     assert!(d.lint().is_empty(), "{:?}", d.lint());
 }
+
+/// The grid's selection, as its last frame marked it.
+fn selected(d: &mut Driver) -> Option<usize> {
+    d.hits().into_iter().find_map(|(_, t)| match t {
+        Target::Cell { at, .. } => Some(at),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_press_on_either_half_of_a_picture_steps_through_the_folder() {
+    let h = home("halves", 4);
+    let mut d = Driver::new(Media::with(Source::Fake, h.clone(), None));
+    d.pump(300);
+    d.frame();
+    step(&mut d, "x\nenter\nc\nenter");
+    let b = d.frame().bounds();
+    let (w, mid) = (b.w, b.h / 2);
+    d.click(w * 3 / 4, mid).pump(300);
+    step(&mut d, "esc");
+    assert_eq!(selected(&mut d), Some(2), "the right half is the next");
+    step(&mut d, "enter");
+    d.click(w / 4, mid).pump(300);
+    d.click(w / 4, mid).pump(300);
+    step(&mut d, "esc");
+    assert_eq!(selected(&mut d), Some(0), "the left half the one before");
+}
+
+#[test]
+fn a_press_on_the_seek_bar_goes_to_that_place() {
+    let h = home("seek", 0);
+    let film = h.join("Pictures/walk.mp4");
+    std::fs::write(&film, b"x").unwrap();
+    let mut d = Driver::new(Media::with(Source::Fake, h, Some(film)));
+    d.pump(300);
+    d.frame();
+    step(&mut d, "enter");
+    let bar = d
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the bar takes a pointer");
+    let accent = MINT.accent;
+    let (x, y) = (bar.x + bar.w * 3 / 4, bar.y + bar.h / 2);
+    assert_ne!(
+        d.frame().get(x, y),
+        accent,
+        "early on, the line is not done there"
+    );
+    d.click(bar.x + bar.w * 4 / 5, y).pump(100);
+    assert_eq!(d.frame().get(x, y), accent, "it went four fifths in");
+}

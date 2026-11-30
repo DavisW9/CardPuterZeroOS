@@ -564,6 +564,15 @@ impl<'a> Ui<'a> {
         self.y = rest.bottom();
     }
 
+    /// A picture on the whole screen with its marks, as [`Viewer`]
+    /// gives them. For a page whose bars leave it the whole screen.
+    ///
+    /// [`Viewer`]: crate::media::Viewer
+    pub fn viewer(&mut self, v: &crate::media::Viewer) {
+        v.draw(self);
+        self.y = self.area.bottom();
+    }
+
     /// A QR code for a phone camera on the left, as large as the rest
     /// allows, and labelled values beside it for when there is no camera.
     pub fn qr(&mut self, text: &str, lines: &[(&str, &str)]) {

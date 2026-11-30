@@ -16,9 +16,9 @@ use crate::mpris;
 use crate::proto::{Cmd, Event, Fail, Flags, Info, Kind, PlayState, Tags};
 use crate::resume::Resume;
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF};
-use gh0st_app::gfx::{Canvas, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, Thumb, plate, plate_text};
+use gh0st_app::gfx::theme::Metrics;
+use gh0st_app::gfx::{Rect, widgets};
+use gh0st_app::media::{self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer};
 use gh0st_app::prelude::*;
 use gh0st_app::watch::{Changes, DirWatch};
 use gh0st_app::{Pick, PickSpec, Post};
@@ -62,6 +62,8 @@ const QUEUE: u32 = 25;
 const SLIDES: u32 = 26;
 const OPEN_FILE: u32 = 27;
 const CHOOSE_FOLDER: u32 = 28;
+/// A pointer press on the seek bar, as `Target::Raw`.
+const SEEK: u32 = 29;
 
 /// How far the arrows and 5 and 7 move a video.
 const SEEK_MS: u64 = 10_000;
@@ -777,6 +779,19 @@ impl Media {
         };
         b.pos_ms = if b.dur_ms > 0 { to.min(b.dur_ms) } else { to };
         let at = b.pos_ms;
+        self.send(&Cmd::Seek(at));
+    }
+
+    /// Goes to `frac` of the way through, where a pointer pressed the bar.
+    fn seek_to(&mut self, frac: f32) {
+        let Some(p) = &mut self.play else {
+            return;
+        };
+        if p.bar.dur_ms == 0 {
+            return;
+        }
+        p.bar.pos_ms = (p.bar.dur_ms as f32 * frac) as u64;
+        let at = p.bar.pos_ms;
         self.send(&Cmd::Seek(at));
     }
 
@@ -1496,108 +1511,55 @@ impl Media {
         });
     }
 
-    /// Over a picture on the whole screen: where it is in the folder, its
-    /// details, and a word when it failed.
-    fn draw_marks(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        let m = t.m.margin;
-        let y = t.m.margin_v;
+    /// A picture or a video on the whole screen: where it is in the
+    /// folder, its details, a word when it failed, and a video's marks.
+    fn draw_full(&self, ui: &mut Ui) {
         let Some(e) = self.entry() else {
+            ui.viewer(&Viewer::new(&self.full));
             return;
         };
+        let mut lines = Vec::new();
+        if self.show_info {
+            lines = vec![e.name.clone(), media::date(e.when), files::size(e.bytes)];
+            if let Some(i) = self.infos.get(&e.path) {
+                if i.w > 0 {
+                    lines.push(format!("{}\u{d7}{}", i.w, i.h));
+                }
+                let codecs: Vec<&str> = [i.vcodec.as_str(), i.acodec.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !codecs.is_empty() {
+                    lines.push(codecs.join(", "));
+                }
+                if i.dur_ms > 0 {
+                    lines.push(media::clock(i.dur_ms));
+                }
+            }
+        }
+        let mut v = Viewer::new(&self.full)
+            .place(&self.context)
+            .details(&lines)
+            .zoom(&self.pv)
+            .halves(Target::Command(LEFT), Target::Command(RIGHT));
         if let Some(f) = self.fails.get(&e.path) {
-            let s = IconSize::Large as i32;
-            icon::draw(
-                c,
-                "triangle-alert",
-                IconSize::Large,
-                (t.m.width - s) / 2,
-                t.m.height / 2 - s - 4,
-                ON_PICTURE,
-            );
-            widgets::text_centre(
-                c,
-                t.f.small,
-                Rect::new(0, t.m.height / 2 + 2, t.m.width, t.m.line_h),
-                f.says(),
-                ON_PICTURE,
-            );
-        } else if self.full.is_empty() {
-            widgets::text_centre(c, t.f.small, screen, "\u{2026}", ON_PICTURE);
+            v = v.failed(f.says());
         }
-        let r = plate_text(c, t, m, y, &self.context, ON_PICTURE);
-        self.pv.draw_marks(c, t, y);
-        if !self.show_info {
-            return;
-        }
-        let l = gh0st_app::rt::local_at(e.when);
-        let mut lines = vec![
-            e.name.clone(),
-            format!(
-                "{} {} {}, {:02}:{:02}",
-                l.day,
-                gh0st_app::rt::month_short(l.month),
-                l.year,
-                l.hour,
-                l.minute
-            ),
-            files::size(e.bytes),
-        ];
-        if let Some(i) = self.infos.get(&e.path) {
-            if i.w > 0 {
-                lines.push(format!("{}\u{d7}{}", i.w, i.h));
+        if self.view == View::Player && !self.is_anim(&e.path) {
+            let mark = match self.play.as_ref().map(|p| p.state) {
+                Some(PlayState::Playing) => None,
+                Some(PlayState::Paused) => Some("pause"),
+                Some(PlayState::Done) => Some("rotate-cw"),
+                None => Some("play"),
+            };
+            if let Some(name) = mark.filter(|_| !self.show_info) {
+                v = v.mark(name, Target::Command(PLAY));
             }
-            let codecs: Vec<&str> = [i.vcodec.as_str(), i.acodec.as_str()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !codecs.is_empty() {
-                lines.push(codecs.join(", "));
-            }
-            if i.dur_ms > 0 {
-                lines.push(gh0st_app::media::clock(i.dur_ms));
+            if let Some(p) = &self.play {
+                v = v.seek(p.bar, SEEK);
             }
         }
-        let mut y = r.bottom() + 4;
-        for line in lines {
-            let pr = plate_text(c, t, m, y, &line, ON_PICTURE);
-            y = pr.bottom() + 2;
-        }
-    }
-
-    fn draw_full(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        c.fill(screen, PANEL_OFF);
-        self.full.draw(c, screen);
-        self.draw_marks(c, t);
-        if self.view != View::Player {
-            return;
-        }
-        let mark = match self.play.as_ref().map(|p| p.state) {
-            Some(PlayState::Playing) => None,
-            Some(PlayState::Paused) => Some("pause"),
-            Some(PlayState::Done) => Some("rotate-cw"),
-            None => Some("play"),
-        };
-        let anim = self
-            .entry()
-            .and_then(|e| self.infos.get(&e.path))
-            .is_some_and(|i| i.kind == Kind::Anim);
-        if let Some(name) = mark.filter(|_| !anim && !self.show_info) {
-            let sz = IconSize::Large as i32;
-            let pad = t.m.plate_pad;
-            let cr = Rect::new(
-                (t.m.width - sz) / 2 - pad,
-                (t.m.height - sz) / 2 - pad,
-                sz + 2 * pad,
-                sz + 2 * pad,
-            );
-            plate(c, cr);
-            icon::draw(c, name, IconSize::Large, cr.x + pad, cr.y + pad, ON_PICTURE);
-        }
-        if let Some(p) = self.play.as_ref().filter(|_| !anim) {
-            p.bar.draw_over(c, t);
-        }
+        ui.viewer(&v);
     }
 
     fn draw_music(&self, ui: &mut Ui) {
@@ -1704,6 +1666,9 @@ impl Media {
         if let Some(p) = &self.play {
             let bar = Rect::new(x, cover.bottom() - t.m.track_h - line - 2, w, line);
             p.bar.draw_in(c, &t, bar);
+            if p.bar.dur_ms > 0 {
+                ui.hit(p.bar.spot_in(&t, bar), Target::Raw(SEEK));
+            }
         }
     }
 }
@@ -2090,6 +2055,14 @@ impl Page for Media {
         }
     }
 
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if e.kind != PointerKind::Press || e.target != Some(Target::Raw(SEEK)) {
+            return false;
+        }
+        self.seek_to(e.fraction());
+        true
+    }
+
     fn commands(&self, c: &mut Commands) {
         let arrows = |c: &mut Commands, l: &'static str, r: &'static str| {
             c.add(Command::action(LEFT, l).keys("z").keys_only().repeats());
@@ -2312,7 +2285,6 @@ impl Page for Media {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
         if self.missing && self.view != View::Start {
             let why = if self.crashes > RESTARTS {
                 "The media helper keeps stopping"
@@ -2325,7 +2297,7 @@ impl Page for Media {
         match self.view {
             View::Start => self.draw_start(ui),
             View::Grid => self.draw_grid(ui),
-            View::Viewer | View::Player => self.draw_full(ui.canvas(), &t),
+            View::Viewer | View::Player => self.draw_full(ui),
             View::Music => self.draw_music(ui),
         }
     }

@@ -11,10 +11,14 @@
 //! - [`plate_text`]: words over a picture, on a dark plate.
 //! - [`Thumb`]: a tile of [`Ui::pictures`](crate::Ui::pictures), a grid
 //!   of pictures.
+//! - [`Viewer`]: a picture on the whole screen, with its marks, as
+//!   [`Ui::viewer`](crate::Ui::viewer) draws it.
 
 use crate::frames::Ring;
+use crate::hit::Target;
+use crate::ui::Ui;
 use gh0st_ui::icon::{self, IconSize};
-use gh0st_ui::theme::{ON_PICTURE, PICTURE_PLATE};
+use gh0st_ui::theme::{ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
 use gh0st_ui::{Canvas, Color, Rect, Theme, widgets};
 use std::collections::VecDeque;
 
@@ -172,6 +176,194 @@ impl<'a> Thumb<'a> {
     }
 }
 
+/// A picture on the whole screen, as [`Ui::viewer`](crate::Ui::viewer)
+/// draws it: on the panel's black, where it is in its folder top left,
+/// its details under that, the zoom's map top right, a play mark in the
+/// middle and a video's seek bar at the foot. A pointer press on either
+/// half, on the mark or on the bar does what the page gave each.
+///
+/// ```
+/// use gh0st_app::media::{Picture, SeekBar, Viewer};
+/// use gh0st_app::prelude::*;
+///
+/// const PREV: u32 = 1;
+/// const NEXT: u32 = 2;
+/// const PLAY: u32 = 3;
+/// const SEEK: u32 = 4;
+///
+/// let frame = Picture::default();
+/// let lines = ["22 Nov 2026, 10:15".to_string()];
+/// let v = Viewer::new(&frame)
+///     .place("3 of 14")
+///     .details(&lines)
+///     .mark("play", Target::Command(PLAY))
+///     .seek(SeekBar::default(), SEEK)
+///     .halves(Target::Command(PREV), Target::Command(NEXT));
+/// # let _ = v;
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Viewer<'a> {
+    picture: &'a Picture,
+    place: &'a str,
+    details: &'a [String],
+    zoom: Option<&'a PictureView>,
+    failed: Option<&'a str>,
+    mark: Option<(&'a str, Target)>,
+    seek: Option<(SeekBar, u32)>,
+    halves: Option<(Target, Target)>,
+}
+
+impl<'a> Viewer<'a> {
+    /// The picture, fitted to the screen as the helper drew it. While it
+    /// is empty, an ellipsis says it is on its way.
+    pub fn new(picture: &'a Picture) -> Viewer<'a> {
+        Viewer {
+            picture,
+            place: "",
+            details: &[],
+            zoom: None,
+            failed: None,
+            mark: None,
+            seek: None,
+            halves: None,
+        }
+    }
+
+    /// Where it is in its folder, on a plate top left: "3 of 14".
+    pub fn place(self, s: &'a str) -> Viewer<'a> {
+        Viewer { place: s, ..self }
+    }
+
+    /// Lines on plates under the place: a date, a size.
+    pub fn details(self, lines: &'a [String]) -> Viewer<'a> {
+        Viewer {
+            details: lines,
+            ..self
+        }
+    }
+
+    /// The zoom's word and its map, top right, once zoomed.
+    pub fn zoom(self, v: &'a PictureView) -> Viewer<'a> {
+        Viewer {
+            zoom: Some(v),
+            ..self
+        }
+    }
+
+    /// It could not be drawn: a warning and `why` in the middle.
+    pub fn failed(self, why: &'a str) -> Viewer<'a> {
+        Viewer {
+            failed: Some(why),
+            ..self
+        }
+    }
+
+    /// An icon on a plate in the middle, as a paused video's; a pointer
+    /// press on it is `target`.
+    pub fn mark(self, icon: &'a str, target: Target) -> Viewer<'a> {
+        Viewer {
+            mark: Some((icon, target)),
+            ..self
+        }
+    }
+
+    /// A video's time top right and its line over the buttons. A pointer
+    /// press on the line comes to [`Page::pointer`](crate::Page::pointer)
+    /// as `Target::Raw(id)`, and [`Pointer::fraction`](crate::Pointer::fraction)
+    /// is the place in the video to go to.
+    pub fn seek(self, bar: SeekBar, id: u32) -> Viewer<'a> {
+        Viewer {
+            seek: Some((bar, id)),
+            ..self
+        }
+    }
+
+    /// What a pointer press on the left half and on the right half is:
+    /// the commands Left and Right run, as the previous and next picture.
+    pub fn halves(self, prev: Target, next: Target) -> Viewer<'a> {
+        Viewer {
+            halves: Some((prev, next)),
+            ..self
+        }
+    }
+
+    pub(crate) fn draw(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let a = ui.area();
+        // First, so the mark, the bar and the chips are over them.
+        if let Some((prev, next)) = self.halves {
+            let half = a.w / 2;
+            ui.hit(Rect::new(a.x, a.y, half, a.h), prev);
+            ui.hit(Rect::new(a.x + half, a.y, a.w - half, a.h), next);
+        }
+        let c = ui.canvas();
+        c.fill(a, PANEL_OFF);
+        self.picture.draw(c, a);
+        if let Some(why) = self.failed {
+            let s = IconSize::Large as i32;
+            let mid = a.y + a.h / 2;
+            let gap = t.m.block_gap / 2;
+            let x = a.x + (a.w - s) / 2;
+            icon::draw(
+                c,
+                "triangle-alert",
+                IconSize::Large,
+                x,
+                mid - gap - s,
+                ON_PICTURE,
+            );
+            let words = Rect::new(a.x, mid + gap, a.w, t.m.line_h);
+            widgets::text_centre(c, t.f.small, words, why, ON_PICTURE);
+        } else if self.picture.is_empty() {
+            widgets::text_centre(c, t.f.small, a, "\u{2026}", ON_PICTURE);
+        }
+        let x = a.x + t.m.margin;
+        let top = a.y + t.m.margin_v;
+        let mut y = top;
+        if !self.place.is_empty() {
+            let r = plate_text(c, &t, x, top, self.place, ON_PICTURE);
+            y = r.bottom() + t.m.plate_gap;
+        }
+        if let Some(v) = self.zoom {
+            v.draw_marks(c, &t, top);
+        }
+        if !self.details.is_empty() {
+            y += t.m.plate_gap;
+        }
+        for line in self.details {
+            y = plate_text(c, &t, x, y, line, ON_PICTURE).bottom() + t.m.plate_gap;
+        }
+        if let Some((name, target)) = self.mark {
+            let s = IconSize::Large as i32;
+            let pad = t.m.plate_pad;
+            let side = s + 2 * pad;
+            let r = Rect::new(a.x + (a.w - side) / 2, a.y + (a.h - side) / 2, side, side);
+            plate(c, r);
+            icon::draw(c, name, IconSize::Large, r.x + pad, r.y + pad, ON_PICTURE);
+            ui.hit(r, target);
+        }
+        if let Some((bar, id)) = self.seek {
+            bar.draw_over(ui.canvas(), &t);
+            if bar.dur_ms > 0 {
+                ui.hit(bar.spot(&t, bar.track_over(&t)), Target::Raw(id));
+            }
+        }
+    }
+}
+
+/// A file's time as a picture's details give it: 22 Nov 2026, 10:15.
+pub fn date(secs: i64) -> String {
+    let l = crate::rt::local_at(secs);
+    format!(
+        "{} {} {}, {:02}:{:02}",
+        l.day,
+        crate::rt::month_short(l.month),
+        l.year,
+        l.hour,
+        l.minute
+    )
+}
+
 /// A dark plate under marks drawn over a picture.
 pub fn plate(c: &mut Canvas, r: Rect) {
     c.fill_alpha(r, PICTURE_PLATE, 150);
@@ -252,6 +444,27 @@ impl SeekBar {
         }
     }
 
+    /// The line over a full-screen picture: just above the buttons.
+    fn track_over(&self, t: &Theme) -> Rect {
+        let m = t.m.margin;
+        let foot = t.m.height - t.m.hint_h;
+        Rect::new(m, foot - t.m.track_lift, t.m.width - 2 * m, t.m.track_h)
+    }
+
+    /// Where a pointer press seeks, around `track`: as wide, and taller
+    /// by its lift each way.
+    fn spot(&self, t: &Theme, track: Rect) -> Rect {
+        let lift = t.m.track_lift;
+        Rect::new(track.x, track.y - lift, track.w, track.h + 2 * lift)
+    }
+
+    /// Where a pointer press on the bar [`draw_in`](SeekBar::draw_in)
+    /// drew in `r` lands: [`Pointer::fraction`](crate::Pointer::fraction)
+    /// over it is the place to go to.
+    pub fn spot_in(&self, t: &Theme, r: Rect) -> Rect {
+        self.spot(t, Rect::new(r.x, r.y, r.w, t.m.track_h))
+    }
+
     /// Over a full-screen picture: the time top right, the line just above
     /// the buttons.
     pub fn draw_over(&self, c: &mut Canvas, t: &Theme) {
@@ -260,9 +473,7 @@ impl SeekBar {
         if self.dur_ms == 0 {
             return;
         }
-        let foot = t.m.height - t.m.hint_h;
-        let track = Rect::new(m, foot - t.m.track_lift, t.m.width - 2 * m, t.m.track_h);
-        self.line(c, t, track, PICTURE_PLATE, 150);
+        self.line(c, t, self.track_over(t), PICTURE_PLATE, 150);
     }
 
     /// On a page, across `r`: the line, then the time under its left end

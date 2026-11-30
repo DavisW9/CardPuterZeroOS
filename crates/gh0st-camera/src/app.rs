@@ -12,7 +12,9 @@ use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
 use gh0st_app::gfx::icon::{self, IconSize};
 use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
 use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, Thumb, clock, plate, plate_text};
+use gh0st_app::media::{
+    self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer, clock, plate, plate_text,
+};
 use gh0st_app::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -66,6 +68,8 @@ const MIC_SOURCE: u32 = 27;
 const DELETE: u32 = 28;
 const SOUNDS: u32 = 29;
 const LOOK: u32 = 30;
+/// A pointer press on a video's seek bar, as `Target::Raw`.
+const SEEK: u32 = 31;
 
 /// How long recording waits for its start sound, so the film doesn't catch
 /// it: the shell's sound player takes up to 190 ms to open, and the beep
@@ -792,6 +796,19 @@ impl Camera {
         self.send(Cmd::PlaySeek(at));
     }
 
+    /// Goes to `frac` of the way through, where a pointer pressed the bar.
+    fn seek_to(&mut self, frac: f32) {
+        let Some(p) = &mut self.play else {
+            return;
+        };
+        if p.dur_ms == 0 {
+            return;
+        }
+        p.pos_ms = (p.dur_ms as f32 * frac) as u64;
+        let at = p.pos_ms;
+        self.send(Cmd::PlaySeek(at));
+    }
+
     /// Ends playing; the sound stream closes with it.
     fn stop_play(&mut self) {
         if self.play.take().is_some() {
@@ -1263,19 +1280,23 @@ impl Camera {
         });
     }
 
-    fn draw_full(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        c.fill(screen, PANEL_OFF);
-        self.full_pic.draw(c, screen);
+    fn draw_full(&self, ui: &mut Ui) {
         let Some(s) = self.shots.get(self.tiles.at()) else {
+            ui.viewer(&Viewer::new(&self.full_pic));
             return;
         };
-        if self.full_pic.is_empty() {
-            widgets::text_centre(c, t.f.small, screen, "\u{2026}", ON_PICTURE);
+        let mut lines = Vec::new();
+        if self.info {
+            lines = vec![media::date(s.when), files::size(s.bytes)];
+            if let Some((w, h)) = self.full.size() {
+                lines.push(format!("{w}\u{d7}{h}"));
+            }
         }
-        let m = t.m.margin;
-        let y = t.m.margin_v;
-        let r = plate_text(c, t, m, y, &self.context, ON_PICTURE);
+        let mut v = Viewer::new(&self.full_pic)
+            .place(&self.context)
+            .details(&lines)
+            .zoom(&self.full)
+            .halves(Target::Command(PREV), Target::Command(NEXT));
         if s.kind == Kind::Video {
             let mark = match self.play.as_ref().map(|p| p.state) {
                 Some(Playing::Playing) => None,
@@ -1284,48 +1305,18 @@ impl Camera {
                 None => Some("play"),
             };
             if let Some(name) = mark {
-                let sz = IconSize::Large as i32;
-                let cr = Rect::new(
-                    (t.m.width - sz) / 2 - 6,
-                    (t.m.height - sz) / 2 - 6,
-                    sz + 12,
-                    sz + 12,
-                );
-                plate(c, cr);
-                icon::draw(c, name, IconSize::Large, cr.x + 6, cr.y + 6, ON_PICTURE);
+                v = v.mark(name, Target::Command(PLAY));
             }
             if let Some(p) = &self.play {
-                SeekBar {
+                let bar = SeekBar {
                     pos_ms: p.pos_ms,
                     dur_ms: p.dur_ms,
                     repeat: None,
-                }
-                .draw_over(c, t);
+                };
+                v = v.seek(bar, SEEK);
             }
         }
-        self.full.draw_marks(c, t, y);
-        if self.info {
-            let l = gh0st_app::rt::local_at(s.when);
-            let mut lines = vec![
-                format!(
-                    "{} {} {}, {:02}:{:02}",
-                    l.day,
-                    gh0st_app::rt::month_short(l.month),
-                    l.year,
-                    l.hour,
-                    l.minute
-                ),
-                files::size(s.bytes),
-            ];
-            if let Some((w, h)) = self.full.size() {
-                lines.push(format!("{w}\u{d7}{h}"));
-            }
-            let mut y = r.bottom() + 4;
-            for line in lines {
-                let pr = plate_text(c, t, m, y, &line, ON_PICTURE);
-                y = pr.bottom() + 2;
-            }
-        }
+        ui.viewer(&v);
     }
 }
 
@@ -1558,6 +1549,14 @@ impl Page for Camera {
         if key == Key::Soft(6) && self.view != View::Finder && !self.on_video() {
             self.delete(cx);
         }
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if e.kind != PointerKind::Press || e.target != Some(Target::Raw(SEEK)) {
+            return false;
+        }
+        self.seek_to(e.fraction());
+        true
     }
 
     fn commands(&self, c: &mut Commands) {
@@ -1846,7 +1845,7 @@ impl Page for Camera {
         match self.view {
             View::Finder => self.draw_finder(ui.canvas(), &t),
             View::Gallery => self.draw_gallery(ui),
-            View::Full => self.draw_full(ui.canvas(), &t),
+            View::Full => self.draw_full(ui),
         }
     }
 }

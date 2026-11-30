@@ -320,6 +320,9 @@ pub struct Metrics {
     pub thumb_badge_py: i32,
     /// Words over a picture sit on a dark plate this far around them.
     pub plate_pad: i32,
+    /// Between plates stacked down a picture: a picture's details. They
+    /// sit twice as far under where it is in its folder.
+    pub plate_gap: i32,
     /// Where a zoomed picture's view is: a map at most this big.
     pub map_w: i32,
     pub map_h: i32,
@@ -1265,6 +1268,7 @@ pub const CARDPUTER: Metrics = Metrics {
     thumb_badge_px: 2,
     thumb_badge_py: 1,
     plate_pad: 5,
+    plate_gap: 2,
     map_w: 40,
     map_h: 30,
     track_h: 3,

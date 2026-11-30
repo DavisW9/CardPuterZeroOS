@@ -848,7 +848,9 @@ A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to
 hold a key down while the button is. `Page::pointer`
 hears every press, release and wheel first, with what is under it; return
-true to take it.
+true to take it. `e.fraction()` is how far across its target the press
+is, 0 to 1: where a seek bar or a slider goes. There is no drag: a press
+sets the place.
 
 ```rust
 use gh0st_app::gfx::Rect;
@@ -900,6 +902,7 @@ margins, fonts and colours:
 | `notice` | An icon in a tone, a line, a note and the keys that act: empty lists, errors |
 | `progress` | A labelled bar, or a moving segment while the end isn't known |
 | `pictures` | A grid of pictures, as above |
+| `viewer` | A picture on the whole screen, for a page whose bars leave it all: `media::Viewer::new(&pic).place("3 of 14").details(&lines)`, with `.zoom(&view)`, `.failed(why)`, a play mark (`.mark("play", target)`) and a video's `.seek(bar, id)`. `.halves(prev, next)` makes a press on either half step through the pictures |
 | `qr` | A QR code for a phone camera, with labelled values beside it |
 | `space` | A gap, in pixels |
 

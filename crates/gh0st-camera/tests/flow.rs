@@ -507,3 +507,36 @@ fn a_tile_pressed_selects_it_and_its_release_opens_it() {
     });
     assert_eq!(at, Some(1), "the one pressed");
 }
+
+#[test]
+fn a_press_on_either_half_of_a_shot_steps_and_on_the_bar_seeks() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "halves");
+    drv.keys("enter").pump(150);
+    drv.keys("tab\nenter").wait(400).pump(1200);
+    drv.keys("enter").pump(150);
+    // The video is the newest: first in the gallery, the photo second.
+    drv.keys("p").pump(200);
+    drv.keys("enter").pump(200);
+    let b = drv.frame().bounds();
+    drv.click(b.w * 3 / 4, b.h / 2).pump(200);
+    drv.keys("esc").pump(200);
+    let at = drv.hits().into_iter().find_map(|(_, t)| match t {
+        gh0st_app::Target::Cell { at, .. } => Some(at),
+        _ => None,
+    });
+    assert_eq!(at, Some(1), "the right half is the older shot");
+    drv.keys("left\nenter").pump(200);
+    drv.keys("enter").pump(300);
+    let bar = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the bar takes a pointer");
+    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let (x, y) = (bar.x + bar.w * 3 / 4, bar.y + bar.h / 2);
+    assert_ne!(drv.frame().get(x, y), accent);
+    drv.click(bar.x + bar.w * 4 / 5, y).pump(100);
+    assert_eq!(drv.frame().get(x, y), accent, "it went four fifths in");
+}
