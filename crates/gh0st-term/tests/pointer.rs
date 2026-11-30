@@ -1,0 +1,107 @@
+//! A pointer in the terminal: the wheel scrolls back through history, and
+//! the keys printed on the bars take a press. Programs get no mouse yet.
+
+use gh0st_app::Target;
+use gh0st_app::gfx::Rect;
+use gh0st_app::testing::Driver;
+use gh0st_core::keys::code;
+use gh0st_term::app::{Options, Term};
+
+fn term(script: &str) -> Driver {
+    let opts = Options {
+        command: Some(vec!["/bin/sh".into(), "-c".into(), script.into()]),
+        sysplause: false,
+    };
+    let mut d = Driver::new(Term::new(opts));
+    d.pump(300);
+    d
+}
+
+fn copied(d: &Driver) -> String {
+    String::from_utf8_lossy(d.clipboard().unwrap_or_default()).into_owned()
+}
+
+/// Where the frame marks `want`.
+fn spot(d: &mut Driver, want: Target) -> Option<Rect> {
+    d.hits()
+        .into_iter()
+        .find(|(_, t)| *t == want)
+        .map(|(r, _)| r)
+}
+
+fn press(d: &mut Driver, r: Rect) {
+    d.click(r.x + r.w / 2, r.y + r.h / 2);
+    d.pump(50);
+}
+
+fn out(name: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("gh0st-term-ptr-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+const LINES: &str = "i=1; while [ $i -le 60 ]; do echo line$i; i=$((i+1)); done";
+
+#[test]
+fn the_wheel_scrolls_back_and_never_reaches_the_program() {
+    let o = out("wheel");
+    let mut d = term(&format!(
+        "{LINES}; stty raw -echo; exec cat > '{}'",
+        o.display()
+    ));
+    assert_eq!(spot(&mut d, Target::Key(code::ESC)), None, "typing: no bar");
+    // Down at the live screen does nothing.
+    d.wheel(100, 80, 2).pump(50);
+    assert_eq!(spot(&mut d, Target::Key(code::ESC)), None);
+    // Up enters scroll mode: its bar's keys show, three rows a notch.
+    d.wheel(100, 80, -7).pump(50);
+    assert!(
+        spot(&mut d, Target::Key(code::ESC)).is_some(),
+        "scroll mode"
+    );
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    // The head starts at the top of the view, back in history. Copying
+    // goes back to typing and the live screen.
+    let n = |d: &Driver| {
+        copied(d)
+            .trim_start_matches("line")
+            .parse::<i32>()
+            .unwrap_or(0)
+    };
+    d.keys("v\nl\nenter");
+    let seven = n(&d);
+    assert!(seven > 0, "{}", copied(&d));
+    d.wheel(100, 80, -6).pump(50).keys("v\nl\nenter");
+    assert_eq!(n(&d), seven + 3, "a notch is three rows");
+    d.wheel(100, 80, -8).wheel(100, 80, 1).pump(50);
+    d.keys("v\nl\nenter");
+    assert_eq!(n(&d), seven, "eight notches up, one down");
+    d.pump(100);
+    assert_eq!(std::fs::read(&o).unwrap_or_default(), b"", "nothing typed");
+    let _ = std::fs::remove_file(&o);
+}
+
+#[test]
+fn a_find_runs_from_the_keys_on_its_bar() {
+    let mut d = term(r"printf 'alpha beta\r\ngamma delta\r\n'; exec cat");
+    d.keys("fn+space\nn\ntype alp");
+    let enter = spot(&mut d, Target::Key(code::ENTER)).expect("the find bar marks Enter");
+    press(&mut d, enter);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    // Done with find: select mode starts on the match.
+    d.keys("esc\nv\nl\nenter");
+    assert_eq!(copied(&d), "alpha beta");
+}
+
+#[test]
+fn esc_on_scroll_mode_s_bar_goes_back_to_typing() {
+    let o = out("esc");
+    let mut d = term(&format!("stty raw -echo; exec cat > '{}'", o.display()));
+    d.keys("fn+space");
+    let esc = spot(&mut d, Target::Key(code::ESC)).expect("scroll mode's bar marks Esc");
+    press(&mut d, esc);
+    assert_eq!(spot(&mut d, Target::Key(code::ESC)), None, "typing again");
+    d.keys("type hi").pump(200);
+    assert_eq!(std::fs::read(&o).unwrap_or_default(), b"hi");
+    let _ = std::fs::remove_file(&o);
+}

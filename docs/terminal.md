@@ -164,7 +164,10 @@ as `cat` of a file full of them, gets a few, as in xterm.
   text may come from a remote host.
 - Focus reports (mode 1004) go out when the terminal comes to the front or
   goes behind, and when the tab changes.
-- No title reports and no mouse.
+- No title reports and no mouse: a program never sees the pointer. The
+  wheel scrolls back through history, three rows a notch, from typing
+  too, as Shift+PgUp does; in select mode it moves the head. A press on a
+  key printed on the bar presses it.
 - A program that opens the panel (`/dev/fb_lcd`) and draws on it gets the
   screen: the terminal draws nothing until the program closes it, then
   draws its screen again. Stock apps run with `Terminal=true` do this.

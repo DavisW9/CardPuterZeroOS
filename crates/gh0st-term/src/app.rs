@@ -30,6 +30,8 @@ const FRAME_MS: u64 = 20;
 /// A quiet gap this long ends a repaint. htop and others repaint in several
 /// writes; drawing between them flashes, so each write waits again.
 const SETTLE_MS: u64 = 4;
+/// Rows a notch of the wheel scrolls.
+const WHEEL_ROWS: usize = 3;
 /// Notifications from programs, at most one this often.
 const NOTICE_GAP_MS: u128 = 3000;
 /// Synchronized output may hold the screen this long at most.
@@ -1745,6 +1747,36 @@ impl Page for Term {
 
     fn frame_ms(&self) -> u64 {
         FRAME_MS
+    }
+
+    /// The wheel scrolls back through history, from typing too, as
+    /// Shift+PgUp does; selecting, it moves the head. Programs get no
+    /// mouse yet, so the wheel never reaches one. Presses go to the bars.
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let PointerKind::Wheel(n) = e.kind else {
+            return false;
+        };
+        if self.yielded || self.waiting || n == 0 {
+            return true;
+        }
+        let before = self.reserve();
+        let up = n < 0;
+        let rows = WHEEL_ROWS * n.unsigned_abs() as usize;
+        match self.mode {
+            Mode::Select { .. } => {
+                self.move_head(if up { Move::Up } else { Move::Down }, rows, cx);
+            }
+            // Live already: nothing newer to scroll to.
+            Mode::Typing if !up => {}
+            Mode::Typing => {
+                self.mode = Mode::View;
+                self.scroll(up, rows, cx);
+            }
+            Mode::View | Mode::Find => self.scroll(up, rows, cx),
+        }
+        self.after_mode(before, cx);
+        self.thaw(cx);
+        true
     }
 
     fn draw(&self, ui: &mut Ui) {
