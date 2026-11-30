@@ -1356,6 +1356,10 @@ pub const FONTS: Fonts = Fonts {
     clock: &font::SANS_50_BOLD,
 };
 
+/// The CardputerZero's page between its bars. A page always keeps at least
+/// this: a bigger screen's spare rows go to extras such as a detail panel.
+pub const PAGE_MIN_H: i32 = CARDPUTER.height - CARDPUTER.bar_h - CARDPUTER.hint_h;
+
 /// The row over the chips that names their keys, where none sit under the
 /// screen: the chip face's height and a gap.
 const KEY_ROW_H: i32 = 14;

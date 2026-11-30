@@ -50,15 +50,25 @@ impl Driver {
     /// As [`new`](Driver::new), with the recent list kept in `home`: two
     /// Drivers given the same one see it as two runs of an app would.
     pub fn in_home(page: impl Page + 'static, home: &std::path::Path) -> Driver {
-        Driver::start(page, Options::default(), Some(home.to_path_buf()))
+        Driver::start(page, Options::default(), Some(home.to_path_buf()), None)
+    }
+
+    /// As [`new`](Driver::new), on a screen of `w` by `h`.
+    pub fn sized(page: impl Page + 'static, w: i32, h: i32) -> Driver {
+        Driver::start(page, Options::default(), None, Some((w, h)))
     }
 
     /// As [`new`](Driver::new), run as [`run_with`](crate::run_with) runs it.
     pub fn with(page: impl Page + 'static, opts: Options) -> Driver {
-        Driver::start(page, opts, None)
+        Driver::start(page, opts, None, None)
     }
 
-    fn start(page: impl Page + 'static, opts: Options, home: Option<std::path::PathBuf>) -> Driver {
+    fn start(
+        page: impl Page + 'static,
+        opts: Options,
+        home: Option<std::path::PathBuf>,
+        size: Option<(i32, i32)>,
+    ) -> Driver {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let config = std::env::temp_dir().join(format!(
@@ -67,7 +77,11 @@ impl Driver {
         ));
         let notices = config.with_file_name("notify");
         let home = home.unwrap_or_else(|| config.with_file_name("home"));
-        let mut rt = Runtime::new(Box::new(page), Some(config), gh0st_ui::display::sim_size());
+        let mut rt = Runtime::new(
+            Box::new(page),
+            Some(config),
+            size.unwrap_or_else(gh0st_ui::display::sim_size),
+        );
         rt.s.notices = notices;
         rt.s.home = home;
         rt.s.closable = opts.closable;

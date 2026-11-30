@@ -56,6 +56,15 @@ pub trait Page {
     /// Draws the page into the area its bars leave.
     fn draw(&self, ui: &mut Ui);
 
+    /// Facts about what the page has selected, as label and value pairs: a
+    /// file's size and date. The SDK shows them under the page only where
+    /// the screen has room to spare (a 320x240 screen, a TV window), never
+    /// on the CardputerZero's own panel, so keep anything the user needs
+    /// in the page itself. Asked before each frame.
+    fn detail(&self) -> Vec<(&str, String)> {
+        Vec::new()
+    }
+
     /// The OS bars this page shows: the top bar and the action bar, with the
     /// menu on 8.
     fn bars(&self) -> Bars {

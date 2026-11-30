@@ -219,3 +219,51 @@ fn a_tile_clicked_opens() {
     d.click(x, y);
     assert_eq!(*log.borrow(), ["open 5"]);
 }
+
+struct Files {
+    list: List,
+}
+
+impl Page for Files {
+    fn title(&self) -> &str {
+        "Files"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        self.list.key(key);
+    }
+
+    fn detail(&self) -> Vec<(&str, String)> {
+        vec![
+            ("Name", NAMES[self.list.selected()].to_string()),
+            ("Size", "3.4 MB".into()),
+        ]
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let rows: Vec<Row> = NAMES.iter().map(|n| Row::text(n)).collect();
+        ui.list(&self.list, &rows);
+    }
+}
+
+#[test]
+fn the_detail_panel_shows_only_where_there_is_room() {
+    let page = || Files { list: List::new() };
+    let lowest_row = |d: &mut Driver| {
+        d.hits()
+            .iter()
+            .filter(|(_, t)| matches!(t, Target::Row { .. }))
+            .map(|(r, _)| r.bottom())
+            .max()
+            .unwrap_or(0)
+    };
+    let mut panel = Driver::sized(page(), 320, 170);
+    let mut tall = Driver::sized(page(), 320, 240);
+    let (p, t) = (lowest_row(&mut panel), lowest_row(&mut tall));
+    assert!(t > p, "the tall screen still shows more of the list");
+    assert!(panel.lint().is_empty() && tall.lint().is_empty());
+    assert!(
+        t < 240 - 34 - 2 * 18,
+        "and keeps two lines under it for the detail: {t}"
+    );
+}

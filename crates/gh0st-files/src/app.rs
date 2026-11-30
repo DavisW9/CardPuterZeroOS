@@ -3007,6 +3007,19 @@ impl Page for Files {
         self.retitle();
     }
 
+    /// Where the screen has room: what Info would say first.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let (View::Browse, Some(e)) = (&self.view, self.side().current()) else {
+            return Vec::new();
+        };
+        let first = if e.kind.is_dir() {
+            ("Kind", "Folder".to_string())
+        } else {
+            ("Size", model::size_text(e.size))
+        };
+        vec![first, ("Changed", model::time_text(e.mtime))]
+    }
+
     fn draw(&self, ui: &mut Ui) {
         match &self.view {
             View::Browse => self.draw_browse(ui),

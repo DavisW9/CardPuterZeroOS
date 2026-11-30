@@ -108,6 +108,12 @@ or 170.
 Where no keys sit under the screen (`m.keys_under` is false), the chips
 spread evenly across a taller bar, each with its key's number over it.
 
+A page can say more where there is room. `Page::detail` returns label and
+value pairs about what is selected, and the SDK shows them under the page
+whenever the page still keeps the panel's 132 rows: on a 320x240 screen or
+a TV window, never on the CardputerZero. Files shows a file's size and
+date this way. Keep anything the user needs in the page itself.
+
 `GH0ST_SIZE=320x240` runs `--sim` and the test driver at that size, so a
 page can be checked at a size no device has yet:
 

@@ -1708,7 +1708,9 @@ impl Runtime {
         };
         let t = self.s.theme;
         let bars = page.bars();
-        let area = bars.content(&t);
+        let mut area = bars.content(&t);
+        let detail = page.detail();
+        let detail_r = detail_rect(&t, &mut area, detail.len());
         {
             self.hits.clear();
             let mut ui = Ui::new(&mut self.canvas, &t, &mut self.hits, area);
@@ -1716,6 +1718,11 @@ impl Runtime {
             page.draw(&mut ui);
             gh0st_ui::lint::area(None);
         }
+        if let Some(r) = detail_r {
+            draw_detail(&mut self.canvas, &t, r, &detail);
+        }
+        // The menu, Help and dialogs cover the detail panel too.
+        let area = bars.content(&t);
         // Above the action bar the menu and Help draw.
         let panel_h = (t.m.height - t.m.hint_h - area.y).min(area.h);
         let panel = Rect::new(area.x, area.y, area.w, panel_h);
@@ -1904,6 +1911,43 @@ impl Runtime {
                 .map(|h| h.pc);
             widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, held);
         }
+    }
+}
+
+/// Takes the detail panel's rows off the foot of `area`, as many of
+/// `lines` as fit while the page keeps the panel's own height. None when
+/// not one fits, as on the CardputerZero.
+fn detail_rect(t: &Theme, area: &mut Rect, lines: usize) -> Option<Rect> {
+    let edge = 2 * t.m.margin_v + 1;
+    let room = (area.h - theme::PAGE_MIN_H - edge) / t.m.line_h;
+    let n = (lines as i32).min(room);
+    if n < 1 {
+        return None;
+    }
+    let h = n * t.m.line_h + edge;
+    area.h -= h;
+    Some(Rect::new(area.x, area.bottom(), area.w, h))
+}
+
+/// The detail panel: a rule, then label and value lines.
+fn draw_detail(c: &mut Canvas, t: &Theme, r: Rect, lines: &[(&str, String)]) {
+    c.set_clip(r);
+    c.fill(r, t.c.bg);
+    let rule = Rect::new(r.x + t.m.margin, r.y, r.w - 2 * t.m.margin, 1);
+    c.fill(rule, t.c.border);
+    let mut y = r.y + 1 + t.m.margin_v;
+    for (label, value) in lines {
+        if y + t.m.line_h > r.bottom() {
+            break;
+        }
+        let line = Rect::new(
+            r.x + t.m.margin - 3,
+            y,
+            r.w - 2 * t.m.margin + 6,
+            t.m.line_h,
+        );
+        widgets::readout(c, t, line, label, value);
+        y += t.m.line_h;
     }
 }
 
