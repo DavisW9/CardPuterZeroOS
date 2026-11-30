@@ -2730,7 +2730,7 @@ impl Page for Settings {
     /// moves those would move it, and setup's network step keeps off its
     /// Wi-Fi switch: both take the press and do nothing.
     fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
-        if let PointerKind::Wheel(_) = e.kind {
+        if matches!(e.kind, PointerKind::Wheel(_) | PointerKind::Move) {
             return false;
         }
         match e.target {
