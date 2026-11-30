@@ -13,11 +13,10 @@ use crate::vt::cell::{Cell, Clusters};
 use crate::vt::history::flag::PROMPT;
 use crate::vt::{CursorShape, Terminal, Vt, event};
 use gh0st_app::gfx::cells::CellGrid;
-use gh0st_app::gfx::widgets::{self, Hint};
+use gh0st_app::gfx::widgets;
 use gh0st_app::gfx::{Rect, Theme, theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
-use gh0st_core::keys::code;
 use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
@@ -177,8 +176,8 @@ enum Mode {
     Typing,
     /// Scroll mode: keys scroll, pan, zoom and manage tabs.
     View,
-    /// Typing a search.
-    Find(String),
+    /// Typing a search, in `search`.
+    Find,
     /// A cursor of its own moves over the text. From the anchor, once set,
     /// to the head is selected; whole rows with `lines`.
     Select {
@@ -212,6 +211,8 @@ pub struct Term {
     cursor: CursorShape,
     area: Rect,
     mode: Mode,
+    /// The query being typed, and the last one looked for.
+    search: Search,
     query: String,
     hit: Option<Hit>,
     /// The command of `-e` ended: the next key quits.
@@ -268,6 +269,7 @@ impl Term {
             // Set from the theme on start.
             area: Rect::default(),
             mode: Mode::Typing,
+            search: Search::new(),
             query: String::new(),
             hit: None,
             waiting: false,
@@ -279,7 +281,7 @@ impl Term {
             panel: None,
             yielded: false,
             panel_again: None,
-            hint_h: 18,
+            hint_h: 0,
             told_keys: false,
             frozen: None,
             scratch: RefCell::new((Vec::new(), Clusters::default())),
@@ -328,12 +330,20 @@ impl Term {
         (w.min(cols), h.min(rows))
     }
 
+    /// The bars while typing, which the grid is laid out in.
+    fn typing_bars(&self) -> Bars {
+        if self.bar {
+            Bars::top_only()
+        } else {
+            Bars::none()
+        }
+    }
+
     /// Rows at the bottom that a mode's bars take: the text ends above
     /// them rather than under them.
     fn reserve(&self) -> i32 {
         match self.mode {
             Mode::Typing => 0,
-            Mode::Find(_) => 2 * self.hint_h,
             _ => self.hint_h,
         }
     }
@@ -347,11 +357,11 @@ impl Term {
         // Rows move on a resize: a found row or a selection would point
         // at the wrong place, or past the grid.
         self.hit = None;
-        if matches!(self.mode, Mode::Select { .. } | Mode::Find(_)) {
+        if matches!(self.mode, Mode::Select { .. } | Mode::Find) {
             self.mode = Mode::View;
         }
         let t = *cx.theme();
-        self.area = self.bars().content(&t);
+        self.area = self.typing_bars().content(&t);
         self.hint_h = t.m.hint_h;
         let (cols, rows) = self.grid_size();
         let window = self.window();
@@ -699,7 +709,14 @@ impl Term {
             cmd::SIZE | cmd::TYPED_SIZE if back => self.zoom_to(self.zoom.saturating_sub(1), cx),
             cmd::SIZE | cmd::TYPED_SIZE => self.zoom_to(self.zoom + 1, cx),
             cmd::LAYOUT => self.next_layout(cx),
-            cmd::FIND => self.mode = Mode::Find(self.query.clone()),
+            cmd::FIND => {
+                // The last query again, so Enter goes on from its match.
+                self.search.start();
+                for c in self.query.chars() {
+                    self.search.key(Key::Char(c));
+                }
+                self.mode = Mode::Find;
+            }
             cmd::COPY => self.start_select(cx),
             cmd::SELECT_MODE if matches!(self.mode, Mode::Select { .. }) => self.leave_view(cx),
             cmd::SELECT_MODE => self.start_select(cx),
@@ -840,21 +857,16 @@ impl Term {
     /// A key in find mode: it edits the query. Enter, Fn+F, Fn+X and Esc
     /// are commands.
     fn find_key(&mut self, k: &RawKey, cx: &mut Cx) {
-        let Mode::Find(q) = &mut self.mode else {
-            return;
-        };
-        if k.code == code::BACKSPACE {
-            q.pop();
-        } else if let Some(c) = k.text.filter(|c| !c.is_control()) {
-            q.push(c);
-        }
+        self.search.raw(k);
         cx.redraw();
     }
 
     /// The next older or newer match of what is typed.
     fn find_step(&mut self, back: bool, cx: &mut Cx) {
         let typed = match &self.mode {
-            Mode::Find(q) if *q != self.query => Some(q.clone()),
+            Mode::Find if self.search.query() != self.query => {
+                Some(self.search.query().to_string())
+            }
             _ => None,
         };
         if let Some(q) = typed {
@@ -1108,7 +1120,7 @@ impl Term {
         }
         match self.mode {
             Mode::View | Mode::Select { .. } => {}
-            Mode::Find(_) => self.find_key(k, cx),
+            Mode::Find => self.find_key(k, cx),
             Mode::Typing => {
                 let Some(modes) = self.tab().map(|t| t.vt.t.modes) else {
                     return;
@@ -1403,13 +1415,27 @@ impl Page for Term {
         "square-terminal"
     }
 
-    /// The program takes every key, so no action bar: its view modes draw
-    /// their own hints.
+    /// The program takes every key, so no action bar while typing. Scroll,
+    /// select and find put their keys in the SDK's bar, over the rows the
+    /// grid keeps: a mode never resizes it.
     fn bars(&self) -> Bars {
-        if self.bar {
-            Bars::top_only()
+        let typing = self.typing_bars();
+        if self.mode == Mode::Typing || self.yielded || self.waiting {
+            return typing;
+        }
+        let mut cmds = Commands::new();
+        self.commands(&mut cmds);
+        let hints = cmds.hints();
+        let bars = if self.bar {
+            Bars::top()
         } else {
-            Bars::none()
+            Bars::actions()
+        }
+        .no_menu()
+        .hints(hints.iter().map(|(k, l)| (k.as_str(), *l)));
+        match self.mode {
+            Mode::Find => bars.search(&self.search),
+            _ => bars,
         }
     }
 
@@ -1429,7 +1455,8 @@ impl Page for Term {
             cx.settings().set_bool(TOLD, true);
         }
         let t = *cx.theme();
-        self.area = self.bars().content(&t);
+        self.area = self.typing_bars().content(&t);
+        self.hint_h = t.m.hint_h;
         if let Ok(p) = Panel::open(&gh0st_app::gfx::fb::find()) {
             let w = cx.watch(p.fd());
             self.panel = Some((p, w));
@@ -1538,7 +1565,7 @@ impl Page for Term {
 
     /// Typing goes to the program; find mode types its query.
     fn typing(&self) -> bool {
-        matches!(self.mode, Mode::Typing | Mode::Find(_))
+        matches!(self.mode, Mode::Typing | Mode::Find)
     }
 
     fn commands(&self, c: &mut Commands) {
@@ -1548,7 +1575,7 @@ impl Page for Term {
         }
         let typing = self.mode == Mode::Typing;
         let scroll = self.mode == Mode::View;
-        let find = matches!(self.mode, Mode::Find(_));
+        let find = self.mode == Mode::Find;
         let select = matches!(self.mode, Mode::Select { .. });
         let look = self.look();
         let (gc, gr) = self.grid_size();
@@ -1733,7 +1760,6 @@ impl Page for Term {
         let x0 = area.x + (area.w - vis_cols as i32 * look.cw).max(0) / 2;
         let (cx, cy) = t.cursor();
         let view = &tab.view;
-        let typing = self.mode == Mode::Typing;
         let sel = match self.mode {
             Mode::Select {
                 anchor,
@@ -1848,23 +1874,6 @@ impl Page for Term {
             }
             if view.live() && top_row + vis_rows < grows {
                 c.fill(Rect::new(area.x, bottom - 1, area.w, 1), pal.accent);
-            }
-        }
-        if !typing {
-            let mut cmds = Commands::new();
-            self.commands(&mut cmds);
-            let hints = cmds.hints();
-            let hints: Vec<Hint> = hints
-                .iter()
-                .map(|(key, label)| Hint { key, label })
-                .collect();
-            widgets::hint_bar(c, &th, &hints, None);
-            if let Mode::Find(q) = &self.mode {
-                let r = Rect::new(0, th.m.height - 2 * th.m.hint_h, th.m.width, th.m.hint_h);
-                c.fill(r, th.c.surface);
-                let text = format!("Find: {q}_");
-                let line = Rect::new(r.x + th.m.pad, r.y, r.w - th.m.pad, r.h);
-                widgets::text_in(c, th.f.small, line, &text, th.c.fg);
             }
         }
     }

@@ -83,7 +83,10 @@ the menu is open.
 
 **Scroll mode.** Typing stops and letters become shortcuts. The hint bar
 shows the main keys, and `h` shows them all. The menu's rows work by their
-keys here too:
+keys here too. Scroll, select and find put their keys in the bar every app
+has, over rows the grid keeps, so a mode never resizes what programs see.
+Find types in the search bar, with older and newer on its right as far as
+they fit:
 
 | Key | Does |
 |---|---|
