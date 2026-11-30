@@ -52,6 +52,10 @@ pub enum PointerKind {
     Move,
     /// The wheel turned: positive is down, a notch a step.
     Wheel(i32),
+    /// The press ended with no release: the mouse was pulled out, or the
+    /// shell took it back. The target and rect are what the press landed
+    /// on. Drop a drag; nothing is clicked.
+    Cancel,
 }
 
 /// A pointer event, as [`Page::pointer`](crate::Page::pointer) hears it.

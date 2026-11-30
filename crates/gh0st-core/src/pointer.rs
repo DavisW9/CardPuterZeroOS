@@ -21,6 +21,9 @@ pub enum Kind {
     Release,
     /// The wheel turned: positive is down, a notch a step.
     Wheel(i32),
+    /// The press ended with no release: the device went, or lost the
+    /// events that said. Nothing is clicked.
+    Cancel,
 }
 
 /// A pointer event at a spot on the screen.
@@ -267,11 +270,24 @@ impl Tracker {
         }
     }
 
-    /// The device has gone, or lost events: a button it held comes up.
+    /// The device has gone, or lost events: a button it held lets go
+    /// with a cancel, not a release, so nothing is clicked. The press holds
+    /// while another device holds its button.
     pub fn lost(&mut self, dev: &mut Device, out: &mut Vec<Event>) {
         dev.clear();
-        dev.button = Some(false);
-        self.commit(dev, out);
+        if !std::mem::take(&mut dev.down) {
+            return;
+        }
+        self.held = self.held.saturating_sub(1);
+        if self.held == 0 {
+            let (x, y) = self.at();
+            out.push(Event {
+                kind: Kind::Cancel,
+                x,
+                y,
+                cursor: dev.cursor(),
+            });
+        }
     }
 
     fn commit(&mut self, dev: &mut Device, out: &mut Vec<Event>) {
@@ -859,7 +875,10 @@ mod tests {
         assert_eq!(t.at(), (160, 85));
         let mut out = Vec::new();
         t.lost(&mut d, &mut out);
-        assert_eq!(out[0].kind, Kind::Release);
+        assert_eq!(out[0].kind, Kind::Cancel, "unplugged mid-press: no click");
+        out.clear();
+        t.lost(&mut d, &mut out);
+        assert!(out.is_empty(), "nothing held, nothing to cancel");
         // Two mice: one press while either holds.
         let mut a = mouse();
         let mut b = mouse();
@@ -867,6 +886,13 @@ mod tests {
         out.extend(run(&mut t, &mut b, &[(EV_KEY, BTN_LEFT, 1), SYN]));
         out.extend(run(&mut t, &mut a, &[(EV_KEY, BTN_LEFT, 0), SYN]));
         assert_eq!(out.len(), 1);
+        out = run(&mut t, &mut b, &[(EV_KEY, BTN_LEFT, 0), SYN]);
+        assert_eq!(out[0].kind, Kind::Release);
+        // One of two holding goes: the press holds on the other.
+        let mut out = run(&mut t, &mut a, &[(EV_KEY, BTN_LEFT, 1), SYN]);
+        out.extend(run(&mut t, &mut b, &[(EV_KEY, BTN_LEFT, 1), SYN]));
+        t.lost(&mut a, &mut out);
+        assert_eq!(out.len(), 1, "{out:?}");
         out = run(&mut t, &mut b, &[(EV_KEY, BTN_LEFT, 0), SYN]);
         assert_eq!(out[0].kind, Kind::Release);
     }

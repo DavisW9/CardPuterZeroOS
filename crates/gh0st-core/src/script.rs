@@ -12,10 +12,9 @@
 //! click 40 60       move there, press the button and let it go
 //! press 40 60       move there and press; `release X Y` lets go there
 //! wheel 40 60 2     turn the wheel over it: 2 notches down, -2 up
+//! cancel            the mouse is pulled out with its button down
 //! # comment
 //! ```
-//!
-//! The shell takes keys alone: it skips pointer lines.
 
 use crate::keys::{self, code};
 use crate::pointer::{self, Kind};
@@ -143,9 +142,20 @@ impl Script {
         self.queue.push_back((t, s));
     }
 
-    /// `move`, `click`, `press`, `release` and `wheel`, or false if `verb`
-    /// is none of them.
+    /// `move`, `click`, `press`, `release`, `wheel` and `cancel`, or false
+    /// if `verb` is none of them.
     fn pointer(&mut self, now: u64, verb: &str, rest: &str) -> bool {
+        if verb == "cancel" {
+            let (x, y) = self.at.unwrap_or((0, 0));
+            let e = pointer::Event {
+                kind: Kind::Cancel,
+                x,
+                y,
+                cursor: true,
+            };
+            self.step(now, Step::Pointer(e));
+            return true;
+        }
         let n: Vec<i32> = rest
             .split_whitespace()
             .map_while(|w| w.parse().ok())
@@ -321,7 +331,7 @@ mod tests {
 
     #[test]
     fn pointer_lines_move_and_press_where_they_say() {
-        let mut s = Script::from_text("click 40 60\nwheel 1 2 -3\nrelease 5\nesc");
+        let mut s = Script::from_text("click 40 60\nwheel 1 2 -3\nrelease 5\ncancel\nesc");
         let steps = s.drain_all();
         let kinds: Vec<(Kind, i32, i32)> = steps
             .iter()
@@ -338,6 +348,7 @@ mod tests {
                 (Kind::Release, 40, 60),
                 (Kind::Move, 1, 2),
                 (Kind::Wheel(-3), 1, 2),
+                (Kind::Cancel, 1, 2),
             ]
         );
         assert_eq!(

@@ -2108,6 +2108,8 @@ impl Page for Media {
                 }
                 None => false,
             },
+            // The mouse went mid-drag: the bar goes back, with no seek.
+            PointerKind::Cancel => p.drag_ms.take().is_some(),
             _ => false,
         }
     }

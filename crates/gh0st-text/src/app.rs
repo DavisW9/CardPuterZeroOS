@@ -2819,7 +2819,7 @@ impl Page for Editor {
                 self.place(e.x, e.y, e.rect);
             }
             // A drag selects nothing yet: no redraw for it.
-            PointerKind::Move => return false,
+            PointerKind::Move | PointerKind::Cancel => return false,
             _ => return e.target == Some(Target::Raw(TEXT_SPOT)),
         }
         self.settle(cx);

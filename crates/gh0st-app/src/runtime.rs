@@ -812,6 +812,10 @@ impl Runtime {
             self.drag_to(x, y, covered, now);
             return;
         }
+        if kind == PointerKind::Cancel {
+            self.cancel_press(x, y, now);
+            return;
+        }
         let hit = self.hits.at(x, y);
         let e = Pointer {
             kind,
@@ -931,6 +935,32 @@ impl Runtime {
         }
     }
 
+    /// The press ends with no click: a key it held goes up, and the page
+    /// hears it, to drop a drag.
+    fn cancel_press(&mut self, x: i32, y: i32, now: u64) {
+        if let Some((_, Some(code))) = self.pointer_down.take() {
+            self.raw_key(code, 0, now);
+        }
+        let Some((target, rect)) = self.drag.take() else {
+            return;
+        };
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        let e = Pointer {
+            kind: PointerKind::Cancel,
+            x,
+            y,
+            target,
+            rect,
+        };
+        let mut taken = false;
+        self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
+        if taken {
+            self.dirty = true;
+        }
+    }
+
     /// A pointer event from the shell (link `pointer`), or from a sim's
     /// script: motion reaches the page only while the button is down.
     pub fn shell_pointer(&mut self, kind: gh0st_core::pointer::Kind, x: i32, y: i32, now: u64) {
@@ -943,6 +973,7 @@ impl Runtime {
             Kind::Press => PointerKind::Press,
             Kind::Release => PointerKind::Release,
             Kind::Wheel(n) => PointerKind::Wheel(n),
+            Kind::Cancel => PointerKind::Cancel,
         };
         if kind == PointerKind::Move && self.drag.is_none() {
             return;

@@ -116,6 +116,19 @@ fn a_script_drags_too() {
 }
 
 #[test]
+fn a_cancel_ends_a_drag_with_no_release() {
+    let (mut d, seen, r) = dial();
+    let y = r.y + r.h / 2;
+    d.keys(&format!("press {} {y}\nmove {} {y}\ncancel", r.x + 60, r.x));
+    d.move_to(r.right(), y);
+    assert_eq!(seen.at.get(), 0, "no drag once cancelled");
+    assert_eq!(
+        *seen.kinds.borrow(),
+        [PointerKind::Press, PointerKind::Move, PointerKind::Cancel]
+    );
+}
+
+#[test]
 fn a_still_mouse_wakes_nothing() {
     let (mut d, _, _) = dial();
     d.wait(100);

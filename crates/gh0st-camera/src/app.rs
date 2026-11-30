@@ -1575,6 +1575,11 @@ impl Page for Camera {
                 }
                 None => false,
             },
+            // The mouse went mid-drag: the bar goes back, with no seek.
+            (PointerKind::Cancel, _) => self
+                .play
+                .as_mut()
+                .is_some_and(|p| p.drag_ms.take().is_some()),
             _ => false,
         }
     }

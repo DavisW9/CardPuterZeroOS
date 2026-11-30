@@ -99,6 +99,22 @@ fn a_release_elsewhere_opens_nothing() {
 }
 
 #[test]
+fn a_cancel_drops_the_press_with_no_click() {
+    let (mut d, log, at) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 3, .. }));
+    d.press(x, y);
+    assert_eq!(at.get(), 3);
+    // The mouse is pulled out, then a release comes from nowhere.
+    d.keys("cancel");
+    d.release(x, y);
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    // A hold chip lets go, short of its hold.
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(7));
+    d.press(x, y).wait(300).keys("cancel").wait(1000);
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
+#[test]
 fn the_wheel_moves_as_up_and_down() {
     let (mut d, _, at) = names();
     let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
@@ -154,6 +170,7 @@ impl Page for Canvas {
                 PointerKind::Release => "let go",
                 PointerKind::Wheel(_) => "wheel",
                 PointerKind::Move => "drag",
+                PointerKind::Cancel => "cancel",
             };
             self.log
                 .borrow_mut()

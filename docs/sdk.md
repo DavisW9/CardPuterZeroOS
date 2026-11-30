@@ -850,6 +850,7 @@ built from these takes a pointer with no code of its own:
 | Press over the menu or Help, off the chips | Goes back, as Esc |
 | The wheel | Up or Down, a notch a step |
 | Motion with the button down | Comes to `Page::pointer` as a drag; nothing else |
+| A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to

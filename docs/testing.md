@@ -42,6 +42,7 @@ cargo test --workspace
 | `click 40 60` | Moves there, presses the button and lets it go |
 | `press 40 60`, `release 40 60` | Moves there, then presses or lets go: a `move` between them drags |
 | `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
+| `cancel` | The mouse goes with its button down: the press ends with no click |
 
 An SDK app takes a pointer line as the shell would forward it. The shell
 skips pointer lines.
