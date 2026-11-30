@@ -168,8 +168,14 @@ as `cat` of a file full of them, gets a few, as in xterm.
   goes behind, and when the tab changes.
 - No title reports and no mouse: a program never sees the pointer. The
   wheel scrolls back through history, three rows a notch, from typing
-  too, as Shift+PgUp does; in select mode it moves the head. A press on a
-  key printed on the bar presses it.
+  too, as Shift+PgUp does; in select mode it moves the head. A mouse drag
+  over the text selects it, as on a desktop: past 6 px it opens select
+  mode from the cell pressed to the one under the pointer, the output held
+  still, and select mode's keys copy it. Held over the top or the foot it
+  moves the head a row every 40 ms, back through history. A click alone
+  does nothing. A finger's drag scrolls instead, a row for each row it
+  passes, as the wheel does. A press on a key printed on the bar presses
+  it.
 - A program that opens the panel (`/dev/fb_lcd`) and draws on it gets the
   screen: the terminal draws nothing until the program closes it, then
   draws its screen again. Stock apps run with `Terminal=true` do this.

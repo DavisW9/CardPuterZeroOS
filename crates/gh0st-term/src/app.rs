@@ -32,6 +32,11 @@ const FRAME_MS: u64 = 20;
 const SETTLE_MS: u64 = 4;
 /// Rows a notch of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
+/// The text's spot for a pointer.
+const GRID_SPOT: u32 = 1;
+/// A mouse held past the text's top or foot moves the selection a row this
+/// often, two panel refreshes, and only while it is held there.
+const EDGE_MS: u64 = 40;
 /// Notifications from programs, at most one this often.
 const NOTICE_GAP_MS: u128 = 3000;
 /// Synchronized output may hold the screen this long at most.
@@ -244,6 +249,22 @@ pub struct Term {
     /// holds still.
     frozen: Option<Watch>,
     scratch: RefCell<(Vec<Cell>, Clusters)>,
+    /// The pointer's button is down on the text.
+    press: Option<Press>,
+}
+
+/// A press on the text. Past the slop a mouse selects from where it
+/// pressed, as select mode does, and a finger scrolls.
+struct Press {
+    touch: bool,
+    /// The cell pressed.
+    from: Point,
+    moved: bool,
+    /// Rows a finger scrolled so far.
+    went: i64,
+    /// Where the mouse is now, for the edge's timer.
+    y: i32,
+    edge: Option<Timer>,
 }
 
 fn parse_size(s: &str) -> Option<(usize, usize)> {
@@ -287,6 +308,7 @@ impl Term {
             told_keys: false,
             frozen: None,
             scratch: RefCell::new((Vec::new(), Clusters::default())),
+            press: None,
         }
     }
 
@@ -976,6 +998,144 @@ impl Term {
         cx.redraw();
     }
 
+    /// Select mode from a mouse drag: from `anchor` to `head`, the
+    /// program's output held as `start_select` holds it.
+    fn select_from(&mut self, anchor: Point, head: Point, cx: &mut Cx) {
+        let Some(watch) = self.tab().map(|t| t.watch) else {
+            return;
+        };
+        self.hit = None;
+        self.mode = Mode::Select {
+            anchor: Some(anchor),
+            head,
+            lines: false,
+        };
+        if let Some(w) = watch.filter(|_| self.frozen.is_none()) {
+            cx.hold_reads(w, true);
+            self.frozen = Some(w);
+        }
+        cx.redraw();
+    }
+
+    /// The cell drawn at `(x, y)`, held to the text on screen.
+    fn point_at(&self, x: i32, y: i32) -> Option<Point> {
+        let tab = self.tab()?;
+        let t = &tab.vt.t;
+        let look = self.look();
+        let (vis_cols, vis_rows) = self.vis();
+        let a = self.area;
+        let x0 = a.x + (a.w - vis_cols as i32 * look.cw).max(0) / 2;
+        let v = ((y - a.y).max(0) / look.ch.max(1)) as usize;
+        let v = v.min(vis_rows.saturating_sub(1));
+        let col = tab.view.pan_x + ((x - x0).max(0) / look.cw.max(1)) as usize;
+        let pos = match *tab.view.rows(t, vis_rows).get(v)? {
+            Src::Grid(y) => Pos::Grid(y),
+            Src::Hist(i, sub) => Pos::Hist(t.history.id(i), sub),
+        };
+        Some(Point {
+            pos,
+            col: col.min(t.cols.saturating_sub(1)),
+        })
+    }
+
+    /// The text's foot: under it, and over its top, a held mouse scrolls.
+    fn text_rect(&self) -> Rect {
+        let rows = self.vis().1 as i32;
+        Rect::new(self.area.x, self.area.y, self.area.w, rows * self.look().ch)
+    }
+
+    /// The button moved on the text. A finger scrolls a row for each it
+    /// passes, as the wheel does. A mouse selects from the cell pressed to
+    /// the one under it, and past the top or the foot starts the edge's
+    /// timer. False when nothing changed.
+    fn drag(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let ch = self.look().ch.max(1) as i64;
+        let r = self.text_rect();
+        let Some(p) = self.press.as_mut() else {
+            return false;
+        };
+        let (dx, dy) = (e.x - e.from.0, e.y - e.from.1);
+        if !p.moved && dx.abs().max(dy.abs()) <= theme::DRAG_SLOP {
+            return false;
+        }
+        p.moved = true;
+        p.y = e.y;
+        if p.touch {
+            // Down the screen shows what came before, as on a phone.
+            let went = -(dy as i64) / ch;
+            let rows = went - p.went;
+            p.went = went;
+            if rows != 0 {
+                self.scroll_rows(rows < 0, rows.unsigned_abs() as usize, cx);
+            }
+            return rows != 0;
+        }
+        let past = e.y < r.y || e.y >= r.bottom();
+        match (past, p.edge) {
+            (true, None) => p.edge = Some(cx.after(EDGE_MS)),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                p.edge = None;
+            }
+            _ => {}
+        }
+        let from = p.from;
+        let Some(head) = self.point_at(e.x, e.y) else {
+            return false;
+        };
+        let before = self.reserve();
+        match &mut self.mode {
+            // A drag starts its own selection, from where it pressed.
+            Mode::Select { anchor, lines, .. } => {
+                *anchor = Some(from);
+                *lines = false;
+                self.place_head(head, cx);
+            }
+            _ => self.select_from(from, head, cx),
+        }
+        self.after_mode(before, cx);
+        true
+    }
+
+    /// The mouse is held past the top or the foot: the head a row on, the
+    /// view with it, and again while it stays.
+    fn edge_step(&mut self, cx: &mut Cx) {
+        let r = self.text_rect();
+        let Some(p) = self.press.as_mut() else {
+            return;
+        };
+        let up = if p.y < r.y {
+            true
+        } else if p.y >= r.bottom() {
+            false
+        } else {
+            p.edge = None;
+            return;
+        };
+        p.edge = Some(cx.after(EDGE_MS));
+        self.move_head(if up { Move::Up } else { Move::Down }, 1, cx);
+    }
+
+    /// Scrolls `rows` back (`up`) or on, as the wheel does: from typing
+    /// into scroll mode, and moving the head while selecting.
+    fn scroll_rows(&mut self, up: bool, rows: usize, cx: &mut Cx) {
+        let before = self.reserve();
+        match self.mode {
+            Mode::Select { .. } => {
+                self.move_head(if up { Move::Up } else { Move::Down }, rows, cx);
+            }
+            // Live already: nothing newer to scroll to.
+            Mode::Typing if !up => {}
+            Mode::Typing => {
+                self.mode = Mode::View;
+                self.scroll(up, rows, cx);
+            }
+            Mode::View | Mode::Find => self.scroll(up, rows, cx),
+        }
+        self.after_mode(before, cx);
+        self.thaw(cx);
+    }
+
     /// Out of select mode: the program's output comes in again.
     fn thaw(&mut self, cx: &mut Cx) {
         if matches!(self.mode, Mode::Select { .. }) {
@@ -1533,6 +1693,9 @@ impl Page for Term {
     }
 
     fn timer(&mut self, timer: Timer, cx: &mut Cx) {
+        if self.press.as_ref().is_some_and(|p| p.edge == Some(timer)) {
+            return self.edge_step(cx);
+        }
         if self.panel_again == Some(timer) {
             self.panel_again = None;
             self.check_panel(cx);
@@ -1750,33 +1913,46 @@ impl Page for Term {
     }
 
     /// The wheel scrolls back through history, from typing too, as
-    /// Shift+PgUp does; selecting, it moves the head. Programs get no
-    /// mouse yet, so the wheel never reaches one. Presses go to the bars.
+    /// Shift+PgUp does; selecting, it moves the head. A mouse drag over the
+    /// text selects it, in select mode, so its keys copy it; a finger's
+    /// drag scrolls as the wheel does. Programs get no mouse yet, so
+    /// neither reaches one. Other presses go to the bars.
     fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
-        let PointerKind::Wheel(n) = e.kind else {
-            return false;
-        };
-        if self.yielded || self.waiting || n == 0 {
-            return true;
+        if self.yielded || self.waiting {
+            return matches!(e.kind, PointerKind::Wheel(_));
         }
-        let before = self.reserve();
-        let up = n < 0;
-        let rows = WHEEL_ROWS * n.unsigned_abs() as usize;
-        match self.mode {
-            Mode::Select { .. } => {
-                self.move_head(if up { Move::Up } else { Move::Down }, rows, cx);
+        match e.kind {
+            PointerKind::Wheel(n) => {
+                if n != 0 {
+                    let rows = WHEEL_ROWS * n.unsigned_abs() as usize;
+                    self.scroll_rows(n < 0, rows, cx);
+                }
+                true
             }
-            // Live already: nothing newer to scroll to.
-            Mode::Typing if !up => {}
-            Mode::Typing => {
-                self.mode = Mode::View;
-                self.scroll(up, rows, cx);
+            PointerKind::Press if e.target == Some(Target::Raw(GRID_SPOT)) => {
+                let Some(from) = self.point_at(e.x, e.y) else {
+                    return false;
+                };
+                self.press = Some(Press {
+                    touch: e.touch,
+                    from,
+                    moved: false,
+                    went: 0,
+                    y: e.y,
+                    edge: None,
+                });
+                // A click alone does nothing: no select mode, no redraw.
+                false
             }
-            Mode::View | Mode::Find => self.scroll(up, rows, cx),
+            PointerKind::Move => self.drag(e, cx),
+            PointerKind::Release | PointerKind::Cancel => {
+                if let Some(t) = self.press.take().and_then(|p| p.edge) {
+                    cx.cancel(t);
+                }
+                false
+            }
+            _ => false,
         }
-        self.after_mode(before, cx);
-        self.thaw(cx);
-        true
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -1792,6 +1968,10 @@ impl Page for Term {
         let x0 = area.x + (area.w - vis_cols as i32 * look.cw).max(0) / 2;
         let (cx, cy) = t.cursor();
         let view = &tab.view;
+        ui.hit(
+            Rect::new(area.x, area.y, area.w, vis_rows as i32 * look.ch),
+            Target::Raw(GRID_SPOT),
+        );
         let sel = match self.mode {
             Mode::Select {
                 anchor,
