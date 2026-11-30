@@ -1465,8 +1465,25 @@ pub const SHUTTER_FLASH: u8 = 200;
 /// edge, `.` its fill. Light with a dark edge reads on every palette and
 /// over a picture, so it is the same on all.
 pub const CURSOR: &[&str] = &[
-    "#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#", "#....###", "#.#..#",
-    "## #..#", "    #..#", "     ##",
+    "#",
+    "##",
+    "#.#",
+    "#..#",
+    "#...#",
+    "#....#",
+    "#.....#",
+    "#......#",
+    "#.......#",
+    "#........#",
+    "#.........#",
+    "#......#####",
+    "#...#..#",
+    "#..##..#",
+    "#.#  #..#",
+    "##   #..#",
+    "#     #..#",
+    "      #..#",
+    "       ##",
 ];
 pub const CURSOR_EDGE: Color = crate::color::rgb(0, 0, 0);
 pub const CURSOR_FILL: Color = crate::color::rgb(255, 255, 255);
