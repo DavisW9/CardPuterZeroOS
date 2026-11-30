@@ -199,10 +199,9 @@ const fn face(
 /// drawn on a 24 grid with a 2 unit stroke; at 14 px that is a blurry 1.2 px.
 const ICON_SIZES: &[(u32, f32)] = &[(12, 1.2), (14, 1.2), (16, 1.2), (26, 2.0), (36, 2.6)];
 
-/// The mark alone on the boot splash: three times the 24 grid, so its
-/// corners land on whole pixels. Every other icon skips it.
+/// The mark alone on the boot splash. Every other icon skips it.
 const SPLASH_ICON: &str = "gh0st-components";
-const SPLASH_SIZE: (u32, f32) = (72, 5.0);
+const SPLASH_SIZE: (u32, f32) = (60, 4.2);
 
 /// Icons this size and under sit beside Terminus, so they are drawn near
 /// it: a thin stroke moved onto the pixel grid, then sharpened.

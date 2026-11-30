@@ -19,7 +19,7 @@ pub enum IconSize {
     Medium = 26,
     Large = 36,
     /// The mark alone, on the boot splash.
-    Splash = 72,
+    Splash = 60,
 }
 
 #[derive(Clone, Copy)]
@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn the_mark_alone_is_baked_for_the_splash() {
         let m = icon(crate::widgets::LOGO, IconSize::Splash).unwrap();
-        assert_eq!(m.size, 72);
+        assert_eq!(m.size, 60);
         assert!(icon("check", IconSize::Splash).is_none());
     }
 }

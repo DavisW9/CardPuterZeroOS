@@ -1850,7 +1850,7 @@ pub fn splash(c: &mut Canvas, t: &Theme, phase: Option<u8>) -> Rect {
     let y = (h - group) / 2 - top;
     let all = c.bounds();
     c.fill(all, t.c.bg);
-    icon::draw(c, LOGO, IconSize::Splash, (w - s) / 2, y, t.c.accent);
+    icon::draw(c, LOGO, IconSize::Splash, (w - s) / 2, y, t.c.fg);
     let bw = t.m.splash_bar_w;
     let bar = Rect::new(
         (w - bw) / 2,
