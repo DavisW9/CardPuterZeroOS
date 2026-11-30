@@ -1129,6 +1129,18 @@ impl Editor {
         look.fit(w, look.ch).0 as u32
     }
 
+    /// Where the text's first column starts on a page at `area`, past the
+    /// line numbers.
+    fn text_x(&self, area: Rect) -> i32 {
+        let gutter = self.gutter_cells() as i32;
+        let gap = if gutter > 0 {
+            theme::TEXT_GUTTER_GAP
+        } else {
+            0
+        };
+        area.x + gutter * self.look().cw + gap
+    }
+
     /// The selection, start to end, if any.
     fn selection(&self) -> Option<(u64, u64)> {
         let a = self.anchor?;
@@ -1513,8 +1525,7 @@ impl Editor {
         if self.binary {
             let per = self.hex_per();
             let (col, row) = look.at(area.x + look.cw / 2, area.y, x, y);
-            let hex = 9..9 + 3 * per as usize;
-            let text = hex.end + 1..hex.end + 1 + per as usize;
+            let (hex, text) = hex_cols(per as usize);
             let i = if hex.contains(&col) {
                 (col - hex.start) / 3
             } else if text.contains(&col) {
@@ -1527,15 +1538,7 @@ impl Editor {
             self.cursor = off.min(last);
             return;
         }
-        let gutter = self.gutter_cells() as i32;
-        let x0 = area.x
-            + gutter * look.cw
-            + if gutter > 0 {
-                theme::TEXT_GUTTER_GAP
-            } else {
-                0
-            };
-        let (col, row) = look.at(x0, area.y, x, y);
+        let (col, row) = look.at(self.text_x(area), area.y, x, y);
         let (line, seg, went) = self.step_rows(self.top, self.top_seg, row as i64);
         let to = if (went as usize) < row {
             self.bounds(line).1
@@ -2853,6 +2856,7 @@ impl Page for Editor {
         let gutter = self.gutter_cells() as i32;
         let cols = self.cols();
         let rows = self.rows();
+        let x0 = self.text_x(area);
         let mut d = self.doc.borrow_mut();
         let d = &mut *d;
         if self.binary {
@@ -2864,13 +2868,6 @@ impl Page for Editor {
             widgets::scrollbar(ui.canvas(), &t, track, self.top as usize, rows * per, len);
             return;
         }
-        let x0 = area.x
-            + gutter * look.cw
-            + if gutter > 0 {
-                theme::TEXT_GUTTER_GAP
-            } else {
-                0
-            };
         let len = d.buf.len();
         let first_line = d.buf.line_of(self.top).ok().flatten();
         let mut state = d.cache.state_at(&mut d.buf, self.top).unwrap_or(0);
@@ -3117,8 +3114,16 @@ fn remember(cell: &Cell<Option<(Memo, u32)>>, key: Memo, f: impl FnOnce() -> u32
 fn hex_per(cols: usize) -> usize {
     [16usize, 8, 4]
         .into_iter()
-        .find(|&n| 9 + 3 * n + 1 + n <= cols)
+        .find(|&n| hex_cols(n).1.end <= cols)
         .unwrap_or(4)
+}
+
+/// The columns of a hex row of `per` bytes, after its offset: the bytes
+/// in hex, three columns each, then as text, one each.
+fn hex_cols(per: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let hex = 9..9 + 3 * per;
+    let text = hex.end + 1..hex.end + 1 + per;
+    (hex, text)
 }
 
 fn draw_hex(
@@ -3133,6 +3138,7 @@ fn draw_hex(
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let (cols, rows) = look.fit(area.w, area.h);
     let per = hex_per(cols);
+    let (hex, ascii) = hex_cols(per);
     let top = top / per as u64 * per as u64;
     let len = b.len();
     let sel = mix(t.c.bg, t.c.accent, theme::TEXT_SELECT);
@@ -3160,7 +3166,7 @@ fn draw_hex(
         let text = std::str::from_utf8(&off_text[..digits]).unwrap_or("");
         look.font.draw(c, x, y, text, t.c.muted);
         for (i, &byte) in row[..got].iter().enumerate() {
-            let hx = x + (9 + 3 * i) as i32 * look.cw;
+            let hx = x + (hex.start + 3 * i) as i32 * look.cw;
             let role = if byte == 0 {
                 Role::Comment
             } else {
@@ -3175,7 +3181,7 @@ fn draw_hex(
             let pair = [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]];
             let pair = std::str::from_utf8(&pair).unwrap_or("");
             look.font.draw(c, hx, y, pair, t.c.syntax(role));
-            let ax = x + (9 + 3 * per + 1 + i) as i32 * look.cw;
+            let ax = x + (ascii.start + i) as i32 * look.cw;
             let shown = [if byte.is_ascii_graphic() { byte } else { b'.' }];
             let ink = if byte.is_ascii_graphic() {
                 t.c.syntax(Role::String)
