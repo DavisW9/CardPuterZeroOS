@@ -216,7 +216,8 @@ impl<'a> Ui<'a> {
     }
 
     /// Marks each key of a key row drawn from `x`: its command, or the
-    /// key its pill names. Pills for two keys, `f x`, are marked apart.
+    /// key its pill names. Pills for two keys, `f x`, are marked apart,
+    /// and only when each names a key.
     fn key_hits(&mut self, mut x: i32, y: i32, keys: &[KeyHint], hints: &[widgets::Hint]) {
         let t = self.t;
         for (k, h) in keys.iter().zip(hints) {
@@ -227,13 +228,22 @@ impl<'a> Ui<'a> {
             } else if let Some(code) = crate::command::printed(k.key) {
                 self.hit(whole, Target::Key(code));
             } else {
-                let mut px = x;
-                for p in k.key.split(' ').filter(|p| !p.is_empty()) {
-                    let pw = widgets::pills_w(t, p);
-                    if let Some(code) = crate::command::printed(p) {
-                        self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
+                // All or none: in `Fn h` the h alone is another key.
+                let pills: Vec<(&str, Option<u16>)> = k
+                    .key
+                    .split(' ')
+                    .filter(|p| !p.is_empty())
+                    .map(|p| (p, crate::command::printed(p)))
+                    .collect();
+                if pills.iter().all(|p| p.1.is_some()) {
+                    let mut px = x;
+                    for (p, code) in pills {
+                        let pw = widgets::pills_w(t, p);
+                        if let Some(code) = code {
+                            self.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(code));
+                        }
+                        px += pw + widgets::PILL_GAP;
                     }
-                    px += pw + widgets::PILL_GAP;
                 }
             }
             x += kw + widgets::KEY_ROW_GAP;

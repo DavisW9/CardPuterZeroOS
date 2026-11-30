@@ -352,7 +352,11 @@ impl Page for Empty {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        ui.keys(&[KeyHint::new("Tab", "next"), KeyHint::new("f x", "move")]);
+        ui.keys(&[
+            KeyHint::new("Tab", "next"),
+            KeyHint::new("f x", "move"),
+            KeyHint::new("Fn h", "help"),
+        ]);
         ui.notice(
             "wifi-off",
             None,
@@ -373,7 +377,11 @@ fn a_printed_key_is_pressed_as_its_key() {
         .map(|(_, t)| *t)
         .filter(|t| matches!(t, Target::Key(_)))
         .collect();
-    assert_eq!(keys.len(), 4, "Tab, f, x and Enter, but no chord: {keys:?}");
+    assert_eq!(
+        keys.len(),
+        4,
+        "Tab, f, x and Enter, but no chord, nor the h of Fn h: {keys:?}"
+    );
     for code in [28, 15, 33] {
         let (x, y) = spot(&mut d, |t| t == Target::Key(code));
         d.click(x, y);
