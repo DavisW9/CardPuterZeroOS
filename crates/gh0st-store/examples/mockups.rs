@@ -292,7 +292,11 @@ fn a_press_on_a_screenshot_steps_to_the_next() {
 }
 
 fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
-    let base = std::env::temp_dir().join(format!("gh0st-store-mockups-{}", std::process::id()));
+    // Tests run at once: each run takes its own folder, which it removes.
+    static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base =
+        std::env::temp_dir().join(format!("gh0st-store-mockups-{}-{run}", std::process::id()));
     let art = std::env::var_os("GH0ST_STORE_ART").map(PathBuf::from);
     let downloading = Progress {
         install: true,
