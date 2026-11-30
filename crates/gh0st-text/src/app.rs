@@ -19,6 +19,7 @@ use crate::watch::{Change, FileWatch};
 use gh0st_app::gfx::cells::CellGrid;
 use gh0st_app::gfx::color::mix;
 use gh0st_app::gfx::theme;
+use gh0st_app::gfx::widgets;
 use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{Pick, PickSpec, RawKey};
@@ -2960,12 +2961,7 @@ impl Page for Editor {
                     };
                     if on_row {
                         let x = x0 + (col - c0).min(cols - 1) as i32 * look.cw;
-                        let ink = if self.mode == Mode::View {
-                            t.c.muted
-                        } else {
-                            t.c.accent
-                        };
-                        c.fill(Rect::new(x, y, theme::TERM_CURSOR_W, look.ch), ink);
+                        widgets::caret(c, &t, x, y, look.ch, self.mode != Mode::View);
                     }
                 }
                 r += 1;
