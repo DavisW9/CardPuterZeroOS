@@ -169,6 +169,8 @@ installed.
 timesyncd, bluetoothd, `fb_load` running the boot splash (setup and the
 shell's session start once it is up), the first-boot grow and first-boot
 setup while its marker exists. sshd starts only once the user turns SSH on.
+The shell's session doesn't wait for the network: gh0st-base's copy of
+`systemd-user-sessions.service` leaves out `network.target`.
 User: gh0st, and PipeWire's sockets. One timer, the daily update check
 (`gh0st-update-daily.timer`, off from Settings); the tmpfiles timer is
 masked, `/tmp` is a tmpfs. `units-*.expected` in each variant is the list the checks hold it to.

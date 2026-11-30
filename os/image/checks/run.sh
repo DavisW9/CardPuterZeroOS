@@ -144,6 +144,16 @@ else
     bad "gh0st-helper is not a hard link to gh0st"
 fi
 
+# Our systemd-user-sessions is systemd's but for network.target.
+u=etc/systemd/system/systemd-user-sessions.service
+strip() { grep -v '^#' "$1" | sed 's/ network\.target//'; }
+if diff -q <(strip "$tree/$u") <(strip "$tree/usr/lib/systemd/system/${u##*/}") > /dev/null &&
+   ! grep -q 'network\.target' "$tree/$u"; then
+    ok "systemd-user-sessions matches systemd's, without network.target"
+else
+    bad "systemd-user-sessions drifted from systemd's copy"
+fi
+
 # Commands our binaries run.
 missing=
 for c in $(words "$M/exec.list"); do
