@@ -130,8 +130,11 @@ all 170 rows, its own action bar included. Where gh0st's panel driver
 holds overlays, the shell offers to draw the top bar (`hello 4 bar`): the
 app sends what the bar shows with `bar`, leaves its top rows blank, and
 keeps no clock or battery of its own. Elsewhere, and with no shell, the app
-draws the top bar too. The SDK does all of this for Rust apps (`sdk.md`). An app
-that never speaks on the link sees no change.
+draws the top bar too. Where the shell reads a mouse or a touchscreen, it
+offers that too (`hello 5 bar pointer`): what lands on the app's page
+comes as `pointer`, and the app opens no pointer device and draws no
+cursor. The SDK does all of this for Rust apps (`sdk.md`). An app that
+never speaks on the link sees no change, and gets no pointer.
 
 ### Transport
 
@@ -155,6 +158,8 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
   `hello 2`. A message too long is never cut: it is not sent.
 - **Version 3** adds `lock`, sent only to an app that said `hello 3`, and
   `inuse` from the app.
+- **Version 5** adds `pointer`, sent only to an app that said `hello 5`
+  while it is in front, and `mouse` from the app.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -162,11 +167,12 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `4` | The app speaks the link, at that version. Without it the shell treats the app as stock |
+| `hello` `5` | The app speaks the link, at that version. Without it the shell treats the app as stock |
 | `bar` `1` icon title context status tone tabs front | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. The shell lays the bar over rows 0 to 17 while the app is in front |
 | `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
 | `inuse` `1` or `0` | The user is at the app away from the panel (the Desktop's TV): the device doesn't lock while it holds, though the panel may go dark. Our own apps only; `0` starts the Lock after count again |
+| `mouse` `1` or `0` | The app's own session reads every mouse, as the Desktop's sway does: the shell reads none and draws no cursor while it holds. Our own apps only; `0`, or the app's end, gives the mouse back |
 | `lock` | Lock the device, as a long Tab does; with an app in front it parks first. Our own apps only: the Desktop's Lock on the TV |
 | `unlock` HEX | A password typed past the panel, as on the Desktop's TV, hex-encoded: the shell checks it as its lock screen does, the try count and waits included, and wipes it. Our own apps only. A wrong one, or one too early, gets `unlock-refused` |
 | `toast` text | A short message above the bottom bar for 1.5 s. Not shown while the device is locked |
@@ -181,7 +187,8 @@ Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `4` [`bar`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar` |
+| `hello` `5` [`bar`] [`pointer`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer` |
+| `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down) or `cancel`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |

@@ -141,9 +141,6 @@ fn the_shell_offers_the_bar_and_lays_it_over_the_app() {
         ],
     );
     let (log, shell) = s.run("wait 600\nenter\nwait 2500\n");
-    assert!(
-        log.contains("rec got hello\t4\tbar") || log.contains("rec got hello 4 bar"),
-        "{log}"
-    );
+    assert!(log.contains("rec got hello 5 bar"), "{log}");
     assert!(shell.contains("app bar held by the driver"), "{shell}");
 }

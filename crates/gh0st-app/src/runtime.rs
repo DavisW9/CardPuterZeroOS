@@ -251,6 +251,8 @@ pub(crate) struct Runtime {
     pub awake: bool,
     /// `inuse` as last sent.
     pub in_use: bool,
+    /// `mouse` as last sent.
+    takes_mouse: bool,
     /// How many times the page asked the device to lock: for tests.
     pub lock_asks: u32,
     /// And to unlock.
@@ -315,6 +317,7 @@ impl Runtime {
             busy: None,
             awake: false,
             in_use: false,
+            takes_mouse: false,
             lock_asks: 0,
             unlock_asks: 0,
             hold: None,
@@ -596,6 +599,13 @@ impl Runtime {
                     }
                 }
                 Request::InUse(_) => {}
+                Request::TakesMouse(on) if on != self.takes_mouse => {
+                    self.takes_mouse = on;
+                    if let Some(l) = &self.link {
+                        l.send(&["mouse", if on { "1" } else { "0" }]);
+                    }
+                }
+                Request::TakesMouse(_) => {}
                 Request::UnlockDevice(mut pw) => {
                     self.unlock_asks += 1;
                     if let Some(l) = &self.link {
@@ -958,6 +968,13 @@ impl Runtime {
         self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
         if taken {
             self.dirty = true;
+        }
+    }
+
+    /// The shell's `pointer` message: what its mouse did on the page.
+    pub fn link_pointer(&mut self, m: &[String], now: u64) {
+        if let Some((kind, x, y)) = gh0st_core::link::pointer_of(m) {
+            self.shell_pointer(kind, x, y, now);
         }
     }
 

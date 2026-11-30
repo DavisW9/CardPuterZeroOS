@@ -75,6 +75,9 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
   a death signal from the app, and the app, a subreaper, ends sway's apps
   when sway goes.
 - USB and Bluetooth keyboards and mice reach sway directly, on seat0.
+- While sway runs, in front or behind, the app tells the shell it has the
+  mice (link `mouse 1`, `docs/apps.md`). The shell then reads none and
+  draws no cursor on the panel, so one mouse never drives both screens.
 - When the device locks, the shell says so to every app on link version 3
   (`lock`, `docs/apps.md`), the Desktop too while it runs behind. It locks
   the session with `ext_session_lock_manager_v1`: the TV goes black and no

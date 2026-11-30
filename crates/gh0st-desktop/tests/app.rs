@@ -227,6 +227,15 @@ fn the_tv_in_use_holds_the_lock_off() {
 }
 
 #[test]
+fn sway_takes_the_mouse_from_the_shell_while_it_runs() {
+    let (mut d, _) = drive(Fake::new());
+    d.listen();
+    d.keys("enter");
+    let heard = d.heard();
+    assert!(heard.contains(&"mouse 1".to_string()), "{heard:?}");
+}
+
+#[test]
 fn an_idle_page_wakes_for_nothing_but_the_clocks() {
     // The panel's clock and, while a session runs, the TV's: each once a
     // minute.

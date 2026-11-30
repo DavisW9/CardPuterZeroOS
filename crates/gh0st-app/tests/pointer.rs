@@ -115,6 +115,27 @@ fn a_cancel_drops_the_press_with_no_click() {
 }
 
 #[test]
+fn the_shells_pointer_messages_act_as_a_mouse_would() {
+    let (mut d, log, at) = names();
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 3, .. }));
+    let (x, y) = (x.to_string(), y.to_string());
+    d.shell_pointer(&["move", &x, &y]);
+    assert_eq!(at.get(), 0, "bare motion does nothing");
+    d.shell_pointer(&["press", &x, &y]);
+    assert_eq!(at.get(), 3);
+    d.shell_pointer(&["release", &x, &y]);
+    assert_eq!(*log.borrow(), ["open 3"]);
+    d.shell_pointer(&["wheel", &x, &y, "2"]);
+    assert_eq!(at.get(), 5);
+    d.shell_pointer(&["wheel", &x, &y]);
+    assert_eq!(at.get(), 5, "a wheel with no notches is no message");
+    d.shell_pointer(&["press", &x, &y])
+        .shell_pointer(&["cancel", &x, &y]);
+    d.shell_pointer(&["release", &x, &y]);
+    assert_eq!(*log.borrow(), ["open 3"], "a cancel clicks nothing");
+}
+
+#[test]
 fn the_wheel_moves_as_up_and_down() {
     let (mut d, _, at) = names();
     let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));

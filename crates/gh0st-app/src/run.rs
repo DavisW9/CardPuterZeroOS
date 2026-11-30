@@ -254,6 +254,7 @@ fn main_loop(
                         full = true;
                     }
                     Some("hello") => rt_.hello(&m),
+                    Some("pointer") => rt_.link_pointer(&m, now),
                     Some("action") => {
                         if let (Some(tag), Some(id)) = (m.get(1), m.get(2)) {
                             rt_.notice_action(tag, id, now);

@@ -904,8 +904,13 @@ impl Page for Paint {
 
 An app opens no mouse or touchscreen and draws no cursor. The mouse is the
 Gh0st shell's, as on a desktop: it draws the one cursor, and tells the app
-in front what lands on its page. On stock M5 OS, and with no shell, there
-is no pointer. Under `--sim` the script's pointer lines stand in for it.
+in front what lands on its page over the link (`pointer`, version 5,
+`apps.md`). The SDK routes those as above. On stock M5 OS, and with no
+shell, there is no pointer. Under `--sim` the script's pointer lines stand
+in for it, and `Driver::shell_pointer` sends the link's message.
+
+`cx.takes_mouse(true)` says the app's own session reads every mouse, as
+the Desktop's sway does: the shell then reads none. Our own apps only.
 
 ## Drawing
 

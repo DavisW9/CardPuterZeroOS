@@ -12,12 +12,59 @@ use std::path::{Path, PathBuf};
 pub const ENV: &str = "GH0ST_SHELL_FD";
 /// The link's version, sent in `hello`. Version 1 peers read at most
 /// [`LEGACY_MAX`] bytes a message; version 3 hears `lock`; version 4 has
-/// the shell draw an app's top bar ([`Bar`]).
-pub const VERSION: u32 = 4;
+/// the shell draw an app's top bar ([`Bar`]); version 5 hears the shell's
+/// mouse ([`pointer_message`]).
+pub const VERSION: u32 = 5;
 
 /// What the shell's `hello` adds when it draws apps' top bars: only where
 /// the panel driver holds overlays, so the bar costs no repaints.
 pub const OFFERS_BAR: &str = "bar";
+
+/// What the shell's `hello` adds when it reads mice and touchscreens: an
+/// app of version 5 hears what lands on its page as `pointer`.
+pub const OFFERS_POINTER: &str = "pointer";
+
+/// `pointer <press|release|move|wheel|cancel> <x> <y> [notches]`: a
+/// pointer event on the app's page, in its screen pixels. A move comes
+/// only while the button is down.
+pub fn pointer_message(kind: crate::pointer::Kind, x: i32, y: i32) -> Vec<String> {
+    use crate::pointer::Kind;
+    let word = match kind {
+        Kind::Press => "press",
+        Kind::Release => "release",
+        Kind::Move => "move",
+        Kind::Wheel(_) => "wheel",
+        Kind::Cancel => "cancel",
+    };
+    let mut m = vec![
+        "pointer".to_string(),
+        word.to_string(),
+        x.to_string(),
+        y.to_string(),
+    ];
+    if let Kind::Wheel(n) = kind {
+        m.push(n.to_string());
+    }
+    m
+}
+
+/// What a `pointer` message says, or None if it isn't a whole one.
+pub fn pointer_of(m: &[String]) -> Option<(crate::pointer::Kind, i32, i32)> {
+    use crate::pointer::Kind;
+    if m.first().map(String::as_str) != Some("pointer") {
+        return None;
+    }
+    let n = |i: usize| m.get(i).and_then(|v| v.parse::<i32>().ok());
+    let kind = match m.get(1).map(String::as_str)? {
+        "press" => Kind::Press,
+        "release" => Kind::Release,
+        "move" => Kind::Move,
+        "wheel" => Kind::Wheel(n(4)?),
+        "cancel" => Kind::Cancel,
+        _ => return None,
+    };
+    Some((kind, n(2)?, n(3)?))
+}
 
 /// An app's top bar as the `bar` message carries it: `bar 1 icon title
 /// context status tone tabs front`, or `bar 0` while the page shows none.
@@ -338,6 +385,30 @@ mod tests {
         assert_eq!((back.icon, back.tabs, back.front_tab), (b.icon, 2, 1));
         assert_eq!(Bar::parse(&Bar::message(None)), Some(None));
         assert_eq!(Bar::parse(&["toast".into()]), None);
+    }
+
+    #[test]
+    fn a_pointer_event_survives_the_trip() {
+        use crate::pointer::Kind;
+        for kind in [
+            Kind::Press,
+            Kind::Release,
+            Kind::Move,
+            Kind::Wheel(-3),
+            Kind::Cancel,
+        ] {
+            let m = pointer_message(kind, 12, 150);
+            assert_eq!(pointer_of(&m), Some((kind, 12, 150)), "{m:?}");
+        }
+        assert_eq!(
+            pointer_message(Kind::Wheel(2), 1, 2),
+            ["pointer", "wheel", "1", "2", "2"]
+        );
+        let bad = |f: &[&str]| pointer_of(&f.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(bad(&["pointer", "wheel", "1", "2"]), None, "no notches");
+        assert_eq!(bad(&["pointer", "hover", "1", "2"]), None);
+        assert_eq!(bad(&["pointer", "press", "x", "2"]), None);
+        assert_eq!(bad(&["bar", "press", "1", "2"]), None);
     }
 
     #[test]

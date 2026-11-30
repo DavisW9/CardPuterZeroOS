@@ -346,6 +346,7 @@ pub(crate) enum Request {
     Notify(String),
     KeepAwake(bool),
     InUse(bool),
+    TakesMouse(bool),
     LockDevice,
     UnlockDevice(Vec<u8>),
     Open(String),
@@ -898,6 +899,13 @@ impl Cx<'_> {
     /// only; false lets the lock count start again.
     pub fn in_use(&mut self, on: bool) {
         self.s.requests.push(Request::InUse(on));
+    }
+
+    /// This app's own session reads every mouse, as the Desktop's sway
+    /// does on the TV: the shell reads none and draws no cursor while it
+    /// holds. Our own apps only; false gives the mouse back.
+    pub fn takes_mouse(&mut self, on: bool) {
+        self.s.requests.push(Request::TakesMouse(on));
     }
 
     /// Locks the device, as a long Tab does: the lock screen asks for the

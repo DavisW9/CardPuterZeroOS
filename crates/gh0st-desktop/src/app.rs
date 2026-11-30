@@ -80,6 +80,8 @@ pub struct App {
     scale: String,
     /// What we told the shell of the TV's use.
     in_use: bool,
+    /// We told the shell sway reads the mice.
+    takes_mouse: bool,
     /// The next minute, for the TV's clock, while a session runs.
     clock: Option<Timer>,
     /// What we told the TV of where the keys go.
@@ -108,6 +110,7 @@ impl App {
             mode: MODES[0].0.into(),
             scale: SCALES[0].0.into(),
             in_use: false,
+            takes_mouse: false,
             clock: None,
             keys_told: None,
         }
@@ -164,6 +167,16 @@ impl App {
         if use_now != self.in_use {
             self.in_use = use_now;
             cx.in_use(use_now);
+        }
+        // sway reads every mouse while it runs, behind or not: the shell
+        // must not read them too and move its cursor on the panel.
+        let sway = matches!(
+            self.tv.phase(),
+            Phase::Starting | Phase::On | Phase::Stopping
+        );
+        if sway != self.takes_mouse {
+            self.takes_mouse = sway;
+            cx.takes_mouse(sway);
         }
         // The TV's bar has a clock; behind or not, it moves each minute
         // while the session runs, and never otherwise.
