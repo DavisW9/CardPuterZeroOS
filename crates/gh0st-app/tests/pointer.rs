@@ -706,3 +706,84 @@ fn a_drag_scrolls_a_grid_a_row_of_tiles_at_a_time() {
     d.release(x, y - 2 * pitch - 1);
     assert!(log.borrow().is_empty());
 }
+
+struct Shots {
+    grid: gh0st_app::Tiles,
+    log: Log,
+}
+
+const LEFT: u32 = 11;
+const RIGHT: u32 = 12;
+const UP: u32 = 13;
+const DOWN: u32 = 14;
+
+impl Page for Shots {
+    fn title(&self) -> &str {
+        "Shots"
+    }
+
+    fn commands(&self, c: &mut Commands) {
+        c.arrows([LEFT, RIGHT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
+    }
+
+    fn command(&mut self, id: u32, _: Step, _: &mut Cx) {
+        let (dx, dy) = match id {
+            LEFT => (-1, 0),
+            RIGHT => (1, 0),
+            UP => (0, -1),
+            _ => (0, 1),
+        };
+        self.grid.step(dx, dy);
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        if key == Key::Enter {
+            self.log
+                .borrow_mut()
+                .push(format!("open {}", self.grid.at()));
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.pictures(&self.grid, |_| gh0st_app::media::Thumb::icon("image"));
+    }
+}
+
+#[test]
+fn a_drag_scrolls_a_grid_of_pictures_and_opens_nothing() {
+    let log = Log::default();
+    let mut grid = gh0st_app::Tiles::fitting(&gh0st_app::gfx::theme::CARDPUTER);
+    grid.set_len(40);
+    let mut d = Driver::new(Shots {
+        grid,
+        log: log.clone(),
+    });
+    let cells = |d: &mut Driver| -> Vec<(Rect, usize)> {
+        d.hits()
+            .iter()
+            .filter_map(|(r, t)| match t {
+                Target::Cell { i, .. } => Some((*r, *i)),
+                _ => None,
+            })
+            .collect()
+    };
+    let shown = cells(&mut d);
+    let cols = shown.iter().filter(|(r, _)| r.y == shown[0].0.y).count();
+    let pitch = shown
+        .iter()
+        .map(|(r, _)| r.y)
+        .find(|&y| y > shown[0].0.y)
+        .unwrap()
+        - shown[0].0.y;
+    let (x, y) = centre(shown[1].0);
+    d.press(x, y).move_to(x, y - 2 * pitch - 1);
+    let first = cells(&mut d).iter().map(|c| c.1).min().unwrap();
+    assert_eq!(first, 2 * cols, "two rows on");
+    d.release(x, y - 2 * pitch - 1);
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    // Enter opens the selection, which the drag kept on screen.
+    d.keys("enter");
+    let at: usize = log.borrow()[0][5..].parse().unwrap();
+    assert!(at >= 2 * cols, "on screen: {at}");
+    assert!(d.lint().is_empty());
+}

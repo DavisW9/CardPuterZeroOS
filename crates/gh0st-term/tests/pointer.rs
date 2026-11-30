@@ -127,6 +127,11 @@ fn a_mouse_drag_selects_and_select_mode_copies_it() {
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     d.keys("enter");
     assert_eq!(copied(&d), "alpha beta\ngamma");
+    // The right button opens the menu while typing too; the middle closes it.
+    d.keys(&format!("rclick {x} {y}"));
+    assert!(d.menu_open());
+    d.keys(&format!("mclick {x} {y}"));
+    assert!(!d.menu_open());
 }
 
 #[test]

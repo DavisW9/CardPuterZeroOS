@@ -265,6 +265,9 @@ struct Press {
     /// Where the mouse is now, for the edge's timer.
     y: i32,
     edge: Option<Timer>,
+    /// The row and column on screen the mouse selected to last: a move
+    /// within it does nothing.
+    cell: (usize, usize),
 }
 
 fn parse_size(s: &str) -> Option<(usize, usize)> {
@@ -1017,17 +1020,24 @@ impl Term {
         cx.redraw();
     }
 
-    /// The cell drawn at `(x, y)`, held to the text on screen.
-    fn point_at(&self, x: i32, y: i32) -> Option<Point> {
-        let tab = self.tab()?;
-        let t = &tab.vt.t;
+    /// The row and column on screen at `(x, y)`, held to the text.
+    fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
         let look = self.look();
         let (vis_cols, vis_rows) = self.vis();
         let a = self.area;
         let x0 = a.x + (a.w - vis_cols as i32 * look.cw).max(0) / 2;
         let v = ((y - a.y).max(0) / look.ch.max(1)) as usize;
-        let v = v.min(vis_rows.saturating_sub(1));
-        let col = tab.view.pan_x + ((x - x0).max(0) / look.cw.max(1)) as usize;
+        let col = ((x - x0).max(0) / look.cw.max(1)) as usize;
+        (v.min(vis_rows.saturating_sub(1)), col)
+    }
+
+    /// The cell drawn at `(x, y)`, held to the text on screen.
+    fn point_at(&self, x: i32, y: i32) -> Option<Point> {
+        let tab = self.tab()?;
+        let t = &tab.vt.t;
+        let vis_rows = self.vis().1;
+        let (v, col) = self.cell_at(x, y);
+        let col = tab.view.pan_x + col;
         let pos = match *tab.view.rows(t, vis_rows).get(v)? {
             Src::Grid(y) => Pos::Grid(y),
             Src::Hist(i, sub) => Pos::Hist(t.history.id(i), sub),
@@ -1080,6 +1090,12 @@ impl Term {
             _ => {}
         }
         let from = p.from;
+        // A mouse reports far more often than it crosses a cell.
+        let cell = self.cell_at(e.x, e.y);
+        let Some(p) = self.press.as_mut().filter(|p| p.cell != cell) else {
+            return false;
+        };
+        p.cell = cell;
         let Some(head) = self.point_at(e.x, e.y) else {
             return false;
         };
@@ -1940,6 +1956,7 @@ impl Page for Term {
                     went: 0,
                     y: e.y,
                     edge: None,
+                    cell: (usize::MAX, usize::MAX),
                 });
                 // A click alone does nothing: no select mode, no redraw.
                 false

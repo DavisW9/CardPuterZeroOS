@@ -129,6 +129,8 @@ struct Press {
     rect: Rect,
     /// The mouse is held past the top or the foot: the next row's timer.
     edge: Option<Timer>,
+    /// The cell the mouse selected to last: a move within it does nothing.
+    cell: (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1566,6 +1568,10 @@ impl Editor {
             }
             return rows != 0;
         }
+        // Hex selects nothing.
+        if self.binary {
+            return false;
+        }
         let r = p.rect;
         let past = e.y < r.y || e.y >= r.bottom();
         match (past, p.edge) {
@@ -1576,10 +1582,14 @@ impl Editor {
             }
             _ => {}
         }
-        if self.binary {
-            return false;
-        }
         let y = e.y.clamp(r.y, r.bottom() - 1);
+        // A mouse reports far more often than it crosses a character.
+        let look = self.look();
+        let cell = look.at(self.text_x(r), r.y, e.x, y);
+        let Some(p) = self.press.as_mut().filter(|p| p.cell != cell) else {
+            return false;
+        };
+        p.cell = cell;
         self.place(e.x, y, r, true);
         true
     }
@@ -1601,9 +1611,7 @@ impl Editor {
         };
         p.edge = Some(cx.after(EDGE_MS));
         self.wheel(rows);
-        if !self.binary {
-            self.place(x, y.clamp(r.y, r.bottom() - 1), r, true);
-        }
+        self.place(x, y.clamp(r.y, r.bottom() - 1), r, true);
         cx.redraw();
     }
 
@@ -2917,6 +2925,7 @@ impl Page for Editor {
                     at: (e.x, e.y),
                     rect: e.rect,
                     edge: None,
+                    cell: (usize::MAX, usize::MAX),
                 });
             }
             PointerKind::Move => {
