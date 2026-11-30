@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "gh0st-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "gh0st-app",
  "gh0st-core",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "gh0st-wayland"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "libc",
 ]

@@ -94,7 +94,7 @@ fn device_apps() -> Vec<apps::App> {
     // A stock Exec may be relative to the app folder, whatever our cwd.
     let executable =
         |p: &Path| gh0st_core::desktop::is_executable(&Path::new(child::APP_CWD).join(p));
-    apps::scan_with(&apps::Dirs::from_env(), &c, &apps::load_pins(), executable)
+    apps::scan_with(&apps::Dirs::from_env(), &c, executable)
         .into_iter()
         .filter(|a| a.file != "desktop.desktop" && !apps::runs_as_root(&a.entry.exec))
         .collect()
