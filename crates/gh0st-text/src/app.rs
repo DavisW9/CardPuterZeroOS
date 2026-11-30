@@ -1953,13 +1953,8 @@ impl Editor {
                     self.find_next(cx);
                 }
             }
-            code::BACKSPACE => {
-                self.search.key(Key::Backspace);
-            }
             _ => {
-                if let Some(c) = k.ch.filter(|c| !c.is_control()) {
-                    self.search.key(Key::Char(c));
-                }
+                self.search.raw(k);
             }
         }
     }
