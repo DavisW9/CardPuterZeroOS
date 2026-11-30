@@ -5,8 +5,9 @@
 //!
 //! `GH0ST_STORE_ART` is optional: a folder of `<package>.png` icons (48 px,
 //! as CI makes them) and `<package>.shot0.png` screenshots. Without it the
-//! apps show letter badges and the screenshot scene shows its error.
+//! apps show letter badges and the screenshot is a plain stand-in.
 
+use gh0st_app::gfx::{Canvas, Rect, Theme};
 use gh0st_app::testing::Driver;
 use gh0st_core::store::{About, App, Catalog, Flags, Icons, Outcome, Pinned, State};
 use gh0st_core::update::{Phase, Progress};
@@ -270,6 +271,26 @@ fn every_scene_keeps_the_design_rules() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// A press on a screenshot's right half goes to the next, as Right does.
+/// The next isn't fetched, so it shows as loading, with no halves to press.
+#[test]
+fn a_press_on_a_screenshot_steps_to_the_next() {
+    use gh0st_app::Target;
+    let raw = |h: &(Rect, Target)| matches!(h.1, Target::Raw(_));
+    let mut seen = false;
+    each_scene(|name, d| {
+        if name != "13-screenshot" {
+            return;
+        }
+        let halves: Vec<(Rect, Target)> = d.hits().into_iter().filter(raw).collect();
+        let (r, _) = halves.iter().max_by_key(|h| h.0.x).expect("two halves");
+        d.click(r.x + r.w / 2, r.y + r.h / 2).wait(50);
+        assert!(!d.hits().iter().any(raw), "the next one loads");
+        seen = true;
+    });
+    assert!(seen);
+}
+
 fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
     let base = std::env::temp_dir().join(format!("gh0st-store-mockups-{}", std::process::id()));
     let art = std::env::var_os("GH0ST_STORE_ART").map(PathBuf::from);
@@ -423,7 +444,7 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         // it is stale.
         let _lock = s.progress.as_ref().map(|p| {
             std::fs::write(run.join("progress"), p.text()).unwrap();
-            let f = std::fs::File::create(upd.join("lock")).unwrap();
+            let f = std::fs::File::create(upd.join("busy")).unwrap();
             // SAFETY: flock on a file this function owns.
             unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
             f
@@ -485,10 +506,22 @@ fn write_catalog(state: &Path, art: Option<&Path>, cache: &Path) {
             .line(p),
         );
     }
-    if let Some(src) = &shot {
-        let dir = cache.join("gh0st-store/shots");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(src, dir.join(format!("{shot_sha}.png"))).unwrap();
+    let dir = cache.join("gh0st-store/shots");
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join(format!("{shot_sha}.png"));
+    match &shot {
+        Some(src) => {
+            std::fs::copy(src, to).unwrap();
+        }
+        None => {
+            let t = Theme::default();
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            let all = c.bounds();
+            c.fill(all, t.c.surface);
+            let band = Rect::new(0, all.h / 3, all.w, all.h / 3);
+            c.fill(band, t.c.accent);
+            gh0st_app::gfx::snapshot::write_png(&c, &to, 1).unwrap();
+        }
     }
     let pngs: Vec<(String, Vec<u8>)> = art
         .map(|a| {

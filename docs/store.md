@@ -301,6 +301,9 @@ three on 5, 6 and 7.
 | s, u, r | find, update all, refresh | the same | | |
 | Esc | hold to exit | back home | back to the list | back to the page |
 
+With a pointer, a press on a screenshot's left or right half shows the
+previous or next one.
+
 On an app's page the top bar names the app. The menu (8) has Find, Update
 all, Refresh, Download from (Auto, GitHub, China; `gh0st.store.mirror`) and
 Categories as. Help opens with an About section that says Gh0st doesn't

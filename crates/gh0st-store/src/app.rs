@@ -44,6 +44,9 @@ const SEGMENT_MS: u64 = 60;
 /// Icon sizes: a list row's badge, and the detail page's.
 const ROW_ICON: u32 = 20;
 const DETAIL_ICON: u32 = 30;
+/// A screenshot's halves, for a pointer.
+const SHOT_PREV: u32 = 1;
+const SHOT_NEXT: u32 = 2;
 
 /// Which apps the list shows. Left and Right step through them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1024,21 +1027,7 @@ impl Store {
             return ui.notice("circle-x", None, "Not in the list any more", "", &[]);
         };
         let t = *ui.theme();
-        let area = ui.area();
-        let x = area.x + t.m.margin + 3;
-        let w = area.w - 2 * (t.m.margin + 3);
-        let top = area.y + 5;
-        let status = if self.has_update(a) {
-            Some(("Update", Tone::Info))
-        } else if self.installed.contains_key(package) {
-            Some(("Installed", Tone::Ok))
-        } else {
-            None
-        };
         let pic = self.pics.get(self.icons.as_ref(), package, DETAIL_ICON);
-        let c = ui.canvas();
-        let b = t.m.badge;
-        let br = Rect::new(x, top, b, b);
         let visual = match &pic {
             Some(img) => Visual::Image(img),
             None => Visual::Letter {
@@ -1046,48 +1035,30 @@ impl Store {
                 tint: t.c.tints[a.package.len() % t.c.tints.len()],
             },
         };
-        widgets::badge(c, &t, br, &visual, false);
-        let tx = br.right() + 9;
-        let mut right = x + w;
-        if let Some((word, tone)) = status {
-            let row = Rect::new(x, top, w, t.f.body_bold.cap() + 6);
-            right = widgets::tag(c, &t, x + w, row, word, tone) - 8;
-        }
-        t.f.body_bold.draw_elided(
-            c,
-            tx,
-            top + t.f.body_bold.cap() + 2,
-            &a.title,
-            right - tx,
-            t.c.fg,
-        );
         let line = words::line(&a.author, &a.version, a.size);
-        t.f.small
-            .draw_elided(c, tx, top + b - 3, &line, x + w - tx, t.c.muted);
-        let mut y = br.bottom() + 6;
-        if self.busy_with(package) {
-            let (label, pct) = self.busy_label(a);
-            widgets::progress(c, &t, Rect::new(x, y, w, 24), &label, pct, self.phase);
-            y += 28;
+        let busy = self.busy_with(package);
+        // The risks first. What doesn't fit is in Help. A run's bar takes
+        // their place.
+        let pills = if busy {
+            Vec::new()
         } else {
-            // Pills in one row: the risks first. What doesn't fit is in Help.
-            let row = Rect::new(x, y, w, 16);
-            let mut px = x;
-            let mut any = false;
-            for (word, tone) in words::pills(a.flags) {
-                let pw = widgets::tag_w(&t, word);
-                if px + pw > x + w {
-                    break;
-                }
-                widgets::tag(c, &t, px + pw, row, word, tone);
-                px += pw + 5;
-                any = true;
-            }
-            if any {
-                y += 20;
-            }
+            words::pills(a.flags)
+        };
+        let mut h = Header::new(&a.title)
+            .picture(visual)
+            .meta(&line)
+            .tags(&pills);
+        if self.has_update(a) {
+            h = h.tag("Update", Tone::Info);
+        } else if self.installed.contains_key(package) {
+            h = h.tag("Installed", Tone::Ok);
         }
-        ui.space(y - top - 5);
+        ui.header(&h);
+        if busy {
+            let (label, pct) = self.busy_label(a);
+            ui.space(t.m.block_gap);
+            ui.progress(&label, pct, self.phase);
+        }
         let text = match &self.about {
             Some(ab) if !ab.description.is_empty() => ab.description.as_str(),
             _ => a.summary.as_str(),
@@ -1128,7 +1099,15 @@ impl Store {
                 let a = ui.area();
                 let c = ui.canvas();
                 c.image(a.x + (a.w - img.w) / 2, a.y + (a.h - img.h) / 2, img);
-                widgets::page_dots(c, &t, a.right() - 6, a.bottom() - 6, i, n);
+                let m = t.m.margin;
+                widgets::page_dots(c, &t, a.right() - m, a.bottom() - m, i, n);
+                if n > 1 {
+                    // A press on either half steps that way, as Left and Right.
+                    let half = a.w / 2;
+                    ui.hit(Rect::new(a.x, a.y, half, a.h), Target::Raw(SHOT_PREV));
+                    let next = Rect::new(a.x + half, a.y, a.w - half, a.h);
+                    ui.hit(next, Target::Raw(SHOT_NEXT));
+                }
             }
             None if self.shot_failed => ui.notice(
                 "images",
@@ -1341,15 +1320,13 @@ impl Page for Store {
                 }
             }
             View::Shots(p, i) => {
-                let n = self.about.as_ref().map_or(0, |a| a.shots.len());
-                let to = match key {
-                    Key::Left | Key::Up => cycle(i, -1, n),
-                    Key::Right | Key::Down => cycle(i, 1, n),
-                    Key::Enter if self.shot_failed => i,
+                let d = match key {
+                    Key::Left | Key::Up => -1,
+                    Key::Right | Key::Down => 1,
+                    Key::Enter if self.shot_failed => 0,
                     _ => return,
                 };
-                self.view = View::Shots(p, to);
-                self.load_shot(cx);
+                self.step_shot(cx, p, i, d);
             }
         }
         self.sync_segment(cx);
@@ -1424,6 +1401,49 @@ impl Page for Store {
             }
             _ => {}
         }
+    }
+
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let View::Shots(p, i) = self.view.clone() else {
+            return false;
+        };
+        let d = match (e.kind, e.target) {
+            (PointerKind::Press, Some(Target::Raw(SHOT_PREV))) => -1,
+            (PointerKind::Press, Some(Target::Raw(SHOT_NEXT))) => 1,
+            _ => return false,
+        };
+        self.step_shot(cx, p, i, d);
+        true
+    }
+
+    /// Where the screen has room: who made the app, its version and size
+    /// in a list; its category and licence on its page, which shows the
+    /// rest.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let mut d = Vec::new();
+        match &self.view {
+            View::List => {
+                let Some(a) = self.selected().and_then(|p| self.app(&p)) else {
+                    return d;
+                };
+                if !a.author.is_empty() {
+                    d.push(("By", a.author.clone()));
+                }
+                d.push(("Version", a.version.clone()));
+                d.push(("Size", update::size_text(a.size)));
+            }
+            View::Detail(p) => {
+                let Some(a) = self.app(p) else {
+                    return d;
+                };
+                d.push(("Category", a.category.clone()));
+                if !a.licence.is_empty() {
+                    d.push(("Licence", a.licence.clone()));
+                }
+            }
+            _ => {}
+        }
+        d
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -1549,6 +1569,14 @@ impl Store {
                 self.list.key(k);
             }
         }
+    }
+
+    /// To the screenshot `d` from `i`, wrapping; 0 loads `i` again.
+    fn step_shot(&mut self, cx: &mut Cx, package: String, i: usize, d: i32) {
+        let n = self.about.as_ref().map_or(0, |a| a.shots.len());
+        let to = if d == 0 { i } else { cycle(i, d, n) };
+        self.view = View::Shots(package, to);
+        self.load_shot(cx);
     }
 
     fn open_selected(&mut self, cx: &mut Cx) {
