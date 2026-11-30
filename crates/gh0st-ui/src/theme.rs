@@ -294,6 +294,9 @@ pub struct Metrics {
     pub dialog_margin: i32,
     /// What a scrolled list gives up on its right for the scrollbar.
     pub scrollbar_w: i32,
+    /// The caret where text goes: its width, and its gap after typed text.
+    pub caret_w: i32,
+    pub caret_gap: i32,
     /// A form's text field, its label above, a line under it that says
     /// what is wrong, and the space between two fields.
     pub field_h: i32,
@@ -379,10 +382,7 @@ pub struct Lesson {
     pub word_gap: i32,
     pub board_gap: i32,
     pub rows_gap: i32,
-    /// The caret after what is typed: its gap, width, and how far it
-    /// stands over and under the capitals.
-    pub caret_gap: i32,
-    pub caret_w: i32,
+    /// How far the caret stands over and under the capitals.
     pub caret_above: i32,
     pub caret_below: i32,
     /// The moving lesson's board: in from the margin, a square's pitch,
@@ -1288,6 +1288,8 @@ pub const CARDPUTER: Metrics = Metrics {
     card_inset: 12,
     dialog_margin: 22,
     scrollbar_w: 4,
+    caret_w: 2,
+    caret_gap: 1,
     field_h: 22,
     field_label_h: 17,
     field_note_h: 18,
@@ -1334,8 +1336,6 @@ pub const CARDPUTER: Metrics = Metrics {
         word_gap: 10,
         board_gap: 4,
         rows_gap: 2,
-        caret_gap: 1,
-        caret_w: 2,
         caret_above: 2,
         caret_below: 4,
         board_in: 4,
@@ -1466,6 +1466,7 @@ pub const QR_QUIET: i32 = 2;
 
 /// How far dim terminal text fades toward its background, of 255.
 pub const TERM_DIM: u8 = 140;
+
 /// The terminal's underline and bar cursors, and its scroll mark, in px.
 pub const TERM_CURSOR_W: i32 = 2;
 

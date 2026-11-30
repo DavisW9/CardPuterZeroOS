@@ -965,6 +965,11 @@ fit a rect, `cell(x, y, col, row)` a cell's rect, and `at(x, y, px, py)`
 the cell under a point, for a pointer press. A bigger screen fits more
 cells, never bigger ones.
 
+Where text goes, draw the caret with `gfx::widgets::caret(c, t, x, top, h,
+typing)`: `theme().m.caret_w` wide, in the accent while keys type there and
+muted while they don't. Fields, the search bar, Text and setup's lesson
+all draw this one, so a caret looks the same in every app.
+
 ## Work in the background
 
 `cx.spawn` runs a program without a shell. Its output reaches `job` a line at

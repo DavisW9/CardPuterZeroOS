@@ -763,7 +763,15 @@ pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
     );
     let field = Rect::new(tx, r.y + 1, lx - pill - 16 - tx, r.h - 1);
     let end = text_in(c, t.f.body, field, query, t.c.fg);
-    c.fill(Rect::new(end + 2, r.y + 4, 1, r.h - 7), t.c.accent);
+    caret(c, t, end + t.m.caret_gap, r.y + 4, r.h - 7, true);
+}
+
+/// The caret where text goes, `h` tall from `top`: in the accent while
+/// keys type there, muted while they don't. Every app's caret is this
+/// one: a field's, the editor's, a lesson's.
+pub fn caret(c: &mut Canvas, t: &Theme, x: i32, top: i32, h: i32, typing: bool) {
+    let ink = if typing { t.c.accent } else { t.c.muted };
+    c.fill(Rect::new(x, top, t.m.caret_w, h), ink);
 }
 
 pub fn page_dots(c: &mut Canvas, t: &Theme, right: i32, cy: i32, page: usize, count: usize) {
@@ -1600,7 +1608,7 @@ pub fn text_field(
         text_in(c, f, inner, text, t.c.fg)
     };
     if cursor {
-        c.fill(Rect::new(end + 1, r.y + 5, 1, r.h - 10), t.c.accent);
+        caret(c, t, end + t.m.caret_gap, r.y + 5, r.h - 10, true);
     }
 }
 

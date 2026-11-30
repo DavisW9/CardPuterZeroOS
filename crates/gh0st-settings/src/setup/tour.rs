@@ -409,8 +409,7 @@ fn typing(ui: &mut Ui, word: &str, typed: usize, note: &str) {
         x = f.draw(c, x, base, &ch.to_string(), col);
         if i + 1 == typed {
             let h = l.caret_above + f.cap() + l.caret_below;
-            let caret = Rect::new(x + l.caret_gap, r.y - l.caret_above, l.caret_w, h);
-            c.fill(caret, t.c.accent);
+            widgets::caret(c, &t, x + t.m.caret_gap, r.y - l.caret_above, h, true);
         }
     }
 }
