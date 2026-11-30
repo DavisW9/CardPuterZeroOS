@@ -12,6 +12,7 @@ pub mod icon;
 pub mod image;
 pub mod lint;
 pub mod qr;
+pub mod screen;
 pub mod snapshot;
 pub mod text;
 pub mod theme;

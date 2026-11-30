@@ -253,7 +253,8 @@ stock alike, as home shows them. Each opens on a virtual panel and
 keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
 `gh0st-panel-modules`), which the package loads at install and at boot:
 
-- Each open of `/dev/gh0st-vfb` makes a 320x170 RGB565 framebuffer and a
+- Each open of `/dev/gh0st-vfb` makes a 320x170 RGB565 framebuffer (or one
+  of the size `GH0ST_VFB_SIZE` asks, before the app starts) and a
   keyboard. Deferred I/O tracks the app's writes; `read()` and `poll()`
   on the control fd give the rows that changed, so nothing polls.
   `write()` types into the keyboard. Closing the fd removes both. At most
@@ -293,3 +294,10 @@ and about 1.8 cores.
 
 `gh0st.desktop.mode` picks the mode: `1280x720` (the default),
 `1920x1080`, or `auto` for the display's own.
+
+`gh0st.desktop.scale` (the Desktop's App scale) is how many TV pixels an
+app's pixel takes: `auto`, or 2 to 6. An app marked `X-Gh0st-Screen=any`
+gets a panel of its window's room divided by it (`gh0st_ui::screen::fit`):
+at 720p, Auto is 4x, about the panel's size, and 2x gives 640x344 with
+twice the rows. Any other app keeps 320x170. The size is fixed when the
+window opens: a device app has no link to hear a resize on.

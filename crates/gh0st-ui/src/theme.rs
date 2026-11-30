@@ -1394,20 +1394,29 @@ impl Metrics {
     /// the faces are baked at theirs: a bigger screen shows more, not
     /// bigger. 320x170 is the CardputerZero's panel, keys under it.
     pub const fn for_display(w: i32, h: i32) -> Metrics {
+        Metrics::for_screen(w, h, w == CARDPUTER.width && h == CARDPUTER.height)
+    }
+
+    /// As [`for_display`](Metrics::for_display), saying whether the number
+    /// keys sit under the screen: not in a window on a TV, whatever its
+    /// size.
+    pub const fn for_screen(w: i32, h: i32, keys_under: bool) -> Metrics {
         let mut m = CARDPUTER;
-        if w == CARDPUTER.width && h == CARDPUTER.height {
+        if keys_under && w == CARDPUTER.width && h == CARDPUTER.height {
             return m;
         }
         m.width = w;
         m.height = h;
-        m.keys_under = false;
-        // Room over each chip for its key's number.
-        m.hint_h = CARDPUTER.hint_h + KEY_ROW_H;
-        // Five even slots, as no key sits under any of them.
-        let mut i = 0;
-        while i < 5 {
-            m.softkey_x[i] = w * (2 * i as i32 + 1) / 10;
-            i += 1;
+        m.keys_under = keys_under;
+        if !keys_under {
+            // Room over each chip for its key's number.
+            m.hint_h = CARDPUTER.hint_h + KEY_ROW_H;
+            // Five even slots, as no key sits under any of them.
+            let mut i = 0;
+            while i < 5 {
+                m.softkey_x[i] = w * (2 * i as i32 + 1) / 10;
+                i += 1;
+            }
         }
         let grid_w = w - 2 * m.margin - m.scrollbar_w;
         let grid_h = h - m.bar_h - m.hint_h - 2 * m.grid_v;
@@ -1430,11 +1439,14 @@ impl Theme {
         }
     }
 
-    /// As [`new`](Theme::new), for a screen of `w` by `h`.
-    pub const fn sized(c: Palette, w: i32, h: i32) -> Theme {
+    /// As [`new`](Theme::new), for a screen of `w` by `h`. `GH0ST_KEYS=apart`
+    /// says no keys sit under it, as on the TV.
+    pub fn sized(c: Palette, w: i32, h: i32) -> Theme {
+        let apart = std::env::var("GH0ST_KEYS").is_ok_and(|v| v == "apart");
+        let under = !apart && w == CARDPUTER.width && h == CARDPUTER.height;
         Theme {
             c,
-            m: Metrics::for_display(w, h),
+            m: Metrics::for_screen(w, h, under),
             f: FONTS,
         }
     }
@@ -1461,6 +1473,8 @@ mod tests {
         assert_eq!((m.row_h, m.bar_h), (CARDPUTER.row_h, CARDPUTER.bar_h));
         assert!(m.hint_h > CARDPUTER.hint_h, "room to name the keys");
         assert_eq!(Metrics::for_display(640, 480).cols, 8);
+        let tv = Metrics::for_screen(320, 170, false);
+        assert!(!tv.keys_under && tv.hint_h > CARDPUTER.hint_h);
     }
 
     #[test]

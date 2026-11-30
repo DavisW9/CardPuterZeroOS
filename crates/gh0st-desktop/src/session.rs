@@ -25,6 +25,10 @@ pub const CARD: &str = "/dev/dri/card0";
 /// `gh0st.desktop.mode`: `WxH`, or `auto` for the display's own.
 pub const MODE_KEY: &str = "gh0st.desktop.mode";
 pub const DEFAULT_MODE: Mode = Mode::Fixed(1280, 720);
+/// `gh0st.desktop.scale`: how many TV pixels an app's pixel takes, `auto`
+/// or 1 to 8. An app that lays out on any screen gets its window's size
+/// divided by it; auto keeps the panel's size, and less gives more room.
+pub const SCALE_KEY: &str = "gh0st.desktop.scale";
 /// Between asking the session to end and killing it, as the shell does.
 const GRACE_MS: u64 = 3000;
 
@@ -160,6 +164,8 @@ pub struct Settings {
     pub palette: Palette,
     pub wallpaper: String,
     pub mode: Mode,
+    /// `gh0st.desktop.scale`; None is auto.
+    pub scale: Option<u32>,
 }
 
 impl Settings {
@@ -172,6 +178,7 @@ impl Settings {
                 .unwrap_or(config::DEFAULT_WALLPAPER)
                 .to_string(),
             mode: Mode::parse(c.get_str(MODE_KEY)),
+            scale: gh0st_ui::screen::parse_scale(c.get_str(SCALE_KEY)),
         }
     }
 }

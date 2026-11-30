@@ -11,6 +11,8 @@ pub const H: u32 = 170;
 const CONTROL: &str = "/dev/gh0st-vfb";
 /// `_IOR('G', 1, struct gh0st_vfb_info)`: an s32 and 32 bytes.
 const INFO: libc::c_ulong = 0x8024_4701;
+/// `_IOW('G', 2, struct gh0st_vfb_size)`: two u32s, asked before `INFO`.
+const SIZE: libc::c_ulong = 0x4008_4702;
 /// The device keyboard's names, which stock apps open by path.
 pub const KEYBOARD_BY_PATH: &str = "/dev/input/by-path/platform-3f804000.i2c-event";
 pub const KEYBOARD_ALIAS: &str = "/dev/input/cardputer-zero-internal";
@@ -18,14 +20,22 @@ pub const KEYBOARD_ALIAS: &str = "/dev/input/cardputer-zero-internal";
 /// The scale a panel app's window takes on a display of `w` by `h`: the
 /// largest whole number that leaves room for the bar and the gaps.
 pub fn scale_for(w: u32, h: u32) -> u32 {
-    let by_w = w.saturating_sub(24) / W;
-    let by_h = h.saturating_sub(64) / H;
-    by_w.min(by_h).clamp(1, 6)
+    let (w, h) = space(w, h);
+    (w / W).min(h / H).clamp(1, 6)
+}
+
+/// The room a window of ours takes on a display of `w` by `h`: the bar and
+/// the gaps left out, as `scale_for` leaves them.
+pub fn space(w: u32, h: u32) -> (u32, u32) {
+    (w.saturating_sub(24), h.saturating_sub(64))
 }
 
 /// A virtual panel and keyboard, for as long as this is open.
 pub struct Pair {
     ctl: OwnedFd,
+    /// The panel's size: the device's, or a window's at the user's scale.
+    pub w: u32,
+    pub h: u32,
     pub fb: PathBuf,
     pub event: PathBuf,
     map: *const u16,
@@ -37,7 +47,22 @@ impl Pair {
     /// Makes a pair. The keyboard's node may lag its device by a moment
     /// while udev makes it: wait up to half a second.
     pub fn open() -> std::io::Result<Pair> {
+        Pair::open_sized(None)
+    }
+
+    /// As [`open`](Pair::open), with a panel of `size` for an app that
+    /// lays out on any screen. A module too old to size one gives the
+    /// device's.
+    pub fn open_sized(size: Option<(u32, u32)>) -> std::io::Result<Pair> {
         let ctl = open(Path::new(CONTROL), libc::O_RDWR | libc::O_NONBLOCK)?;
+        let (mut w, mut h) = (W, H);
+        if let Some((sw, sh)) = size.filter(|&s| s != (W, H)) {
+            let arg = [sw, sh];
+            // SAFETY: the ioctl reads two u32s from arg.
+            if unsafe { libc::ioctl(ctl.as_raw_fd(), SIZE as _, arg.as_ptr()) } == 0 {
+                (w, h) = (sw, sh);
+            }
+        }
         let mut info = [0u8; 36];
         // SAFETY: the ioctl fills 36 bytes, the size of info.
         if unsafe { libc::ioctl(ctl.as_raw_fd(), INFO as _, info.as_mut_ptr()) } != 0 {
@@ -75,7 +100,7 @@ impl Pair {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let fb_fd = fb_fd?;
-        let map_len = (W * H * 2) as usize;
+        let map_len = (w * h * 2) as usize;
         // SAFETY: a read-only shared mapping of the panel, unmapped in Drop.
         let map = unsafe {
             libc::mmap(
@@ -92,6 +117,8 @@ impl Pair {
         }
         Ok(Pair {
             ctl,
+            w,
+            h,
             fb,
             event,
             map: map.cast(),
@@ -136,8 +163,8 @@ impl Pair {
 
     /// The panel's pixels, RGB565.
     pub fn pixels(&self) -> &[u16] {
-        // SAFETY: the mapping holds W * H u16s and lives as long as self.
-        unsafe { std::slice::from_raw_parts(self.map, (W * H) as usize) }
+        // SAFETY: the mapping holds w * h u16s and lives as long as self.
+        unsafe { std::slice::from_raw_parts(self.map, (self.w * self.h) as usize) }
     }
 }
 
@@ -161,21 +188,21 @@ fn open(p: &Path, flags: i32) -> std::io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// The scale the panel takes in a window of `w` by `h`: the largest whole
-/// number that fits, at least 1.
-pub fn fit(w: u32, h: u32) -> u32 {
-    (w / W).min(h / H).max(1)
+/// The scale a panel of `sw` by `sh` takes in a window of `w` by `h`: the
+/// largest whole number that fits, at least 1.
+pub fn fit(w: u32, h: u32, sw: u32, sh: u32) -> u32 {
+    (w / sw.max(1)).min(h / sh.max(1)).max(1)
 }
 
-/// The panel into a window of `dw` by `dh`, XRGB8888: at the largest whole
-/// scale that fits, centred, the rest black.
-pub fn draw(src: &[u16], dst: &mut [u32], dw: u32, dh: u32) {
-    let (w, h) = (W as usize, H as usize);
+/// A panel of `sw` by `sh` into a window of `dw` by `dh`, XRGB8888: at the
+/// largest whole scale that fits, centred, the rest black.
+pub fn draw(src: &[u16], sw: u32, sh: u32, dst: &mut [u32], dw: u32, dh: u32) {
+    let (w, h) = (sw as usize, sh as usize);
     let (dw, dh) = (dw as usize, dh as usize);
     if src.len() < w * h || dst.len() < dw * dh {
         return;
     }
-    let s = fit(dw as u32, dh as u32) as usize;
+    let s = fit(dw as u32, dh as u32, sw, sh) as usize;
     let (pw, ph) = ((w * s).min(dw), (h * s).min(dh));
     let (x0, y0) = ((dw - pw) / 2, (dh - ph) / 2);
     dst[..dw * dh].fill(0);
@@ -272,7 +299,7 @@ mod tests {
         src[(W * H - 1) as usize] = 0x001f; // blue
         let (dw, dh) = (W * 2, H * 2);
         let mut dst = vec![0u32; (dw * dh) as usize];
-        draw(&src, &mut dst, dw, dh);
+        draw(&src, W, H, &mut dst, dw, dh);
         let dw = dw as usize;
         assert_eq!(dst[0], 0x00ff_0000);
         assert_eq!(dst[1], 0x00ff_0000);
@@ -287,7 +314,7 @@ mod tests {
         // Room for 2 across, 3 down: 2 it is, with black above and below.
         let (dw, dh) = (W * 2 + 10, H * 3);
         let mut dst = vec![7u32; (dw * dh) as usize];
-        draw(&src, &mut dst, dw, dh);
+        draw(&src, W, H, &mut dst, dw, dh);
         let at = |x: u32, y: u32| dst[(y * dw + x) as usize];
         let y0 = (dh - H * 2) / 2;
         assert_eq!(at(0, 0), 0, "black around");
@@ -296,7 +323,7 @@ mod tests {
         assert_eq!(at(5 + W * 2 - 1, y0 + H * 2 - 1), 0x00ff_ffff);
         assert_eq!(at(5 + W * 2, y0), 0, "and ends");
         assert_eq!(at(dw / 2, dh - 1), 0);
-        assert_eq!(fit(W - 1, H), 1, "never under 1");
+        assert_eq!(fit(W - 1, H, W, H), 1, "never under 1");
     }
 
     #[test]

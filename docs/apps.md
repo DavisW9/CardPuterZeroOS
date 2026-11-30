@@ -18,6 +18,10 @@ launcher ships.
   must be `Application`), and our own `X-Gh0st-Background` (see Pausing)
   and `X-Gh0st-Sandbox` and `X-Gh0st-Closable`, which only our own apps
   may use (`isolation.md`, Leaving).
+- `X-Gh0st-Screen=any` says the app lays out on a screen of any size, as SDK
+  apps do. On the TV its window gets a screen of its own size at the
+  user's scale, and `GH0ST_KEYS=apart` says no keys sit under it. Without
+  it an app gets the panel's 320x170, scaled up.
 - `Hidden=true` drops the entry. `NoDisplay=true` keeps it off home and
   Settings > Apps, but it may still open files.
 - `Exec` follows the stock rule. It contains no `| & ; < > $ \` or backtick,

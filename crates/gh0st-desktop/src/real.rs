@@ -53,6 +53,9 @@ pub struct Real {
     focused_panel: Option<SurfaceId>,
     /// How many TV pixels a panel pixel takes, from the mode.
     scale: u32,
+    /// The user's scale for apps that lay out on any screen; None is auto.
+    app_scale: Option<u32>,
+    screen_w: i32,
     /// Device apps' cgroups made this session.
     panel_stems: Vec<String>,
     /// The bar and app menu on the TV.
@@ -293,6 +296,8 @@ impl Real {
             panels: Vec::new(),
             focused_panel: None,
             scale: 3,
+            app_scale: None,
+            screen_w: 1280,
             panel_stems: Vec::new(),
             topbar: None,
             #[cfg(target_os = "linux")]
@@ -510,7 +515,7 @@ impl Real {
             return;
         };
         if let Some(frame) = c.window_frame(w) {
-            panel::draw(p.pair.pixels(), frame, dw, dh);
+            panel::draw(p.pair.pixels(), p.pair.w, p.pair.h, frame, dw, dh);
             if c.present(w, 0..dh).is_ok() {
                 p.dirty = false;
             }
@@ -816,7 +821,12 @@ impl Tv for Real {
             Mode::Fixed(_, h) => h as i32,
             Mode::Auto => 1080,
         };
+        self.screen_w = match mode {
+            Mode::Fixed(w, _) => w as i32,
+            Mode::Auto => 1920,
+        };
         let mut s = Settings::read(&paths.config);
+        self.app_scale = s.scale;
         s.mode = mode;
         match session::start(&paths, &s) {
             Ok(r) => {
@@ -935,7 +945,14 @@ impl Tv for Real {
             .find(|a| a.file == file)
             .cloned()
             .ok_or_else(|| "That app is gone.".to_string())?;
-        let pair = Pair::open().map_err(|e| format!("No virtual panel: {e}"))?;
+        // An app that lays out on any screen gets a panel of its window's
+        // size at the user's scale; any other, the device's.
+        let fit = app.entry.any_screen.then(|| {
+            let (w, h) = panel::space(self.screen_w as u32, self.screen_h as u32);
+            gh0st_ui::screen::fit(w, h, self.app_scale)
+        });
+        let pair = Pair::open_sized(fit.map(|f| (f.w, f.h)))
+            .map_err(|e| format!("No virtual panel: {e}"))?;
         let c = config::Config::load(&paths.config);
         let terminal = c
             .get_str(config::key::TERMINAL)
@@ -999,7 +1016,11 @@ impl Tv for Real {
         };
         let extra = child::Extra {
             cgroup: cgroup.as_deref(),
-            env: vec![("PULSE_PROP", format!("gh0st.app={stem}"))],
+            env: vec![
+                ("PULSE_PROP", format!("gh0st.app={stem}")),
+                // No keys sit under a window: chips say which is theirs.
+                ("GH0ST_KEYS", "apart".to_string()),
+            ],
             keep_fd: None,
             // Killed outright, the Desktop can't end its device apps: the
             // kernel does.
@@ -1007,13 +1028,18 @@ impl Tv for Real {
         };
         let pid = child::spawn_with(&argv, &dev, false, None, &extra)
             .map_err(|e| format!("{} didn't start: {e}", app.entry.name))?;
-        let s = self.scale;
+        // The panel it got: a module too old to size one gives the device's.
+        let (pw, ph) = (pair.w, pair.h);
+        let s = match fit {
+            Some(f) if (pw, ph) == (f.w, f.h) => f.scale,
+            _ => self.scale,
+        };
         let opened = self.client.as_mut().map(|c| {
             c.open_window(
                 &app.entry.name,
                 &format!("gh0st-panel-{stem}"),
-                (panel::W * s, panel::H * s),
-                (panel::W, panel::H),
+                (pw * s, ph * s),
+                (pw, ph),
             )
         });
         let window = match opened {

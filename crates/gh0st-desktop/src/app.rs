@@ -10,7 +10,7 @@
 
 use crate::keys::{self, Mouse, Send};
 use crate::menu::{self, Entry};
-use crate::session::{MODE_KEY, Mode};
+use crate::session::{MODE_KEY, Mode, SCALE_KEY};
 use crate::tv::{Phase, Tv, Window};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
@@ -27,12 +27,24 @@ const QUIT: u32 = 6;
 const START: u32 = 7;
 const FLOAT: u32 = 8;
 const FULLSCREEN: u32 = 9;
+const SCALE: u32 = 10;
 
 /// The modes `gh0st.desktop.mode` takes, as the menu names them.
 const MODES: &[(&str, &str)] = &[
     ("1280x720", "720p"),
     ("1920x1080", "1080p"),
     ("auto", "The TV's own"),
+];
+
+/// The scales `gh0st.desktop.scale` takes, as the menu names them. Auto
+/// keeps the panel's size; less gives an app more room.
+const SCALES: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("2", "2x"),
+    ("3", "3x"),
+    ("4", "4x"),
+    ("5", "5x"),
+    ("6", "6x"),
 ];
 
 /// After asking the session to end, the wait before killing what is left.
@@ -64,6 +76,8 @@ pub struct App {
     quitting: bool,
     /// `gh0st.desktop.mode` as the config holds it.
     mode: String,
+    /// `gh0st.desktop.scale` as the config holds it.
+    scale: String,
     /// What we told the shell of the TV's use.
     in_use: bool,
     /// The next minute, for the TV's clock, while a session runs.
@@ -92,6 +106,7 @@ impl App {
             kill: None,
             quitting: false,
             mode: MODES[0].0.into(),
+            scale: SCALES[0].0.into(),
             in_use: false,
             clock: None,
             keys_told: None,
@@ -174,6 +189,13 @@ impl App {
             Phase::Stopping => self.quitting = true,
             _ => cx.quit(),
         }
+    }
+
+    fn scale_label(&self) -> &'static str {
+        SCALES
+            .iter()
+            .find(|(k, _)| *k == self.scale)
+            .map_or(SCALES[0].1, |(_, l)| *l)
     }
 
     fn mode_label(&self) -> &'static str {
@@ -384,6 +406,7 @@ impl Page for App {
         }
         c.group("Settings");
         c.add(Command::choice(MODE, "Resolution", self.mode_label()));
+        c.add(Command::choice(SCALE, "App scale", self.scale_label()));
         c.group("");
         let quit = Command::action(
             QUIT,
@@ -441,6 +464,22 @@ impl Page for App {
                 };
                 self.mode = MODES[next].0.into();
                 cx.settings().set_str(MODE_KEY, &self.mode);
+                if self.tv.phase() == Phase::On {
+                    cx.toast("At the next start");
+                }
+            }
+            SCALE => {
+                let i = SCALES
+                    .iter()
+                    .position(|(k, _)| *k == self.scale)
+                    .unwrap_or(0);
+                let n = SCALES.len();
+                let next = match step {
+                    Step::Prev => (i + n - 1) % n,
+                    _ => (i + 1) % n,
+                };
+                self.scale = SCALES[next].0.into();
+                cx.settings().set_str(SCALE_KEY, &self.scale);
                 if self.tv.phase() == Phase::On {
                     cx.toast("At the next start");
                 }
@@ -530,6 +569,9 @@ impl Page for App {
         unsafe { std::env::remove_var(gh0st_core::link::ENV) };
         if let Some(m) = cx.settings().get_str(MODE_KEY) {
             self.mode = m.to_string();
+        }
+        if let Some(s) = cx.settings().get_str(SCALE_KEY) {
+            self.scale = s.to_string();
         }
         self.sync(cx);
     }

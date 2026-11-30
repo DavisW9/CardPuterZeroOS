@@ -34,6 +34,10 @@ pub struct DesktopEntry {
     /// `X-Gh0st-Closable=false`: Esc held doesn't close the app. Honoured
     /// only for our own apps: the Desktop app passes Esc on to the TV.
     pub no_esc_close: bool,
+    /// `X-Gh0st-Screen=any`: the app lays out on a screen of any size, as
+    /// SDK apps do. On the TV its window gets a screen of the window's own
+    /// size at the user's scale; any other app gets the panel's 320x170.
+    pub any_screen: bool,
 }
 
 /// At most this many `MimeType=` entries are kept.
@@ -133,6 +137,7 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
             "Sysplause" => e.sysplause = truthy(&v),
             "X-Gh0st-Background" => e.background = truthy(&v),
             "X-Gh0st-Sandbox" => e.no_sandbox = !truthy(&v),
+            "X-Gh0st-Screen" => e.any_screen = v == "any",
             "X-Gh0st-Closable" => e.no_esc_close = !truthy(&v),
             "MimeType" => {
                 e.mime_types = v
