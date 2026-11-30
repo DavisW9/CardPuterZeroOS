@@ -2645,6 +2645,83 @@ impl Page for Settings {
         }
     }
 
+    /// What the selected row doesn't say, where the screen has room: a
+    /// network's security and address, a device's address, an app's file,
+    /// the system under About.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let yes = |b: bool| if b { "Yes" } else { "No" }.to_string();
+        let s = &self.state;
+        let Some((act, _)) = self.selected_act() else {
+            return Vec::new();
+        };
+        let mut v = match (&self.top().0, act) {
+            (PageId::Wifi, Act::Run(Command::Join(ssid)) | Act::Open(PageId::Conn(ssid))) => {
+                let Some(n) = s.networks.iter().find(|n| n.ssid == ssid) else {
+                    return Vec::new();
+                };
+                let security = match (n.enterprise, n.secure) {
+                    (true, _) => "802.1X",
+                    (false, true) => "Password",
+                    (false, false) => "Open",
+                };
+                let mut v = vec![
+                    ("Security", security.to_string()),
+                    ("Signal", format!("{} of 4 bars", n.bars)),
+                    ("Saved", yes(n.known)),
+                ];
+                if n.active {
+                    if let Some(ip) = s.ifaces.iter().find(|i| i.kind == "wifi") {
+                        v.insert(0, ("Address", ip.ipv4.clone()));
+                    }
+                }
+                v
+            }
+            (PageId::Bluetooth, Act::Run(Command::Device(path))) => self
+                .bt_device(&path)
+                .map(|d| {
+                    vec![
+                        ("Address", d.mac.clone()),
+                        ("Paired", yes(d.paired)),
+                        ("Connected", yes(d.connected)),
+                    ]
+                })
+                .unwrap_or_default(),
+            (PageId::Apps, _) => self
+                .selected_app()
+                .map(|a| {
+                    let folder = if a.folder.is_empty() {
+                        "Home".to_string()
+                    } else {
+                        a.folder.clone()
+                    };
+                    vec![
+                        ("File", a.file.clone()),
+                        ("Sandbox", yes(a.isolation.sandbox)),
+                        ("Folder", folder),
+                    ]
+                })
+                .unwrap_or_default(),
+            (PageId::Root, Act::Open(PageId::Wifi | PageId::Network)) => {
+                let Some(i) = s.ifaces.iter().find(|i| !i.ipv4.is_empty()) else {
+                    return Vec::new();
+                };
+                vec![
+                    ("Address", i.ipv4.clone()),
+                    ("Gateway", i.gateway.clone()),
+                    ("Name", s.hostname.clone()),
+                ]
+            }
+            (PageId::Root, Act::Open(PageId::About)) => s
+                .about
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        v.retain(|(_, value)| !value.is_empty());
+        v
+    }
+
     /// A press on a row arrives as Up and Down, then Enter. While a pin
     /// moves those would move it, and setup's network step keeps off its
     /// Wi-Fi switch: both take the press and do nothing.

@@ -34,3 +34,23 @@ fn a_click_opens_a_row_and_the_wheel_moves_the_selection() {
     d.wheel(x, y, -3);
     assert_eq!(row(&mut d, 0).2, 1);
 }
+
+/// Where the screen has room, About's row shows the system under the
+/// page. PgDn twice reaches it.
+#[test]
+fn a_taller_screen_shows_the_selected_row_s_detail() {
+    common::stub_tools();
+    let mut d = Driver::sized(Settings::new(), 320, 240);
+    d.jobs(5000);
+    let strip = |d: &mut Driver| {
+        let c = d.frame();
+        (180..200)
+            .flat_map(|y| (0..320).map(move |x| (x, y)))
+            .map(|(x, y)| c.get(x, y))
+            .collect::<Vec<_>>()
+    };
+    let display = strip(&mut d);
+    d.keys("pagedown\npagedown");
+    assert_eq!(d.title(), "Settings");
+    assert_ne!(strip(&mut d), display, "About's detail is drawn");
+}
