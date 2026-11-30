@@ -220,6 +220,45 @@ slots belong to those keys. `design.md` has the rules; in short:
 - Slot centres follow the keys. Stock puts them at x = 49, 105, 161, 217 and
   273. Ours are in `theme.rs`.
 
+## The mouse
+
+The shell owns the mouse, as a desktop does. Where gh0st's panel driver
+holds overlays it reads every mouse, touchscreen and tablet in
+`/dev/input`, follows them coming and going with inotify, and never grabs
+one. On M5's driver, and on stock M5 OS, there is no mouse.
+
+- **One cursor**, in the driver's slot 2, over the app, the top bar,
+  banners and toasts. It shows once a mouse moves and goes at the next key
+  press. Moving it draws no frame, and a still mouse wakes nothing. A touch
+  needs none. A driver without slot 2 shows none, and then only a touch
+  works. Screenshots leave it out.
+- **Input.** Motion, a press or the wheel counts as a key does: it puts
+  off the dim and the dark, and wakes a dark screen without doing more,
+  its release included. The lock screen still wants the keyboard for the
+  password.
+- **An app of version 5** hears what lands on its page as `pointer`: the
+  press, the release, the wheel, and motion only while the button is down,
+  one move a wake. The release, or a cancel, goes to the app that had the
+  press. The rows where the shell draws the bar are the shell's.
+- **Any other app**, stock ones included, hears nothing, and the cursor
+  hides over it.
+- **On the bar**, a click does what a key would. Over an app, its icon goes
+  home, as the Home key. On home and the switcher, the mark is home, an
+  app's slot in the dock brings it up as its card would, and the bell opens
+  the notifications. The clock, the battery, the network, tabs and titles
+  do nothing.
+- **The shell's screens.** On home a press on a tile, a row or one of the
+  row's cards selects it, and the release on it opens it, as Enter; the
+  wheel steps as the arrows, across in the row. The switcher's cards work
+  the same, its wheel across. A press on a chip on home, home's menu, the
+  power dialog, the switcher or the notifications is its key, held while
+  the button is. Off the chips, a press closes home's menu or the power
+  dialog, as Esc. The notifications take the wheel. In search, on the lock
+  screen and in a keyring prompt the digits type, so chips there take no
+  press.
+- **The Desktop.** While sway runs, the Desktop says `mouse 1`: sway reads
+  every mouse on the TV, and the shell reads none and draws no cursor.
+
 ## Notifications
 
 A notice is a small file, so any app, in any language, posts one without a

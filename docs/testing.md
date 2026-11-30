@@ -45,7 +45,10 @@ cargo test --workspace
 | `cancel` | The mouse goes with its button down: the press ends with no click |
 
 An SDK app takes a pointer line as the shell would forward it. The shell
-skips pointer lines.
+takes it as its mouse: it draws the cursor into the sim's slot 2, acts on
+its own screens, and forwards to a linked app (`crates/gh0st/tests/bar_sim.rs`
+runs those against a fake app). With `GH0ST_LOG=debug` it logs `cursor at`,
+`cursor hidden` and each `pointer` it sends.
 
 ## On a device
 

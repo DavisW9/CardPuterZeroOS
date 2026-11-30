@@ -86,6 +86,9 @@ pub struct Task {
     /// The top bar the app asked the shell to draw (link `bar`), while its
     /// page shows one.
     pub bar: Option<gh0st_core::link::Bar>,
+    /// It said `mouse 1`: its own session reads the mice (the Desktop's
+    /// sway), so the shell reads none.
+    pub takes_mouse: bool,
 }
 
 impl Task {
@@ -305,6 +308,7 @@ mod tests {
             ours: false,
             in_use: false,
             bar: None,
+            takes_mouse: false,
         }
     }
 

@@ -3,11 +3,14 @@
 //! hint, toasts and the battery countdown, laid over the app. Apps sent to
 //! the background are paused. One thread, one `poll`. While idle with the
 //! screen on, the clock ticks each minute and the battery is read every 2 s.
-//! Dark, neither runs.
+//! Dark, neither runs. It owns the mouse too: one cursor in the driver's
+//! top slot, its clicks on its own screens, and what lands on a linked
+//! app's page forwarded over the link (`mouse.rs`, docs/apps.md).
 
 use crate::hold::{HeldKey, LOCK_HOLD_MS, TabHold};
 use crate::home::{self, Entry, Home, Icon, Layout, Mode, Picture, Size};
 use crate::lock::{self, Lock};
+use crate::mouse::{self, Cursor, Press};
 use crate::notices::{self, Panel};
 use crate::overlay::{self, Overlay};
 use crate::power::{self, Power};
@@ -30,10 +33,11 @@ use gh0st_core::keys::{self, Key, Keyboard, State, code};
 use gh0st_core::link::{self, Link};
 use gh0st_core::notify::{self, Dismissed, Notice};
 use gh0st_core::password::{self, Account, Tries};
+use gh0st_core::pointer::{self, Kind as PointerKind, Pointers};
 use gh0st_core::rfkill;
 use gh0st_core::rt;
 use gh0st_core::sandbox::{self, Cgroups};
-use gh0st_core::script::Script;
+use gh0st_core::script::{Script, Step};
 use gh0st_core::sound::Sound;
 use gh0st_core::status::{self, Net, Watch};
 use gh0st_core::usage::{self, Sampler};
@@ -42,7 +46,7 @@ use gh0st_ui::drm;
 use gh0st_ui::fb::{self, Framebuffer};
 use gh0st_ui::theme::{self, Theme, Tone};
 use gh0st_ui::wallpaper;
-use gh0st_ui::widgets::{self, Battery, Status, Visual};
+use gh0st_ui::widgets::{self, BarSpot, Battery, Status, Visual};
 use gh0st_ui::{Canvas, Rect, snapshot};
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, RawFd};
@@ -239,16 +243,29 @@ impl Input {
         }
     }
 
-    fn keys(&mut self, now: u64, readable: bool, out: &mut Vec<(u16, i32)>) {
+    /// Keys, and under `--sim` the script's pointer lines too, in order.
+    fn steps(&mut self, now: u64, readable: bool, out: &mut Vec<Step>) {
         match self {
-            Input::Device(d) if readable => d.read_keys(out),
+            Input::Device(d) if readable => {
+                let mut keys = Vec::new();
+                d.read_keys(&mut keys);
+                out.extend(keys.into_iter().map(|(c, v)| Step::Key(c, v)));
+            }
             Input::Device(_) => {}
             Input::Script(s) => {
                 if readable {
                     s.read(now);
                 }
-                s.due(now, out);
+                s.steps(now, out);
             }
+        }
+    }
+
+    /// The keyboard's node, never taken for a pointer.
+    fn device_path(&self) -> Option<&Path> {
+        match self {
+            Input::Device(d) => Some(&d.path),
+            Input::Script(_) => None,
         }
     }
 
@@ -491,6 +508,16 @@ struct Shell {
     /// The prompt password under `unix_chkpwd`, and that check's pid.
     prompt_input: Option<Vec<u8>>,
     prompt_pid: i32,
+    /// The shell reads pointers: our panel driver holds overlays (or a
+    /// sim's frames do). Linked apps of version 5 are offered `pointer`.
+    mouse_ok: bool,
+    /// Mice and touchscreens on the device, while the shell reads them.
+    pointers: Option<Pointers>,
+    cursor: Cursor,
+    /// What the button's press landed on, until its release.
+    press: Option<Press>,
+    /// The last move of a drag on an app's page this wake: one goes.
+    drag_to: Option<(i32, i32)>,
 }
 
 fn home_dir() -> PathBuf {
@@ -551,6 +578,12 @@ impl Shell {
             }
         };
         let on_device = sim.is_none();
+        // Without overlays (M5's driver) the shell has no mouse at all. A
+        // driver from before slot 2 has no cursor: a touch works, a mouse
+        // can't be aimed.
+        let mut display = display;
+        let mouse_ok = display.holds_overlays();
+        let cursor_slot = mouse_ok && display.overlay_clear(gh0st_ui::fb::CURSOR_SLOT);
         let layout = Layout::of(&config);
         let terminal = terminal_of(&config);
         let dark_ms = config.dark_ms();
@@ -701,6 +734,11 @@ impl Shell {
             prompt_app: None,
             prompt_input: None,
             prompt_pid: 0,
+            mouse_ok,
+            pointers: None,
+            cursor: Cursor::new(cursor_slot),
+            press: None,
+            drag_to: None,
             config,
             wall: None,
             preview: Vec::new(),
@@ -1963,9 +2001,14 @@ impl Shell {
     }
 
     fn run(&mut self) -> i32 {
-        let mut keys_buf = Vec::new();
+        let mut steps = Vec::new();
+        let mut moved = Vec::new();
+        let mut pointer_fds = Vec::new();
         loop {
             self.sync_app_bar();
+            self.sync_pointers();
+            let now = rt::now_ms();
+            self.sync_cursor(now);
             let app = self.app_front();
             // Not while an app is about to come back: it would flash. The
             // unlock's slide draws the app's own last frame, so it may.
@@ -2041,6 +2084,7 @@ impl Shell {
                     .any(Overlay::needs_refresh))
                 .then_some(now + overlay::REFRESH_MS),
                 self.tasks.next_at(now),
+                self.cursor.next_at(self.cursor.wanted(self.cursor_shows())),
             ]);
             let mut fds = vec![rt::pollfd(self.input.fd()), rt::pollfd(self.signals.fd())];
             fds.extend(self.watches.iter().map(|(_, w)| rt::pollfd(w.fd())));
@@ -2059,6 +2103,13 @@ impl Shell {
             if let Some(a) = &self.askpass {
                 fds.extend(a.fds().into_iter().map(rt::pollfd));
             }
+            // Each device, then the watch: `Pointers::fds` keeps that order.
+            pointer_fds.clear();
+            if let Some(p) = &self.pointers {
+                p.fds(&mut pointer_fds);
+            }
+            let pointers_at = fds.len();
+            fds.extend(pointer_fds.iter().map(|&fd| rt::pollfd(fd)));
             if let Err(e) = rt::wait(&mut fds, deadline) {
                 eprintln!("gh0st shell: poll: {e}");
                 return 1;
@@ -2132,13 +2183,28 @@ impl Shell {
             if fds[services_at..askpass_at].iter().any(rt::readable) {
                 self.services_said();
             }
-            let asked: Vec<bool> = fds[askpass_at..].iter().map(rt::readable).collect();
+            let asked: Vec<bool> = fds[askpass_at..pointers_at]
+                .iter()
+                .map(rt::readable)
+                .collect();
             if asked.iter().any(|&r| r) {
                 self.askpass_said(&asked);
             }
-            keys_buf.clear();
-            self.input.keys(now, rt::readable(&fds[0]), &mut keys_buf);
-            for &(c, v) in &keys_buf {
+            steps.clear();
+            self.input.steps(now, rt::readable(&fds[0]), &mut steps);
+            for &step in &steps {
+                let (c, v) = match step {
+                    Step::Key(c, v) => (c, v),
+                    Step::Pointer(e) => {
+                        self.on_pointer(e, now);
+                        continue;
+                    }
+                };
+                // A key hides the cursor, as on a desktop, until the
+                // mouse moves again.
+                if v == 1 {
+                    self.cursor.hide();
+                }
                 match v {
                     1 if !self.held.contains(&c) => self.held.push(c),
                     0 => self.held.retain(|&h| h != c),
@@ -2155,6 +2221,21 @@ impl Shell {
                     self.on_key(k, now);
                 }
             }
+            // Every ready device is read to the end: unread events would
+            // wake poll again.
+            moved.clear();
+            if let Some(p) = &mut self.pointers {
+                for (i, &fd) in pointer_fds.iter().enumerate() {
+                    let revents = fds[pointers_at + i].revents;
+                    if revents != 0 {
+                        p.ready(fd, revents, &mut moved);
+                    }
+                }
+            }
+            for &e in &moved {
+                self.on_pointer(e, now);
+            }
+            self.send_drag();
             self.on_timers(now);
             self.sweep(now);
             self.run_pending(now);
@@ -2570,11 +2651,12 @@ impl Shell {
                     // keeping it up means repainting. The apps draw their own.
                     self.spare = Some(o.hide(self.display.as_mut()));
                     self.bar_refused = true;
-                    let v = link::VERSION.to_string();
+                    let m = self.hello();
+                    let m: Vec<&str> = m.iter().map(String::as_str).collect();
                     for t in self.tasks.iter_mut() {
                         t.bar = None;
                         if let Some(l) = &t.link {
-                            l.send(&["hello", &v]);
+                            l.send(&m);
                         }
                     }
                     return;
@@ -2583,6 +2665,20 @@ impl Shell {
             }
         }
         self.app_bar_key = Some(key);
+    }
+
+    /// The shell's `hello`: the bar only where the driver holds it, so
+    /// elsewhere the app draws its own and nothing repaints; the pointer
+    /// where the shell reads one.
+    fn hello(&self) -> Vec<String> {
+        let mut m = vec!["hello".to_string(), link::VERSION.to_string()];
+        if self.display.holds_overlays() && !self.bar_refused {
+            m.push(link::OFFERS_BAR.into());
+        }
+        if self.mouse_ok {
+            m.push(link::OFFERS_POINTER.into());
+        }
+        m
     }
 
     /// What the front app's bar should show now, if the shell draws one.
@@ -2647,7 +2743,7 @@ impl Shell {
         if self.screen == Screen::Off && !self.app_front() {
             return None;
         }
-        if !self.held.is_empty() {
+        if !self.held.is_empty() || self.press.is_some() {
             return None;
         }
         let d = self.dark_ms?;
@@ -2778,6 +2874,7 @@ impl Shell {
         self.display.resume();
         self.display.overlay_clear(0);
         self.display.overlay_clear(1);
+        self.display.overlay_clear(gh0st_ui::fb::CURSOR_SLOT);
         power::bye(&mut self.canvas, &t, restart, self.ask_switch);
         self.display.flush_all(&self.canvas);
         if let Some(bl) = &self.backlight {
@@ -2789,6 +2886,9 @@ impl Shell {
     }
 
     fn go_dark(&mut self) {
+        // Gone before the panel goes black, and hidden at the wake.
+        self.cursor.hide();
+        self.sync_cursor(rt::now_ms());
         if let Some(bl) = &self.backlight {
             let raw = self.dimmed.take().or_else(|| bl.get());
             self.saved_raw = raw.filter(|&r| r > 1);
@@ -3240,6 +3340,8 @@ impl Shell {
                     // Ours only: a hold on the lock is a hold on security.
                     // Ours only, as inuse: the Desktop's Lock on the TV.
                     Some("lock") if t.ours => lock = true,
+                    // Ours only: the Desktop, while sway reads the mice.
+                    Some("mouse") if t.ours => t.takes_mouse = m.get(1).is_some_and(|v| v == "1"),
                     Some("inuse") if t.ours => {
                         let on = m.get(1).is_some_and(|v| v == "1");
                         released |= t.in_use && !on;
@@ -3253,6 +3355,7 @@ impl Shell {
             if t.link.as_ref().is_some_and(|l| l.closed()) {
                 t.link = None;
                 t.awake = false;
+                t.takes_mouse = false;
                 released |= std::mem::take(&mut t.in_use);
             }
         }
@@ -4129,6 +4232,389 @@ impl Shell {
         }
     }
 
+    /// An app of ours reads the mice itself: the Desktop's sway.
+    fn mouse_taken(&self) -> bool {
+        self.tasks.iter().any(|t| t.ours && t.takes_mouse)
+    }
+
+    /// Opens the pointers on the device while the shell has the mouse,
+    /// and closes them while sway has it. A press held then is cancelled.
+    fn sync_pointers(&mut self) {
+        let want = self.mouse_ok && self.on_device && !self.mouse_taken();
+        if want == self.pointers.is_some() {
+            return;
+        }
+        if want {
+            let kb = self.input.device_path().map(Path::to_path_buf);
+            let mut p = Pointers::new(kb.as_deref(), self.t.m.width, self.t.m.height);
+            p.open();
+            if self.debug {
+                eprintln!("gh0st shell: {} pointers", p.count());
+            }
+            self.pointers = Some(p);
+            return;
+        }
+        // The press they held is cancelled here, where the app hears it.
+        if let Some(mut p) = self.pointers.take() {
+            p.close(&mut Vec::new());
+        }
+        self.send_drag();
+        if let Some(p) = self.press.take() {
+            let (x, y) = self.cursor.at();
+            self.end_press(p, x, y, rt::now_ms());
+        }
+        self.cursor.hide();
+    }
+
+    /// The cursor may show: the shell's own screens, and an app that
+    /// hears the pointer. Over a stock app it hides, and that app gets
+    /// nothing.
+    fn cursor_shows(&self) -> bool {
+        if !self.mouse_ok || self.bye.is_some() || self.screen == Screen::Off {
+            return false;
+        }
+        if self.mouse_taken() {
+            return false;
+        }
+        self.tasks.front().is_none_or(|t| self.hears_pointer(t))
+    }
+
+    fn hears_pointer(&self, t: &Task) -> bool {
+        self.mouse_ok && t.linked && t.link_v >= 5 && t.link.is_some()
+    }
+
+    /// Moves slot 2 when a move is due, or takes it off.
+    fn sync_cursor(&mut self, now: u64) {
+        let want = self.cursor.wanted(self.cursor_shows());
+        if !self.cursor.due(want, now) {
+            return;
+        }
+        let screen = self.canvas.bounds();
+        let set = self.cursor.apply(self.display.as_mut(), screen, want, now);
+        if self.debug {
+            match want {
+                Some((x, y)) if set => eprintln!("gh0st shell: cursor at {x} {y}"),
+                Some(_) => eprintln!("gh0st shell: the driver refused the cursor"),
+                None => eprintln!("gh0st shell: cursor hidden"),
+            }
+        }
+    }
+
+    /// Sends `pointer` to the app with group `pgid`, if it hears it.
+    fn tell_pointer(&self, pgid: i32, kind: PointerKind, x: i32, y: i32) {
+        let Some(t) = self.tasks.iter().find(|t| t.pgid == pgid) else {
+            return;
+        };
+        if !self.hears_pointer(t) {
+            return;
+        }
+        let m = link::pointer_message(kind, x, y);
+        if let Some(l) = &t.link {
+            l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+        if self.debug {
+            eprintln!("gh0st shell: {} to {}", m.join(" "), t.id);
+        }
+    }
+
+    /// The drag's last move this wake, to the app that has the press.
+    fn send_drag(&mut self) {
+        if let (Some((x, y)), Some(Press::App(pgid))) = (self.drag_to.take(), self.press) {
+            self.tell_pointer(pgid, PointerKind::Move, x, y);
+        }
+    }
+
+    /// One pointer event: from a mouse or a touch, or a sim's script.
+    fn on_pointer(&mut self, e: pointer::Event, now: u64) {
+        if self.bye.is_some() || self.mouse_taken() {
+            return;
+        }
+        // A mouse with no cursor can't be aimed: only a touch works then.
+        if e.cursor && !self.cursor.works {
+            return;
+        }
+        if e.kind == PointerKind::Cancel {
+            self.send_drag();
+            if let Some(p) = self.press.take() {
+                self.end_press(p, e.x, e.y, now);
+            }
+            return;
+        }
+        // Input, as a key is: the dark waits, and a dim screen comes back.
+        self.last_input = now;
+        self.undim();
+        if e.cursor {
+            self.cursor.to(e.x, e.y);
+        }
+        if self.screen == Screen::Off {
+            // It wakes the screen and does nothing more, its release
+            // included.
+            match e.kind {
+                PointerKind::Release => {
+                    if let Some(p) = self.press.take() {
+                        self.end_press(p, e.x, e.y, now);
+                    }
+                }
+                _ => {
+                    if e.kind == PointerKind::Press {
+                        self.press = Some(Press::Nothing);
+                    }
+                    self.wake(now);
+                }
+            }
+            return;
+        }
+        match e.kind {
+            PointerKind::Move => {
+                if let Some(Press::App(_)) = self.press {
+                    self.drag_to = Some((e.x, e.y));
+                }
+            }
+            PointerKind::Press => {
+                self.send_drag();
+                // A press with one already held (a second device) is the
+                // same press.
+                if self.press.is_none() {
+                    let p = self.press_at(e.x, e.y, now);
+                    self.press = Some(p);
+                }
+            }
+            PointerKind::Release => {
+                self.send_drag();
+                if let Some(p) = self.press.take() {
+                    self.release(p, e.x, e.y, now);
+                }
+            }
+            PointerKind::Wheel(n) => {
+                self.send_drag();
+                self.wheel_at(e.x, e.y, n, now);
+            }
+            PointerKind::Cancel => {}
+        }
+    }
+
+    /// The shell draws the top rows over the app: its bar, or a banner.
+    fn bar_over_app(&self, y: i32) -> bool {
+        y < self.t.m.bar_h && (self.app_bar.is_some() || self.banner.is_some())
+    }
+
+    /// What a press lands on, and what it does at once.
+    fn press_at(&mut self, x: i32, y: i32, now: u64) -> Press {
+        if let Some(t) = self.tasks.front() {
+            if !self.hears_pointer(t) {
+                return Press::Nothing;
+            }
+            if self.bar_over_app(y) {
+                return self.bar_spot(x, y).map_or(Press::Nothing, Press::Bar);
+            }
+            let pgid = t.pgid;
+            self.tell_pointer(pgid, PointerKind::Press, x, y);
+            return Press::App(pgid);
+        }
+        if y < self.t.m.bar_h {
+            return self.bar_spot(x, y).map_or(Press::Nothing, Press::Bar);
+        }
+        if self.chips_are_keys() {
+            if let Some(code) = mouse::chip_key(&self.t, x, y) {
+                self.pointer_key(code, 1, now);
+                return Press::Key(code);
+            }
+        }
+        match self.screen {
+            // Off the chips, a press closes the menu or the dialog, as a
+            // press outside a menu does.
+            Screen::Home if self.home_menu.is_some() || self.power.is_some() => {
+                self.pointer_tap(code::ESC, now);
+                Press::Nothing
+            }
+            Screen::Home => match self.home.item_at(x, y) {
+                Some(i) => {
+                    if self.home.index() != i {
+                        self.home.select(i);
+                        self.sound(Sound::Move);
+                        self.dirty = true;
+                    }
+                    Press::Item(i)
+                }
+                None => Press::Nothing,
+            },
+            Screen::Switcher => match self.switcher.card_at(x, y) {
+                Some(i) => {
+                    if self.switcher.selected() != i {
+                        self.switcher.select(i);
+                        self.sound(Sound::Move);
+                        self.dirty = true;
+                    }
+                    Press::Card(i)
+                }
+                None => Press::Nothing,
+            },
+            _ => Press::Nothing,
+        }
+    }
+
+    /// The release ends what its press began.
+    fn release(&mut self, p: Press, x: i32, y: i32, now: u64) {
+        match p {
+            Press::App(pgid) => self.tell_pointer(pgid, PointerKind::Release, x, y),
+            Press::Key(code) => self.pointer_key(code, 0, now),
+            Press::Bar(s) => {
+                if self.bar_spot(x, y) == Some(s) {
+                    self.bar_click(s);
+                }
+            }
+            // On what was pressed, still selected: open it, as Enter.
+            Press::Item(i) => {
+                let home = self.screen == Screen::Home
+                    && !self.app_front()
+                    && self.home_menu.is_none()
+                    && self.power.is_none();
+                if home && self.home.item_at(x, y) == Some(i) && self.home.index() == i {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
+            Press::Card(i) => {
+                let on = self.screen == Screen::Switcher && !self.app_front();
+                if on && self.switcher.card_at(x, y) == Some(i) && self.switcher.selected() == i {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
+            Press::Nothing => {}
+        }
+    }
+
+    /// A press that ends with no release: the app hears a cancel, and a
+    /// chip's key goes up.
+    fn end_press(&mut self, p: Press, x: i32, y: i32, now: u64) {
+        match p {
+            Press::App(pgid) => self.tell_pointer(pgid, PointerKind::Cancel, x, y),
+            Press::Key(code) => self.pointer_key(code, 0, now),
+            _ => {}
+        }
+    }
+
+    /// The wheel: to the app's page, or the arrows on the shell's screens.
+    fn wheel_at(&mut self, x: i32, y: i32, n: i32, now: u64) {
+        if let Some(t) = self.tasks.front() {
+            if self.hears_pointer(t) && !self.bar_over_app(y) {
+                let pgid = t.pgid;
+                self.tell_pointer(pgid, PointerKind::Wheel(n), x, y);
+            }
+            return;
+        }
+        let across = match self.screen {
+            Screen::Home => self.home.layout() == Layout::Row,
+            Screen::Switcher => true,
+            Screen::Notices => false,
+            _ => return,
+        };
+        let code = mouse::wheel_key(n, across);
+        for _ in 0..n.unsigned_abs().min(16) {
+            self.pointer_tap(code, now);
+        }
+    }
+
+    /// The digits are the chips' keys here, so a press on a chip is its
+    /// key. Not where they type: search, the lock, a prompt.
+    fn chips_are_keys(&self) -> bool {
+        match self.screen {
+            Screen::Home => self.home.mode() == Mode::Nav || self.home_menu.is_some(),
+            Screen::Switcher | Screen::Notices => true,
+            _ => false,
+        }
+    }
+
+    /// The bar's spot under `(x, y)`: the app's bar the shell draws, or
+    /// home's and the switcher's, whose dock is the open apps.
+    fn bar_spot(&self, x: i32, y: i32) -> Option<BarSpot> {
+        if y >= self.t.m.bar_h {
+            return None;
+        }
+        let find = |spots: Vec<(Rect, BarSpot)>| {
+            spots
+                .into_iter()
+                .find(|(r, _)| r.contains(x, y))
+                .map(|s| s.1)
+        };
+        if self.app_front() {
+            let key = self
+                .app_bar_key
+                .as_ref()
+                .filter(|_| self.app_bar.is_some())?;
+            return find(widgets::status_spots(&self.t, &bar_status(key)));
+        }
+        let front = match self.screen {
+            Screen::Home if self.power.is_none() => 0,
+            Screen::Switcher => self.switcher.selected(),
+            _ => return None,
+        };
+        let t = self.t;
+        let cards = self.cards();
+        let dock: Vec<Visual> = cards
+            .iter()
+            .map(|c| home::visual(&t, &c.icon, &c.name, Size::Tiny))
+            .collect();
+        let mut status = status_of(&self.clock, self.battery, self.net, &dock, Some(front));
+        status.bluetooth = self.bluetooth;
+        status.notices = self.notices.len().min(u8::MAX as usize) as u8;
+        let folder = self
+            .home
+            .open_folder()
+            .filter(|_| self.home.mode() == Mode::Nav);
+        if let (Screen::Home, Some(name)) = (self.screen, folder) {
+            status.icon = "folder-open";
+            status.title = name;
+        }
+        find(widgets::status_spots(&t, &status))
+    }
+
+    /// A click on the bar, where a key does the same. Over an app, its
+    /// icon goes home, as the Home key. On home and the switcher, the mark
+    /// is home, an app's slot brings it up as its card would, and the bell
+    /// opens the notifications.
+    fn bar_click(&mut self, s: BarSpot) {
+        if self.app_front() {
+            if s == BarSpot::Slot(0) && self.pending.is_none() {
+                self.pending = Some(Pending::Pause);
+            }
+            return;
+        }
+        match s {
+            BarSpot::Slot(0) => {
+                if self.screen == Screen::Switcher {
+                    self.screen = Screen::Home;
+                    self.dirty = true;
+                }
+            }
+            BarSpot::Slot(n) => {
+                let Some(id) = self.cards().get(n - 1).map(|c| c.id.clone()) else {
+                    return;
+                };
+                if self.tasks.get(&id).is_some_and(|t| t.resumable()) {
+                    self.sound(Sound::Open);
+                    self.pending = Some(Pending::Resume(id));
+                }
+            }
+            BarSpot::Notices => {
+                if !self.notices.is_empty() {
+                    self.open_notices(self.screen);
+                }
+            }
+        }
+    }
+
+    /// A key a click presses, through the same path the keyboard's take.
+    fn pointer_key(&mut self, code: u16, value: i32, now: u64) {
+        if let Some(k) = self.kb.event(code, value, now) {
+            self.on_key(k, now);
+        }
+    }
+
+    fn pointer_tap(&mut self, code: u16, now: u64) {
+        self.pointer_key(code, 1, now);
+        self.pointer_key(code, 0, now);
+    }
+
     /// Sets the output level and keeps it in the stock `volume` key, which
     /// every stock app restores at start.
     fn apply_volume(&mut self, v: u8) {
@@ -4552,14 +5038,8 @@ impl Shell {
         // The app holds its own copy now.
         drop(app_end);
         if let Some(l) = &link {
-            let v = link::VERSION.to_string();
-            // The bar only where the driver holds it: elsewhere the app
-            // draws its own, and nothing repaints.
-            if self.display.holds_overlays() && !self.bar_refused {
-                l.send(&["hello", &v, link::OFFERS_BAR]);
-            } else {
-                l.send(&["hello", &v]);
-            }
+            let m = self.hello();
+            l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         }
         let pgid = match spawned {
             Ok(p) => p,
@@ -4628,6 +5108,7 @@ impl Shell {
             ours: app.ours,
             in_use: false,
             bar: None,
+            takes_mouse: false,
         });
         self.esc = EscHold::default();
         self.toast = None;
@@ -5404,6 +5885,7 @@ fn open_panel() -> Result<Box<dyn Display>, String> {
     // A shell that died with an overlay up left it in the driver.
     fb.overlay_clear(overlay::BANNER);
     fb.overlay_clear(overlay::POPUP);
+    fb.overlay_clear(gh0st_ui::fb::CURSOR_SLOT);
     Ok(Box::new(fb))
 }
 
@@ -5573,6 +6055,11 @@ fn paint_task_bar(c: &mut Canvas, theme: &Theme, t: &Task, device: &BarKey) {
 
 /// Draws an app's top bar into `c`, as its SDK would.
 fn paint_bar(c: &mut Canvas, t: &Theme, k: &BarKey) {
+    widgets::status_bar(c, t, &bar_status(k));
+}
+
+/// An app's top bar as the shell draws it.
+fn bar_status(k: &BarKey) -> Status<'_> {
     let b = &k.bar;
     let tone = gh0st_ui::theme::Tone::from_name(&b.tone);
     let mut status = status_of(&k.clock, k.battery, k.net, &[], None);
@@ -5584,7 +6071,7 @@ fn paint_bar(c: &mut Canvas, t: &Theme, k: &BarKey) {
     status.item = (!b.status.is_empty()).then_some((b.status.as_str(), tone));
     status.bluetooth = k.bluetooth;
     status.notices = k.notices;
-    widgets::status_bar(c, t, &status);
+    status
 }
 
 fn status_of<'a>(

@@ -85,7 +85,11 @@ struct gh0st_fb_overlay {
   between them. Two far moves before the first is sent fall back to one rect around them.
 - The shell sets all three. A slot belongs to the process that set it, and its close, a crash
   included, clears that slot and no other. The driver's fb hooks get no file, so a slot is a
-  process's, not one fd's.
+  process's, not one fd's. No app sets slot 2: the shell alone draws the cursor
+  (`crates/gh0st-shell/src/mouse.rs`). At start it clears all three, and the clear of slot 2 is
+  its probe: `EINVAL` means an old module, and then no cursor shows, so only a touchscreen
+  works. A move goes at most once a panel refresh (20 ms), with a deadline only while one waits;
+  a key press clears the slot, and so do the dark and the bye screen.
 - Errors: `EINVAL` for a bad slot, flags or rect, `E2BIG` past the cap, `EOPNOTSUPP` without native
   order. M5's driver answers `ENOTTY`, and gh0st draws them itself. A driver from before slot 2
   answers `EINVAL` for it, and slots 0 and 1 work as before.

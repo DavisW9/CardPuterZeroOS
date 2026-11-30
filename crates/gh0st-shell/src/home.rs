@@ -451,6 +451,24 @@ impl Home {
         true
     }
 
+    /// The item under `(x, y)` as the screen lies at rest: a tile, a row,
+    /// or one of the row's three cards.
+    pub fn item_at(&self, x: i32, y: i32) -> Option<usize> {
+        let n = self.shown.len();
+        let on = |s: usize| (self.top + s < n).then_some(self.top + s);
+        match self.layout {
+            Layout::Grid => (0..self.per_screen())
+                .find(|&s| self.geo.tile(s).contains(x, y))
+                .and_then(on),
+            Layout::List => (0..self.geo.list_rows)
+                .find(|&s| self.geo.row(s as i32).contains(x, y))
+                .and_then(on),
+            Layout::Row => (-1..=1)
+                .find(|&k| self.geo.card(k).contains(x, y))
+                .and_then(|k| self.row_item(k)),
+        }
+    }
+
     /// The item `k` places from the selected one in the row. The row wraps,
     /// as stock's slider does, but never so far that one app shows twice:
     /// with too few apps, only real neighbours show.

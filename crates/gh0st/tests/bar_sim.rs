@@ -20,7 +20,7 @@ log("argv", *sys.argv[1:])
 s = socket.socket(fileno=int(os.environ["GH0ST_SHELL_FD"]))
 def send(*f):
     s.send("\t".join(f).encode())
-send("hello", "4")
+send("hello", os.environ.get("LINK_V", "4"))
 got = []
 def pump(t):
     r, _, _ = select.select([s], [], [], t)
@@ -58,13 +58,18 @@ struct Sim {
 
 impl Sim {
     fn new(name: &str) -> Sim {
+        Sim::with(name, "")
+    }
+
+    /// With more keys in `gh0st` in config.json: `"dark_time": 1, `.
+    fn with(name: &str, extra: &str) -> Sim {
         let dir = std::env::temp_dir().join(format!("gh0st-bar-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let config = dir.join("home/.config/cardputerzero");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(
             config.join("config.json"),
-            "{\"gh0st\": {\"lock\": {\"password\": false}}}",
+            format!("{{\"gh0st\": {{{extra}\"lock\": {{\"password\": false}}}}}}"),
         )
         .unwrap();
         for d in ["frames", "ours", "stock", "icons", "files"] {
@@ -91,6 +96,11 @@ impl Sim {
 
     /// Runs the shell over `keys`; returns the apps' log and the shell's.
     fn run(&self, keys: &str) -> (String, String) {
+        self.run_v(keys, "4")
+    }
+
+    /// As `run`, with the apps on link version `v`.
+    fn run_v(&self, keys: &str, v: &str) -> (String, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_gh0st"))
             .args(["shell", "--sim"])
             .arg(self.dir.join("frames"))
@@ -101,6 +111,7 @@ impl Sim {
             .env("GH0ST_ICON_ROOT", self.dir.join("icons"))
             .env("GH0ST_LOG", "debug")
             .env("SIM_DIR", &self.dir)
+            .env("LINK_V", v)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -143,4 +154,188 @@ fn the_shell_offers_the_bar_and_lays_it_over_the_app() {
     let (log, shell) = s.run("wait 600\nenter\nwait 2500\n");
     assert!(log.contains("rec got hello 5 bar"), "{log}");
     assert!(shell.contains("app bar held by the driver"), "{shell}");
+}
+
+fn theme() -> gh0st_ui::theme::Theme {
+    gh0st_ui::theme::Theme::new(gh0st_ui::theme::named(None))
+}
+
+/// The middle of home's tile `i` in the grid, as the shell lays it out.
+fn tile(i: i32) -> (i32, i32) {
+    let t = theme();
+    let area = gh0st_ui::widgets::grid(&t);
+    let w = (area.w - (t.m.cols - 1) * t.m.gap) / t.m.cols;
+    let h = (area.h - (t.m.rows - 1) * t.m.gap) / t.m.rows;
+    let (col, row) = (i % t.m.cols, i / t.m.cols);
+    (
+        area.x + col * (w + t.m.gap) + w / 2,
+        area.y + row * (h + t.m.gap) + h / 2,
+    )
+}
+
+/// The middle of the bar's slot `n`: 0 the mark or the app's icon, then
+/// the dock's apps.
+fn bar_slot(n: usize, dock: usize) -> (i32, i32) {
+    use gh0st_ui::widgets::{self, BarSpot, Net, Status, Visual};
+    let t = theme();
+    let visuals: Vec<Visual> = (0..dock)
+        .map(|_| Visual::System { icon: "settings" })
+        .collect();
+    let s = Status {
+        dock: &visuals,
+        front: Some(0),
+        icon: "",
+        title: "",
+        context: "",
+        tabs: &[],
+        front_tab: 0,
+        item: None,
+        clock: "00:00",
+        battery: None,
+        net: Net::None,
+        bluetooth: false,
+        notices: 0,
+    };
+    let (r, _) = widgets::status_spots(&t, &s)
+        .into_iter()
+        .find(|s| s.1 == BarSpot::Slot(n))
+        .unwrap();
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// The app lines of the log that `name` got: `pointer press 10 20`.
+fn got<'a>(log: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("{name} got ");
+    log.lines().filter_map(|l| l.strip_prefix(&head)).collect()
+}
+
+#[test]
+fn a_click_on_a_tile_opens_it_and_the_wheel_moves_down_a_row() {
+    let s = Sim::new("tile");
+    let cols = theme().m.cols;
+    for i in 0..cols + 2 {
+        let n = format!("a{i}");
+        s.app(&n, &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let (x, y) = tile(1);
+    let (log, _) = s.run(&format!("wait 600\nclick {x} {y}\nwait 800\n"));
+    assert!(log.contains("a1 argv"), "{log}");
+    assert!(!log.contains("a0 argv"), "{log}");
+    let s = Sim::new("wheel");
+    for i in 0..cols + 2 {
+        let n = format!("a{i}");
+        s.app(&n, &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let (log, _) = s.run(&format!("wait 600\nwheel {x} {y} 1\nenter\nwait 800\n"));
+    assert!(log.contains(&format!("a{} argv", cols)), "{log}");
+}
+
+#[test]
+fn a_linked_app_hears_what_lands_on_its_page_and_its_icon_goes_home() {
+    let s = Sim::new("fwd");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &[
+            "wait 300".into(),
+            "send bar\t1\tmic\tVoice\t\t\tinfo\t0\t0".into(),
+            "wait 20000".into(),
+        ],
+    );
+    let bar_h = theme().m.bar_h;
+    let (ix, iy) = bar_slot(0, 0);
+    let (dx, dy) = bar_slot(1, 1);
+    let keys = format!(
+        "wait 600\nenter\nwait 1000\n\
+         click 100 100\nwait 100\n\
+         press 100 100\nmove 120 100\nmove 140 100\nrelease 140 100\nwait 100\n\
+         wheel 90 110 -2\nwait 100\n\
+         press 50 80\ncancel\nwait 100\n\
+         click 100 {}\nwait 100\n\
+         click {ix} {iy}\nwait 800\n\
+         click {dx} {dy}\nwait 800\n",
+        bar_h / 2
+    );
+    let (log, shell) = s.run_v(&keys, "5");
+    assert!(log.contains("rec got hello 5 bar pointer"), "{log}");
+    let pointer: Vec<&str> = got(&log, "rec")
+        .into_iter()
+        .filter(|l| l.starts_with("pointer"))
+        .collect();
+    assert_eq!(
+        pointer,
+        [
+            "pointer press 100 100",
+            "pointer release 100 100",
+            "pointer press 100 100",
+            "pointer move 120 100",
+            "pointer move 140 100",
+            "pointer release 140 100",
+            "pointer wheel 90 110 -2",
+            "pointer press 50 80",
+            "pointer cancel 50 80",
+        ],
+        "the bar's rows are the shell's: {shell}"
+    );
+    // The icon went home, and the dock's slot brought it back.
+    let after: Vec<&str> = got(&log, "rec")
+        .into_iter()
+        .filter(|l| !l.starts_with("pointer"))
+        .collect();
+    let pause = after.iter().position(|l| *l == "pause");
+    let resume = after.iter().position(|l| *l == "resume");
+    assert!(pause.is_some() && resume > pause, "{after:?}\n{shell}");
+}
+
+#[test]
+fn an_app_off_link_5_hears_no_pointer_and_hides_the_cursor() {
+    let s = Sim::new("stock");
+    s.app("old", "Old", "", "", &["wait 20000".into()]);
+    let (log, shell) = s.run("wait 600\nenter\nwait 800\nmove 100 100\nclick 100 100\nwait 300\n");
+    assert!(log.contains("old got hello 5 bar pointer"), "{log}");
+    assert!(!log.contains("old got pointer"), "{log}");
+    assert!(shell.contains("started Old"), "{shell}");
+    assert!(!shell.contains("cursor at"), "over a stock app: {shell}");
+}
+
+#[test]
+fn a_key_hides_the_cursor_and_a_still_mouse_wakes_nothing() {
+    let s = Sim::new("still");
+    s.app("a", "A", "", "", &["exit".into()]);
+    let (_, shell) = s.run("wait 600\nmove 100 100\nwait 3000\nright\nwait 300\n");
+    let shown = shell.find("cursor at 100 100").expect(&shell);
+    let hidden = shell[shown..].find("cursor hidden").expect(&shell) + shown;
+    // Between them: the wake for the key, and maybe the clock's minute.
+    let wakes = shell[shown..hidden].matches("wake at").count();
+    assert!(wakes <= 2, "{wakes} wakes for a still mouse:\n{shell}");
+}
+
+#[test]
+fn a_mouse_wakes_a_dark_screen() {
+    let s = Sim::with("dark", "\"dark_time\": 1, ");
+    s.app("a", "A", "", "", &["exit".into()]);
+    let (_, shell) = s.run("wait 2500\nmove 100 100\nwait 400\n");
+    // The cursor shows only on a lit screen.
+    assert!(shell.contains("cursor at 100 100"), "{shell}");
+}
+
+#[test]
+fn while_sway_has_the_mouse_the_shell_reads_none() {
+    let s = Sim::new("sway");
+    s.app(
+        "desk",
+        "Desk",
+        "",
+        "",
+        &[
+            "wait 300".into(),
+            "send mouse\t1".into(),
+            "wait 20000".into(),
+        ],
+    );
+    let (log, shell) = s.run_v("wait 600\nenter\nwait 1000\nclick 100 100\nwait 300\n", "5");
+    assert!(!log.contains("desk got pointer"), "{log}");
+    assert!(!shell.contains("cursor at"), "{shell}");
 }

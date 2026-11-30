@@ -250,20 +250,6 @@ impl Script {
         }
     }
 
-    /// Key events whose time has come. Pointer steps are dropped: for the
-    /// shell, which takes no pointer yet.
-    pub fn due(&mut self, now: u64, out: &mut Vec<(u16, i32)>) {
-        while let Some(&(at, s)) = self.queue.front() {
-            if at > now {
-                break;
-            }
-            self.queue.pop_front();
-            if let Step::Key(c, v) = s {
-                out.push((c, v));
-            }
-        }
-    }
-
     /// Steps whose time has come.
     pub fn steps(&mut self, now: u64, out: &mut Vec<Step>) {
         while let Some(&(at, s)) = self.queue.front() {
@@ -356,10 +342,10 @@ mod tests {
             Some(&Step::Key(code::ESC, 0)),
             "a short line is not a key"
         );
-        // The shell's keys skip them.
-        let mut s = Script::from_text("move 1 1\ns");
-        let mut keys = Vec::new();
-        s.due(u64::MAX, &mut keys);
-        assert_eq!(keys, [(31, 1), (31, 0)]);
+        // In order with the keys around them.
+        let mut s = Script::from_text("s\nmove 1 1\ns");
+        let mut out = Vec::new();
+        s.steps(u64::MAX, &mut out);
+        assert!(matches!(out[2], Step::Pointer(_)), "{out:?}");
     }
 }

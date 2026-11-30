@@ -224,6 +224,12 @@ impl Switcher {
         self.selected
     }
 
+    /// The card under `(x, y)`, 0 for Home, as the strip lies at rest.
+    pub fn card_at(&self, x: i32, y: i32) -> Option<usize> {
+        (self.top..(self.top + self.geo.per).min(self.count()))
+            .find(|&i| self.frame(i, self.top).contains(x, y))
+    }
+
     /// The app under the cursor, or `None` on Home.
     pub fn selected_app(&self) -> Option<&Card> {
         self.selected.checked_sub(1).and_then(|i| self.apps.get(i))
