@@ -112,6 +112,24 @@ const COPY_MAX: u64 = 16 << 20;
 const TEXT_SPOT: u32 = 1;
 /// Rows a notch of the wheel scrolls.
 const WHEEL_ROWS: i64 = 3;
+/// A mouse held past the text's top or foot scrolls a row this often,
+/// two panel refreshes, and only while it is held there.
+const EDGE_MS: u64 = 40;
+
+/// A press in the text, while the button is down. A mouse selects from
+/// where it pressed; a finger scrolls, and a tap puts the cursor there.
+struct Press {
+    touch: bool,
+    /// It went past the slop: a finger scrolls, a mouse selects.
+    moved: bool,
+    /// Rows a finger scrolled so far.
+    went: i64,
+    /// Where the mouse is, and the text's rect, for the edge's scroll.
+    at: (i32, i32),
+    rect: Rect,
+    /// The mouse is held past the top or the foot: the next row's timer.
+    edge: Option<Timer>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyModel {
@@ -291,6 +309,8 @@ pub struct Editor {
     flush_at: Option<Timer>,
     /// Edits found from before, waiting for the user's answer.
     recovered: Option<Recovered>,
+    /// The pointer's button is down in the text.
+    press: Option<Press>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -380,6 +400,7 @@ impl Editor {
             journal: None,
             flush_at: None,
             recovered: None,
+            press: None,
             journal_waits: false,
         }
     }
@@ -1522,9 +1543,74 @@ impl Editor {
         }
     }
 
+    /// The button moved: a finger scrolls a row for each row it passed,
+    /// a mouse selects to where it is. False when nothing changed.
+    fn drag(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let ch = self.look().ch.max(1) as i64;
+        let Some(p) = self.press.as_mut() else {
+            return false;
+        };
+        let (dx, dy) = (e.x - e.from.0, e.y - e.from.1);
+        if !p.moved && dx.abs().max(dy.abs()) <= theme::DRAG_SLOP {
+            return false;
+        }
+        p.moved = true;
+        p.at = (e.x, e.y);
+        if p.touch {
+            // Up the screen shows what is further on, as on a phone.
+            let went = -(dy as i64) / ch;
+            let rows = went - p.went;
+            p.went = went;
+            if rows != 0 {
+                self.wheel(rows);
+            }
+            return rows != 0;
+        }
+        let r = p.rect;
+        let past = e.y < r.y || e.y >= r.bottom();
+        match (past, p.edge) {
+            (true, None) => p.edge = Some(cx.after(EDGE_MS)),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                p.edge = None;
+            }
+            _ => {}
+        }
+        if self.binary {
+            return false;
+        }
+        let y = e.y.clamp(r.y, r.bottom() - 1);
+        self.place(e.x, y, r, true);
+        true
+    }
+
+    /// The mouse is held past the text's top or foot: a row more, the
+    /// selection with it, and again while it stays.
+    fn edge_step(&mut self, cx: &mut Cx) {
+        let Some(p) = self.press.as_mut() else {
+            return;
+        };
+        let (x, y, r) = (p.at.0, p.at.1, p.rect);
+        let rows = if y < r.y {
+            -1
+        } else if y >= r.bottom() {
+            1
+        } else {
+            p.edge = None;
+            return;
+        };
+        p.edge = Some(cx.after(EDGE_MS));
+        self.wheel(rows);
+        if !self.binary {
+            self.place(x, y.clamp(r.y, r.bottom() - 1), r, true);
+        }
+        cx.redraw();
+    }
+
     /// A press at `(x, y)` in the text, whose page is `area`: the cursor
-    /// goes to the character drawn there. Under the last line, to its end.
-    fn place(&mut self, x: i32, y: i32, area: Rect) {
+    /// goes to the character drawn there, the selection with it when
+    /// `select`. Under the last line, to its end.
+    fn place(&mut self, x: i32, y: i32, area: Rect, select: bool) {
         let look = self.look();
         if self.binary {
             let per = self.hex_per();
@@ -1550,7 +1636,7 @@ impl Editor {
             self.at_row(line, seg, col as u32, self.pan)
         };
         self.want = None;
-        self.go(to, false);
+        self.go(to, select);
     }
 
     /// Keeps the cursor on screen.
@@ -2538,6 +2624,8 @@ impl Page for Editor {
             self.find_step(cx);
         } else if self.saving.as_ref().is_some_and(|s| s.1 == t) {
             self.save_step(cx);
+        } else if self.press.as_ref().is_some_and(|p| p.edge == Some(t)) {
+            self.edge_step(cx);
         }
         self.settle(cx);
     }
@@ -2805,22 +2893,50 @@ impl Page for Editor {
         if self.index.is_some() { 20 } else { 0 }
     }
 
-    /// A press in the text puts the cursor there; the wheel scrolls.
+    /// The wheel scrolls. A mouse press puts the cursor there and a drag
+    /// selects to the pointer, scrolling while it is held past the top or
+    /// the foot. A finger's drag scrolls, and its tap puts the cursor there.
     fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
         if self.start.is_some() {
             return false;
         }
+        let on = e.target == Some(Target::Raw(TEXT_SPOT));
         match e.kind {
             PointerKind::Wheel(n) => self.wheel(n as i64 * WHEEL_ROWS),
-            PointerKind::Press if e.target == Some(Target::Raw(TEXT_SPOT)) => {
+            PointerKind::Press if on => {
                 if matches!(self.mode, Mode::Find | Mode::Goto) {
                     self.leave_query();
                 }
-                self.place(e.x, e.y, e.rect);
+                if !e.touch {
+                    self.place(e.x, e.y, e.rect, false);
+                }
+                self.press = Some(Press {
+                    touch: e.touch,
+                    moved: false,
+                    went: 0,
+                    at: (e.x, e.y),
+                    rect: e.rect,
+                    edge: None,
+                });
             }
-            // A drag selects nothing yet: no redraw for it.
-            PointerKind::Move | PointerKind::Cancel => return false,
-            _ => return e.target == Some(Target::Raw(TEXT_SPOT)),
+            PointerKind::Move => {
+                if !self.drag(e, cx) {
+                    return false;
+                }
+            }
+            PointerKind::Release | PointerKind::Cancel => {
+                let Some(p) = self.press.take() else {
+                    return on;
+                };
+                if let Some(t) = p.edge {
+                    cx.cancel(t);
+                }
+                let tap = p.touch && !p.moved && e.kind == PointerKind::Release;
+                if tap {
+                    self.place(e.x, e.y, p.rect, false);
+                }
+            }
+            _ => return on,
         }
         self.settle(cx);
         true

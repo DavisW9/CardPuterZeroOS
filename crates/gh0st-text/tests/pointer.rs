@@ -232,3 +232,86 @@ fn pixels(d: &mut Driver) -> Vec<u16> {
         .map(|(x, y)| f.get(x, y))
         .collect()
 }
+
+fn hundred(name: &str) -> (PathBuf, Driver) {
+    let text: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+    let p = temp(name, text.as_bytes());
+    let d = open(&p, false, None);
+    (p, d)
+}
+
+/// A cell's height: a text row.
+fn row_h() -> i32 {
+    gh0st_app::gfx::cells::CellGrid::sized(0).ch
+}
+
+#[test]
+fn a_mouse_drag_selects_from_the_press_to_the_pointer() {
+    let (p, mut d) = hundred("select.txt");
+    let (x, y) = caret(&mut d);
+    let row = row_h();
+    d.press(x + 1, y + 2)
+        .move_to(x + 1, y + 2 + row)
+        .move_to(x + 1, y + 2 + 2 * row)
+        .release(x + 1, y + 2 + 2 * row);
+    // Typing replaces what is selected: lines 1 and 2.
+    let got = mark(&mut d, &p);
+    assert!(
+        got.starts_with(b"Xline 3\nline 4\n"),
+        "{}",
+        String::from_utf8_lossy(&got[..30])
+    );
+    assert!(d.lint().is_empty());
+}
+
+#[test]
+fn a_mouse_held_past_the_foot_scrolls_and_selects_on_then_stops() {
+    let (p, mut d) = hundred("edge.txt");
+    let a = text_area(&mut d);
+    let (x, y) = caret(&mut d);
+    d.press(x + 1, y + 2)
+        .move_to(x + 1, a.bottom() + 6)
+        .wait(400);
+    d.release(x + 1, a.bottom() + 6).wait(100);
+    // Let go, nothing wakes: the edge's timer went with the press.
+    assert_eq!(d.idle_wakes(3000), 0);
+    let got = mark(&mut d, &p);
+    let s = String::from_utf8_lossy(&got);
+    let next = s.strip_prefix('X').expect(&s[..20]);
+    let line: u32 = next[5..next.find('\n').unwrap()].parse().unwrap();
+    let rows = (a.h / row_h()) as u32;
+    assert!(
+        line > rows + 5,
+        "selected on past the screen: to line {line}"
+    );
+    // A pause mid-drag lets go too.
+    let (_, mut d) = hundred("edge-pause.txt");
+    d.press(x + 1, y + 2).move_to(x + 1, a.bottom() + 6);
+    d.pause().wait(100);
+    assert_eq!(d.idle_wakes(3000), 0);
+}
+
+#[test]
+fn a_finger_drag_scrolls_and_a_tap_places_the_cursor() {
+    let (p, mut d) = hundred("touch.txt");
+    let (x, y) = caret(&mut d);
+    let row = row_h();
+    let up = y + 2 - 5 * row - 3;
+    d.keys(&format!(
+        "touch press {} {}\ntouch move {} {up}\ntouch release {} {up}",
+        x + 20,
+        y + 2,
+        x + 20,
+        x + 20
+    ));
+    // Five rows on, the cursor on its row and nothing selected.
+    let got = mark(&mut d, &p);
+    assert!(
+        got.starts_with(b"line 1\nline 2\nline 3\nline 4\nline 5\nXline 6\n"),
+        "{}",
+        String::from_utf8_lossy(&got[..60])
+    );
+    let (p, mut d) = hundred("tap.txt");
+    d.keys(&format!("touch click {} {}", x + 1, y + 2 + 2 * row));
+    assert!(mark(&mut d, &p).starts_with(b"line 1\nline 2\nXline 3\n"));
+}
