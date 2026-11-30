@@ -17,7 +17,7 @@ use gh0st_app::gfx::{Canvas, Rect};
 use gh0st_app::testing::{self, Driver};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
-use gh0st_settings::model::{self, Cursor, Dialog, PageId};
+use gh0st_settings::model::{self, Dialog, PageId, Place};
 use gh0st_settings::setup::{self, tour};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -259,10 +259,10 @@ fn sample_state() -> State {
 
 fn settings_page(c: &mut Canvas, t: &Theme, id: PageId, selected: usize) {
     let page = pages::build(&id, &sample_state());
-    let mut cur = Cursor { selected, top: 0 };
-    cur.fit(page.len(), model::rows(t).1);
+    let mut place = Place::new();
+    place.list.select(selected);
     testing::draw(c, t, widgets::body(t), |ui| {
-        model::draw(ui, &page, cur, None)
+        model::draw(ui, &page, &place, None)
     });
 }
 
@@ -275,13 +275,10 @@ fn country(t: &Theme) -> Canvas {
         ..sample_state()
     };
     let page = pages::build(&PageId::Country, &st);
-    let mut cur = Cursor {
-        selected: 1,
-        top: 0,
-    };
-    cur.fit(page.len(), model::rows(t).1);
+    let mut place = Place::new();
+    place.list.select(1);
     testing::draw(&mut c, t, widgets::body(t), |ui| {
-        model::draw(ui, &page, cur, None)
+        model::draw(ui, &page, &place, None)
     });
     widgets::search_bar(&mut c, t, &st.country_query);
     c

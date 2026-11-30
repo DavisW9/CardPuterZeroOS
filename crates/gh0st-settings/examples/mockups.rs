@@ -14,7 +14,7 @@ use gh0st_core::sysconf::{self, GpuMem};
 use gh0st_settings::model::pages::{
     self, AppRow, Conn, Device, Hotspot, Iface, Logs, Network, State,
 };
-use gh0st_settings::model::{self, Choice, Cursor, Dialog, PageId};
+use gh0st_settings::model::{self, Body, Choice, Dialog, PageId, Place};
 use std::path::PathBuf;
 
 /// Default apps as on a device with Text, Media, Files and one Store editor.
@@ -327,8 +327,8 @@ fn hotspot_new() -> State {
 /// and any dialog.
 fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dialog>) -> Canvas {
     let page = pages::build(&id, st);
-    let mut cur = Cursor { selected, top: 0 };
-    cur.fit(page.len(), model::rows(t).1);
+    let mut place = Place::new();
+    place.list.select(selected);
     let mut c = Canvas::new(t.m.width, t.m.height);
     c.fill(c.bounds(), t.c.bg);
     let status = Status {
@@ -355,7 +355,14 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
     };
     widgets::status_bar(&mut c, t, &status);
     let body = widgets::body(t);
-    testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, cur, None));
+    testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, &place, None));
+    // An info page scrolls by `selected` lines once it knows its length.
+    if let Body::Info(_) = page.body {
+        for _ in 0..selected {
+            place.scroll.key(gh0st_app::Key::Down);
+        }
+        testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, &place, None));
+    }
     let none = Chip::default();
     match dialog.as_ref().map(model::sdk_dialog) {
         Some(d) => {
@@ -374,7 +381,7 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
         // The Country page is a search: its query takes the action bar.
         None if id == PageId::Country => widgets::search_bar(&mut c, t, &st.country_query),
         None => {
-            let found = model::chips(&id, &page, cur, false, false);
+            let found = model::chips(&id, &page, place.selected(), false, false);
             let mut chips = [none; 5];
             let menu = Chip {
                 icon: "menu",

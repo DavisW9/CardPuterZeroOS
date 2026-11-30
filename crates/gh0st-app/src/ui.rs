@@ -380,6 +380,8 @@ impl<'a> Ui<'a> {
                 ("check", t.c.accent)
             } else if row.dim {
                 (row.icon, t.c.muted)
+            } else if row.danger {
+                (row.icon, t.c.critical)
             } else {
                 (row.icon, t.c.icon_tint(row.icon))
             };
@@ -388,6 +390,7 @@ impl<'a> Ui<'a> {
                 continue;
             }
             let trailing = match row.trail {
+                _ if row.armed => Trailing::Alert("Press again"),
                 Trail::None | Trail::Check(false) => Trailing::None,
                 Trail::Link(None) => Trailing::Chevron,
                 Trail::Link(Some(v)) => Trailing::ValueChevron(v),
@@ -400,7 +403,7 @@ impl<'a> Ui<'a> {
                 Trail::Signal(level, secure) => Trailing::Signal { level, secure },
             };
             let w_row = widgets::Row {
-                icon: (!icon.is_empty()).then_some(icon),
+                icon: (!icon.is_empty() || row.blank).then_some(icon),
                 tint,
                 label: row.label,
                 trailing,

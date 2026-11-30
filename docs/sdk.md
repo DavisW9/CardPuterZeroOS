@@ -486,10 +486,20 @@ scrolls to keep the selection in view.
 | `Row::text(label)` | Nothing |
 
 `.icon(name)` adds an icon on the left, on a tile of its tint; `.plain()`
-drops the tile, for long lists of files. `.dim()` greys the icon of a row that
-isn't available yet. `.disabled("needs a cable")` draws a row that can't be
-used now, faint, with why on its right. A long list fills the rest of the page; a short one
-leaves room for more below it.
+drops the tile, for long lists of files. `.blank()` keeps the icon's column
+empty, so options line up beside the one with a check. `.danger()` tints the
+icon critical, for a row that takes something away. `.dim()` greys the icon
+of a row that isn't available yet. `.disabled("needs a cable")` draws a row
+that can't be used now, faint, with why on its right. `.armed(true)` says
+"Press again" on its right while the row waits for a second press
+(design.md, Asking first); the page keeps which row that is, and any other
+key lets it go. A long list fills the rest of the page; a short one leaves
+room for more below it.
+
+The list learns its row count when it is drawn. A page whose rows change on
+a key, before the next frame, tells it with `list.set_len(n)`, so a key
+pressed in between moves over the new rows. `list.first()` is the first row
+on screen, where a digit that picks a row counts from.
 
 A long list, such as a folder's, wants `List::stopping()`: Up and Down stop
 at its ends instead of wrapping. Every list moves a screen at a time on PgUp
@@ -724,7 +734,8 @@ ranks the same way (`gh0st_core::search`).
 
 A text longer than the page scrolls. Keep a `Scroll` in the page, pass it
 Up and Down, and draw with `ui.scroll_text`. It wraps the text, draws from
-the scrolled line and adds a scrollbar.
+the scrolled line and adds a scrollbar. A page that draws its own lines
+asks `scroll.layout(lines, fit)` for the first one to draw.
 
 `ui.apps` draws apps as home's list does: a picture, a name, a line under
 it and a tag on the right, such as "Update" or "45%". Its items are

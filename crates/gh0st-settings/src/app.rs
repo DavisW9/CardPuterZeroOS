@@ -8,11 +8,11 @@ use crate::model::pages::{
     self, APP_ICONS, AppRow, DARK_TIMES, DARK_WIFI, LOCK_AFTERS, Logs, State as PageState,
 };
 use crate::model::{
-    self, Act, Body, Choice, Command, ConnField, Cursor, Dialog, Page as View, PageId, Setting,
+    self, Act, Body, Choice, Command, ConnField, Dialog, Page as View, PageId, Place, Setting,
     Value,
 };
 use crate::model::{bt, net, output};
-use gh0st_app::gfx::theme::{self, Theme};
+use gh0st_app::gfx::theme;
 use gh0st_app::prelude::*;
 use gh0st_app::{codes, cycle, system};
 use gh0st_core::apps::{self, Dirs, Layout};
@@ -196,7 +196,7 @@ enum NetJob {
 }
 
 pub struct Settings {
-    stack: Vec<(PageId, Cursor)>,
+    stack: Vec<(PageId, Place)>,
     view: View,
     state: PageState,
     /// A dialog the page wants, and what its answer is for. `asked` is set
@@ -246,7 +246,7 @@ impl Settings {
     pub fn new() -> Settings {
         let state = PageState::default();
         Settings {
-            stack: vec![(PageId::Root, Cursor::default())],
+            stack: vec![(PageId::Root, Place::new())],
             view: pages::build(&PageId::Root, &state),
             state,
             dialog: None,
@@ -287,7 +287,7 @@ impl Settings {
     /// One page of Settings as a step of first-boot setup.
     pub fn embedded(embed: Embed) -> Settings {
         let mut s = Settings::new();
-        s.stack = vec![(embed.page.clone(), Cursor::default())];
+        s.stack = vec![(embed.page.clone(), Place::new())];
         if embed.page == PageId::Country {
             s.search.start();
             s.state.country_skip = embed.skip;
@@ -340,12 +340,18 @@ impl Settings {
         }
     }
 
-    fn top(&self) -> &(PageId, Cursor) {
+    fn top(&self) -> &(PageId, Place) {
         self.stack.last().expect("the root page is never popped")
     }
 
-    fn cursor_mut(&mut self) -> &mut Cursor {
+    fn place_mut(&mut self) -> &mut Place {
         &mut self.stack.last_mut().expect("root").1
+    }
+
+    /// Setup's network step keeps its cursor off the Wi-Fi switch, so Enter
+    /// can't turn Wi-Fi off: the radio is on already.
+    fn wifi_step(&self) -> bool {
+        self.embed.is_some() && self.top().0 == PageId::Wifi
     }
 
     fn run(&mut self, cx: &mut Cx, kind: NetJob, argv: &[&str]) {
@@ -466,46 +472,35 @@ impl Settings {
         self.fill_local(cx);
         let id = self.top().0.clone();
         self.view = pages::build(&id, &self.state);
-        let per = page_rows(cx.theme(), &self.view);
-        let len = self.view.len();
-        let info = matches!(self.view.body, Body::Info(_));
-        // In setup the radio is on already: the cursor starts, and stays,
-        // on the networks, so Enter can't turn Wi-Fi off.
-        let wifi_step = self.embed.is_some() && id == PageId::Wifi;
-        let cur = self.cursor_mut();
-        if !info {
-            if wifi_step && cur.selected == 0 && len > 1 {
-                cur.selected = 1;
-            }
-            cur.fit(len, per);
-        }
+        self.fit();
     }
 
-    fn move_cursor(&mut self, d: i32, cx: &Cx) {
-        let per = page_rows(cx.theme(), &self.view);
-        let len = self.view.len();
-        let info = matches!(self.view.body, Body::Info(_));
-        let wifi_step = self.embed.is_some() && self.top().0 == PageId::Wifi;
-        let cur = self.cursor_mut();
-        cur.step(d, len, per, info);
-        // Setup's network step keeps off the Wi-Fi switch (see refresh).
-        if wifi_step && cur.selected == 0 && len > 1 {
-            cur.selected = 1;
+    /// The selection on the rows the page has now, before they are drawn.
+    fn fit(&mut self) {
+        let len = match self.view.body {
+            Body::List(_) => self.view.len(),
+            Body::Info(_) | Body::Qr { .. } => 0,
+        };
+        let wifi_step = self.wifi_step();
+        let list = &mut self.place_mut().list;
+        list.set_len(len);
+        if wifi_step && list.selected() == 0 && len > 1 {
+            list.select(1);
         }
     }
 
     /// Digit `n` picks the nth row on screen and acts on it.
     fn pick(&mut self, n: usize, cx: &mut Cx) {
-        let target = self.top().1.top + n;
+        let target = self.top().1.list.first() + n;
         if self.view.item(target).is_none() {
             return;
         }
-        self.cursor_mut().selected = target;
+        self.place_mut().list.select(target);
         self.activate(cx);
     }
 
     fn selected_act(&self) -> Option<(Act, Value)> {
-        let item = self.view.item(self.top().1.selected)?;
+        let item = self.view.item(self.top().1.selected())?;
         Some((item.act.clone(), item.value.clone()))
     }
 
@@ -546,7 +541,7 @@ impl Settings {
             self.search.start();
             self.state.country_query.clear();
         }
-        self.stack.push((id, Cursor::default()));
+        self.stack.push((id, Place::new()));
         self.net_catch_up(cx);
         self.refresh(cx);
         // A picker opens on the option in use.
@@ -555,8 +550,8 @@ impl Settings {
             Body::Info(_) | Body::Qr { .. } => None,
         };
         if let Some(i) = here {
-            self.cursor_mut().selected = i;
-            self.refresh(cx);
+            self.place_mut().list.select(i);
+            self.fit();
         }
     }
 
@@ -856,7 +851,7 @@ impl Settings {
 
     /// The app under the cursor on the Apps page.
     fn selected_app(&self) -> Option<&AppRow> {
-        self.state.apps.get(self.top().1.selected)
+        self.state.apps.get(self.top().1.selected())
     }
 
     /// Moves the pin being moved one place, saves, and keeps the cursor on it.
@@ -869,7 +864,7 @@ impl Settings {
             let _ = apps::save_pins(&pins);
             self.refresh(cx);
             if let Some(i) = self.state.apps.iter().position(|a| a.file == file) {
-                self.cursor_mut().selected = i;
+                self.place_mut().list.select(i);
                 self.refresh(cx);
             }
         }
@@ -1686,7 +1681,7 @@ impl Settings {
                 let known = self.state.profiles.contains(&ssid);
                 if known {
                     self.query_conn(cx, &ssid);
-                    self.stack.push((PageId::Conn(ssid), Cursor::default()));
+                    self.stack.push((PageId::Conn(ssid), Place::new()));
                     self.refresh(cx);
                 }
                 known
@@ -2650,6 +2645,18 @@ impl Page for Settings {
         }
     }
 
+    /// A press on a row arrives as Up and Down, then Enter. While a pin
+    /// moves those would move it, and setup's network step keeps off its
+    /// Wi-Fi switch: both take the press and do nothing.
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        match e.target {
+            Some(Target::Row { i, .. }) => {
+                self.state.moving.is_some() || (self.wifi_step() && i == 0)
+            }
+            _ => false,
+        }
+    }
+
     /// The Country page types into its search: letters and digits too.
     fn typing(&self) -> bool {
         self.top().0 == PageId::Country
@@ -2727,7 +2734,7 @@ impl Page for Settings {
             match self.search.key(key) {
                 Some(Edit::Changed) => {
                     self.state.country_query = self.search.query().to_string();
-                    self.cursor_mut().selected = 0;
+                    self.place_mut().list.select(0);
                     self.refresh(cx);
                 }
                 Some(Edit::Submit) => self.activate(cx),
@@ -2823,7 +2830,7 @@ impl Page for Settings {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        model::draw(ui, &self.view, self.top().1, self.armed.as_ref());
+        model::draw(ui, &self.view, &self.top().1, self.armed.as_ref());
     }
 }
 
@@ -2850,12 +2857,22 @@ impl Settings {
         if self.page_key(key, cx) {
             return;
         }
+        // An info page has no rows: the list there is empty and ignores
+        // the key.
+        if let Body::Info(_) = self.view.body {
+            self.place_mut().scroll.key(key);
+        }
+        let wifi_step = self.wifi_step() && self.view.len() > 1;
+        let list = &mut self.place_mut().list;
+        match list.key(key) {
+            Some(Action::Open(_)) => return self.activate(cx),
+            Some(Action::Change(_, d)) => return self.change(d, cx),
+            None => {}
+        }
+        if wifi_step && list.selected() == 0 {
+            list.select(1);
+        }
         match key {
-            Key::Enter => self.activate(cx),
-            Key::Up => self.move_cursor(-1, cx),
-            Key::Down => self.move_cursor(1, cx),
-            Key::Left => self.change(-1, cx),
-            Key::Right => self.change(1, cx),
             // 4 is Esc and 5 to 8 are the chips and the menu: 1 to 3 pick.
             // Not in setup, where a stray digit would flip a privacy row.
             Key::Char(d @ '1'..='3') if self.embed.is_none() => {
@@ -2871,11 +2888,11 @@ impl Settings {
     /// The page's chips, then a setup step's Done on 6, and its Skip: on 7
     /// beside the page's chip on 5, else alone on 6.
     fn chips(&self) -> Vec<(u8, Chip, ChipDo)> {
-        let (id, cur) = self.top();
+        let (id, place) = self.top();
         let mut v: Vec<(u8, Chip, ChipDo)> = model::chips(
             id,
             &self.view,
-            *cur,
+            place.selected(),
             self.state.moving.is_some(),
             self.armed.is_some(),
         )
@@ -2966,13 +2983,6 @@ fn page_key_of(key: &str) -> Option<(&'static str, Key)> {
         "Del" => ("Bksp", Key::Backspace),
         _ => return None,
     })
-}
-
-fn page_rows(t: &Theme, view: &View) -> usize {
-    match view.body {
-        Body::List(_) => model::rows(t).1,
-        Body::Info(_) | Body::Qr { .. } => model::lines(t).1,
-    }
 }
 
 /// The logging level now, as journald runs it.

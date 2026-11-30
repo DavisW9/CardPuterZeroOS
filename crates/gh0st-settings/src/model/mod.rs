@@ -9,8 +9,8 @@ pub mod pages;
 
 use gh0st_app::gfx::geom::Rect;
 use gh0st_app::gfx::theme::Theme;
-use gh0st_app::gfx::widgets::{self, Row, Trailing};
-use gh0st_app::{Chip, Key, Tone, Ui};
+use gh0st_app::gfx::widgets;
+use gh0st_app::{Chip, Key, List, Scroll, Tone, Ui};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageId {
@@ -285,37 +285,32 @@ impl Page {
     }
 }
 
-/// Where the cursor sits on one page of the stack.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Cursor {
-    pub selected: usize,
-    pub top: usize,
+/// Where one page of the stack is: its rows' selection, or how far its
+/// readouts are scrolled.
+#[derive(Debug)]
+pub struct Place {
+    pub list: List,
+    pub scroll: Scroll,
 }
 
-impl Cursor {
-    /// Moves by `d` rows over `len`, keeping `per` rows on screen. An info
-    /// page has no cursor, so it scrolls instead.
-    pub fn step(&mut self, d: i32, len: usize, per: usize, info: bool) {
-        if len == 0 {
-            return;
+impl Place {
+    /// Up and Down stop at the ends, as a long list of settings wants.
+    pub fn new() -> Place {
+        Place {
+            list: List::stopping(),
+            scroll: Scroll::new(),
         }
-        if info {
-            let max = len.saturating_sub(per) as i64;
-            self.top = (self.top as i64 + d as i64).clamp(0, max) as usize;
-            return;
-        }
-        self.selected = (self.selected as i64 + d as i64).clamp(0, len as i64 - 1) as usize;
-        self.fit(len, per);
     }
 
-    pub fn fit(&mut self, len: usize, per: usize) {
-        self.selected = self.selected.min(len.saturating_sub(1));
-        if self.selected < self.top {
-            self.top = self.selected;
-        } else if self.selected >= self.top + per {
-            self.top = self.selected + 1 - per;
-        }
-        self.top = self.top.min(len.saturating_sub(per));
+    /// The selected row.
+    pub fn selected(&self) -> usize {
+        self.list.selected()
+    }
+}
+
+impl Default for Place {
+    fn default() -> Place {
+        Place::new()
     }
 }
 
@@ -339,16 +334,6 @@ pub enum Dialog {
         /// What Esc says: "cancel", or "later" for a restart.
         no: &'static str,
     },
-}
-
-/// Rows of a list page that fit the body.
-pub fn rows(t: &Theme) -> (Rect, usize) {
-    widgets::rows_area(t, t.m.row_h)
-}
-
-/// Lines of an info page that fit the body.
-pub fn lines(t: &Theme) -> (Rect, usize) {
-    widgets::rows_area(t, t.m.line_h)
 }
 
 /// `row_h` slots of `area` inside the side margins, as many as fit,
@@ -377,45 +362,28 @@ fn inset(t: &Theme, a: Rect) -> Rect {
 
 /// The page body. The SDK draws the bars and any dialog.
 /// `armed`: the row waiting for a second press says so.
-pub fn draw(ui: &mut Ui, page: &Page, cur: Cursor, armed: Option<&Act>) {
+pub fn draw(ui: &mut Ui, page: &Page, place: &Place, armed: Option<&Act>) {
     let t = *ui.theme();
     let page_r = ui.area();
-    let c = ui.canvas();
     match &page.body {
-        Body::List(items) => {
-            let (area, n) = slots(&t, page_r, t.m.row_h);
-            let w = area.w - t.m.scrollbar_w;
-            for (slot, i) in (cur.top..items.len()).take(n).enumerate() {
-                let it = &items[i];
-                let r = Rect::new(area.x, area.y + slot as i32 * t.m.row_h, w, t.m.row_h);
-                if let Value::Off(why) = it.value {
-                    let icon = it.icon.unwrap_or("");
-                    widgets::disabled_row(c, &t, r, icon, &it.label, why);
-                    continue;
-                }
-                let mut row = row(&t, it);
-                if armed == Some(&it.act) {
-                    row.trailing = Trailing::Alert("Press again");
-                }
-                widgets::list_row(c, &t, r, &row, i == cur.selected);
-            }
-            let track = Rect::new(area.x, area.y, w, area.h);
-            widgets::scrollbar(c, &t, track, cur.top, n, items.len());
-            if items.is_empty() {
-                let m = widgets::Message {
-                    icon: "list",
-                    tone: None,
-                    text: "Nothing here",
-                    note: "",
-                    keys: &[],
-                };
-                widgets::message(c, &t, inset(&t, page_r), &m);
-            }
+        Body::List(items) if items.is_empty() => {
+            ui.notice("list", None, "Nothing here", "", &[]);
         }
+        Body::List(items) => {
+            let rows: Vec<gh0st_app::Row> = items
+                .iter()
+                .map(|it| row(it).armed(armed == Some(&it.act)))
+                .collect();
+            ui.list(&place.list, &rows);
+        }
+        // Readouts and a QR code fill the page from its top edge, which
+        // the flow's margin would push down: drawn here.
         Body::Info(lines_) => {
             let (area, n) = slots(&t, page_r, t.m.line_h);
+            let first = place.scroll.layout(lines_.len(), n);
             let w = area.w - t.m.scrollbar_w;
-            for (slot, line) in lines_.iter().skip(cur.top).take(n).enumerate() {
+            let c = ui.canvas();
+            for (slot, line) in lines_.iter().skip(first).take(n).enumerate() {
                 let r = Rect::new(area.x, area.y + slot as i32 * t.m.line_h, w, t.m.line_h);
                 match line {
                     Line::Readout(k, v) => widgets::readout(c, &t, r, k, v),
@@ -427,14 +395,14 @@ pub fn draw(ui: &mut Ui, page: &Page, cur: Cursor, armed: Option<&Act>) {
                 }
             }
             let track = Rect::new(area.x, area.y, w, area.h);
-            widgets::scrollbar(c, &t, track, cur.top, n, lines_.len());
+            widgets::scrollbar(c, &t, track, first, n, lines_.len());
         }
         Body::Qr { text, lines } => {
             let lines: Vec<(&str, &str)> = lines
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_str()))
                 .collect();
-            if !widgets::qr_card(c, &t, page_r, text, &lines) {
+            if !widgets::qr_card(ui.canvas(), &t, page_r, text, &lines) {
                 let m = widgets::Message {
                     icon: "qr-code",
                     tone: Some(Tone::Warning),
@@ -442,35 +410,35 @@ pub fn draw(ui: &mut Ui, page: &Page, cur: Cursor, armed: Option<&Act>) {
                     note: "",
                     keys: &[],
                 };
-                widgets::message(c, &t, inset(&t, page_r), &m);
+                widgets::message(ui.canvas(), &t, inset(&t, page_r), &m);
             }
         }
     }
 }
 
-fn row<'a>(t: &Theme, it: &'a Item) -> Row<'a> {
-    let trailing = match &it.value {
-        Value::None | Value::Off(_) => Trailing::None,
-        Value::Chevron => Trailing::Chevron,
-        Value::Text(s) => Trailing::Value(s),
-        Value::TextChevron(s) => Trailing::ValueChevron(s),
-        Value::Toggle(on) => Trailing::Toggle(*on),
-        Value::Choice(s) => Trailing::Choice(s),
-        Value::Level(p) => Trailing::Level(*p),
-        Value::Signal { level, secure } => Trailing::Signal {
-            level: *level,
-            secure: *secure,
-        },
+/// An item as the SDK's list draws it.
+fn row(it: &Item) -> gh0st_app::Row<'_> {
+    use gh0st_app::Row;
+    let label = it.label.as_str();
+    let r = match &it.value {
+        Value::None | Value::Off(_) => Row::text(label),
+        Value::Chevron => Row::link(label),
+        Value::Text(s) => Row::info(label, s),
+        Value::TextChevron(s) => Row::link(label).value(s),
+        Value::Toggle(on) => Row::toggle(label, *on),
+        Value::Choice(s) => Row::choice(label, s),
+        Value::Level(p) => Row::level(label, *p),
+        Value::Signal { level, secure } => Row::signal(label, *level, *secure),
     };
-    Row {
-        icon: it.icon,
-        tint: if it.danger {
-            t.c.critical
-        } else {
-            t.c.icon_tint(it.icon.unwrap_or(""))
-        },
-        label: &it.label,
-        trailing,
+    let r = match it.icon {
+        Some("") => r.blank(),
+        Some(icon) => r.icon(icon),
+        None => r,
+    };
+    let r = if it.danger { r.danger() } else { r };
+    match it.value {
+        Value::Off(why) => r.disabled(why),
+        _ => r,
     }
 }
 
@@ -480,7 +448,7 @@ fn row<'a>(t: &Theme, it: &'a Item) -> Row<'a> {
 pub fn chips(
     id: &PageId,
     page: &Page,
-    cur: Cursor,
+    selected: usize,
     moving: bool,
     armed: bool,
 ) -> Vec<(u8, Chip, Key)> {
@@ -515,7 +483,7 @@ pub fn chips(
         }
         _ => {}
     }
-    let pair = match page.item(cur.selected).map(|i| &i.value) {
+    let pair = match page.item(selected).map(|i| &i.value) {
         Some(Value::Choice(_)) => Some((("chevron-left", "Prev"), ("chevron-right", "Next"))),
         Some(Value::Level(_)) => Some((("minus", "Less"), ("plus", "More"))),
         _ => None,
@@ -589,28 +557,5 @@ pub fn sdk_dialog(d: &Dialog) -> gh0st_app::Dialog {
             let d = gh0st_app::Dialog::confirm(title, line).yes(yes).no(no);
             if *yes == "forget" { d.danger() } else { d }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_cursor_keeps_its_row_on_screen() {
-        let mut c = Cursor::default();
-        c.step(6, 10, 5, false);
-        assert_eq!((c.selected, c.top), (6, 2));
-        c.step(-9, 10, 5, false);
-        assert_eq!((c.selected, c.top), (0, 0));
-    }
-
-    #[test]
-    fn an_info_page_scrolls_without_a_cursor() {
-        let mut c = Cursor::default();
-        c.step(3, 12, 8, true);
-        assert_eq!(c.top, 3);
-        c.step(9, 12, 8, true);
-        assert_eq!(c.top, 4, "never past the last screen");
     }
 }
