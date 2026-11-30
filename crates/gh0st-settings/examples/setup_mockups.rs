@@ -7,7 +7,6 @@
 
 use gh0st_app::Page;
 use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::icon::{self, IconSize};
 use gh0st_app::gfx::snapshot::write_png;
 use gh0st_app::gfx::theme::{self, Theme};
 use gh0st_app::gfx::widgets::{
@@ -18,7 +17,7 @@ use gh0st_app::testing::{self, Driver};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
 use gh0st_settings::model::{self, Dialog, PageId, Place};
-use gh0st_settings::setup::{self, tour};
+use gh0st_settings::setup::{self, finish, tour};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -445,45 +444,16 @@ fn look(t: &Theme) -> Canvas {
 }
 
 fn finished(t: &Theme) -> Canvas {
-    let mut c = frame(t);
-    top(&mut c, t, "circle-check", "Ready", &setup(8), Net::Wifi(3));
-    let r = widgets::content(t);
-    let lines = [
-        ("Country", "Britain (UK)"),
-        ("Time zone", "Europe/London"),
-        ("Network", "HomeNet"),
-        ("Account", "alex"),
-    ];
-    let h = 19;
-    for (i, (k, v)) in lines.iter().enumerate() {
-        let rr = Rect::new(r.x, r.y + i as i32 * h, r.w, h);
-        widgets::readout(&mut c, t, rr, k, v);
-    }
-    let keys = [Hint {
-        key: "Enter",
-        label: "start",
-    }];
-    let y = r.y + 4 * h + 10;
-    widgets::key_row(&mut c, t, r.x + 3, y, &keys);
-    chips(&mut c, t, NONE, NONE, NONE);
-    c
+    let a = answers();
+    a.borrow_mut().name = "alex".into();
+    let page = finish::Finish::with(&setup(8), a, "Britain (UK)", "Europe/London", "HomeNet");
+    real(page, "", 0, t)
 }
 
 fn starting(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    let s = IconSize::Large as i32;
-    let b = c.bounds();
-    let ink = t.c.accent;
-    icon::draw(
-        &mut c,
-        widgets::LOGO,
-        IconSize::Large,
-        (b.w - s) / 2,
-        50,
-        ink,
-    );
-    let tr = Rect::new(0, 50 + s + 12, b.w, 18);
-    widgets::text_centre(&mut c, t.f.body, tr, "Starting\u{2026}", t.c.fg);
+    let screen = c.bounds();
+    testing::draw(&mut c, t, screen, finish::starting);
     c
 }
 

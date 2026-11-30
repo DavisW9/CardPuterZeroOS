@@ -2,9 +2,9 @@
 //! `setup-finish` hands the device to them and starts the shell.
 
 use super::{HELPER, Shared, failure};
+use gh0st_app::gfx::Rect;
 use gh0st_app::gfx::icon::{self, IconSize};
 use gh0st_app::gfx::widgets::{self, Hint, Message};
-use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_core::sysconf;
 
@@ -49,15 +49,20 @@ impl Finish {
                 p.split_once("zoneinfo/").map(|(_, z)| z.to_string())
             })
             .unwrap_or_default();
+        Finish::with(label, a, &country, &zone, "None")
+    }
+
+    /// The page with what it would read from the system: for mockups.
+    pub fn with(label: &str, a: Shared, country: &str, zone: &str, network: &str) -> Finish {
         Finish {
             label: label.into(),
             a,
             phase: Phase::Ready,
             job: None,
             net_job: None,
-            country,
-            zone,
-            network: "None".into(),
+            country: country.into(),
+            zone: zone.into(),
+            network: network.into(),
         }
     }
 
@@ -194,7 +199,7 @@ impl Page for Finish {
         let t = *ui.theme();
         let area = ui.area();
         match &self.phase {
-            Phase::Starting => starting(ui.canvas(), &t, area),
+            Phase::Starting => starting(ui),
             Phase::Failed(why, finishing) => {
                 let keys = [Hint {
                     key: "Enter",
@@ -234,8 +239,10 @@ impl Page for Finish {
     }
 }
 
-/// The mark and "Starting", the whole screen.
-fn starting(c: &mut gh0st_app::gfx::Canvas, t: &Theme, area: Rect) {
+/// The mark and "Starting", the whole screen, while the shell comes up.
+pub fn starting(ui: &mut Ui) {
+    let (t, area) = (*ui.theme(), ui.area());
+    let c = ui.canvas();
     let s = IconSize::Large as i32;
     let y = area.y + (area.h - s - 30) / 2;
     icon::draw(

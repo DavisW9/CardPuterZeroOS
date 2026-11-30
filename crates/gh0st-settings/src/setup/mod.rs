@@ -5,7 +5,7 @@
 
 mod account;
 mod clock;
-mod finish;
+pub mod finish;
 mod state;
 pub mod tour;
 
