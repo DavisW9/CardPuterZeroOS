@@ -502,7 +502,7 @@ impl Driver {
         self
     }
 
-    /// The shell says `hello` with these words after the verb: `["4",
+    /// The shell says `hello` with these words after the verb: `["5",
     /// "bar"]` offers to draw the top bar.
     pub fn shell_hello(&mut self, words: &[&str]) -> &mut Driver {
         let mut m = vec!["hello".to_string()];

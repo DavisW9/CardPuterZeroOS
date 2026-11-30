@@ -4240,7 +4240,16 @@ impl Shell {
     /// Opens the pointers on the device while the shell has the mouse,
     /// and closes them while sway has it. A press held then is cancelled.
     fn sync_pointers(&mut self) {
-        let want = self.mouse_ok && self.on_device && !self.mouse_taken();
+        let taken = self.mouse_taken();
+        if taken && self.press.is_some() {
+            // The press is cancelled where the app hears it.
+            self.send_drag();
+            if let Some(p) = self.press.take() {
+                let (x, y) = self.cursor.at();
+                self.end_press(p, x, y, rt::now_ms());
+            }
+        }
+        let want = self.mouse_ok && self.on_device && !taken;
         if want == self.pointers.is_some() {
             return;
         }
@@ -4254,14 +4263,9 @@ impl Shell {
             self.pointers = Some(p);
             return;
         }
-        // The press they held is cancelled here, where the app hears it.
+        // Their held press was cancelled above.
         if let Some(mut p) = self.pointers.take() {
             p.close(&mut Vec::new());
-        }
-        self.send_drag();
-        if let Some(p) = self.press.take() {
-            let (x, y) = self.cursor.at();
-            self.end_press(p, x, y, rt::now_ms());
         }
         self.cursor.hide();
     }
@@ -4270,7 +4274,10 @@ impl Shell {
     /// hears the pointer. Over a stock app it hides, and that app gets
     /// nothing.
     fn cursor_shows(&self) -> bool {
-        if !self.mouse_ok || self.bye.is_some() || self.screen == Screen::Off {
+        if !self.mouse_ok || self.bye.is_some() {
+            return false;
+        }
+        if self.screen == Screen::Off && !self.app_front() {
             return false;
         }
         if self.mouse_taken() {
@@ -4346,7 +4353,7 @@ impl Shell {
         if e.cursor {
             self.cursor.to(e.x, e.y);
         }
-        if self.screen == Screen::Off {
+        if self.screen == Screen::Off && !self.app_front() {
             // It wakes the screen and does nothing more, its release
             // included.
             match e.kind {

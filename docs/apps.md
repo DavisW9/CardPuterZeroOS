@@ -127,7 +127,7 @@ An entry without a field code opens no files.
 
 Each app has a socket to the shell, for the messages below. An app draws
 all 170 rows, its own action bar included. Where gh0st's panel driver
-holds overlays, the shell offers to draw the top bar (`hello 4 bar`): the
+holds overlays, the shell offers to draw the top bar (`hello 5 bar`): the
 app sends what the bar shows with `bar`, leaves its top rows blank, and
 keeps no clock or battery of its own. Elsewhere, and with no shell, the app
 draws the top bar too. Where the shell reads a mouse or a touchscreen, it

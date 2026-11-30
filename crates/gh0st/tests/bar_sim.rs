@@ -20,7 +20,8 @@ log("argv", *sys.argv[1:])
 s = socket.socket(fileno=int(os.environ["GH0ST_SHELL_FD"]))
 def send(*f):
     s.send("\t".join(f).encode())
-send("hello", os.environ.get("LINK_V", "4"))
+if os.environ.get("LINK_V", "4") != "none":
+    send("hello", os.environ.get("LINK_V", "4"))
 got = []
 def pump(t):
     r, _, _ = select.select([s], [], [], t)
@@ -112,6 +113,7 @@ impl Sim {
             .env("GH0ST_LOG", "debug")
             .env("SIM_DIR", &self.dir)
             .env("LINK_V", v)
+            .env("GH0ST_CLOCK", "9:41")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -298,6 +300,15 @@ fn an_app_off_link_5_hears_no_pointer_and_hides_the_cursor() {
     assert!(!log.contains("old got pointer"), "{log}");
     assert!(shell.contains("started Old"), "{shell}");
     assert!(!shell.contains("cursor at"), "over a stock app: {shell}");
+    // One that never says hello at all.
+    let s = Sim::new("silent");
+    s.app("mute", "Mute", "", "", &["wait 20000".into()]);
+    let keys = "wait 600\nenter\nwait 800\nmove 100 100\nclick 100 100\nwait 300\n";
+    let (log, shell) = s.run_v(keys, "none");
+    assert!(log.contains("mute argv"), "{log}");
+    assert!(!log.contains("mute got pointer"), "{log}");
+    assert!(!shell.contains("pointer press"), "{shell}");
+    assert!(!shell.contains("cursor at"), "{shell}");
 }
 
 #[test]
@@ -330,12 +341,98 @@ fn while_sway_has_the_mouse_the_shell_reads_none() {
         "",
         "",
         &[
-            "wait 300".into(),
+            "on pointer".into(),
             "send mouse\t1".into(),
             "wait 20000".into(),
         ],
     );
-    let (log, shell) = s.run_v("wait 600\nenter\nwait 1000\nclick 100 100\nwait 300\n", "5");
-    assert!(!log.contains("desk got pointer"), "{log}");
-    assert!(!shell.contains("cursor at"), "{shell}");
+    // A press held as sway takes the mouse is cancelled; then nothing.
+    let keys = "wait 600\nenter\nwait 1000\npress 100 100\nwait 500\nrelease 100 100\n\
+                wait 100\nclick 100 100\nwait 300\n";
+    let (log, shell) = s.run_v(keys, "5");
+    let pointer: Vec<&str> = got(&log, "desk")
+        .into_iter()
+        .filter(|l| l.starts_with("pointer"))
+        .collect();
+    assert_eq!(
+        pointer,
+        ["pointer press 100 100", "pointer cancel 100 100"],
+        "{shell}"
+    );
+    let last = shell.rfind("cursor").expect(&shell);
+    assert!(shell[last..].starts_with("cursor hidden"), "{shell}");
+}
+
+/// The middle of the switcher's card `i`, 0 for Home.
+fn card(i: i32) -> (i32, i32) {
+    let t = theme();
+    let area = gh0st_ui::widgets::grid(&t);
+    let gap = 2 * t.m.gap;
+    let per = t.m.cards;
+    let w = (area.w - (per - 1) * gap) / per;
+    let x = area.x + (area.w - (per * w + (per - 1) * gap)) / 2;
+    let h = area.h - 20;
+    (x + i * (w + gap) + w / 2, area.y + 1 + h / 2)
+}
+
+/// The middle of the chip over key `k`, 4 to 8.
+fn chip(k: usize) -> (i32, i32) {
+    let t = theme();
+    (t.m.softkey_x[k - 4], t.m.height - t.m.hint_h / 2)
+}
+
+#[test]
+fn a_chip_is_its_key_and_a_card_click_brings_its_app_back() {
+    let s = Sim::new("cards");
+    s.app("a", "A", "", "", &["wait 20000".into()]);
+    let (cx, cy) = chip(4);
+    let (x, y) = card(1);
+    // Home pauses the app; 4 on home opens the switcher; card 1 is it.
+    let keys = format!(
+        "wait 600\nenter\nwait 800\nhome\nwait 800\nclick {cx} {cy}\nwait 300\n\
+         click {x} {y}\nwait 800\n"
+    );
+    let (log, shell) = s.run(&keys);
+    let said = got(&log, "a");
+    let pause = said.iter().position(|l| *l == "pause");
+    let resume = said.iter().position(|l| *l == "resume");
+    assert!(pause.is_some() && resume > pause, "{said:?}\n{shell}");
+}
+
+#[test]
+fn the_bell_opens_the_notifications() {
+    use gh0st_ui::widgets::{self, BarSpot, Net, Status};
+    let s = Sim::new("bell");
+    s.app("a", "A", "", "", &["exit".into()]);
+    s.app("b", "B", "", "", &["exit".into()]);
+    let dir = s.dir.join("home/.local/state/gh0st/notify");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("b.hello"), "title=Hi\ntime=1\n").unwrap();
+    let t = theme();
+    let status = Status {
+        dock: &[],
+        front: Some(0),
+        icon: "",
+        title: "",
+        context: "",
+        tabs: &[],
+        front_tab: 0,
+        item: None,
+        clock: "9:41",
+        battery: None,
+        net: Net::None,
+        bluetooth: false,
+        notices: 1,
+    };
+    let (r, _) = widgets::status_spots(&t, &status)
+        .into_iter()
+        .find(|s| s.1 == BarSpot::Notices)
+        .unwrap();
+    let (x, y) = (r.x + r.w / 2, r.h / 2);
+    // Enter on the notice opens B; on home it would open A.
+    let (log, shell) = s.run(&format!(
+        "wait 600\nclick {x} {y}\nwait 300\nenter\nwait 800\n"
+    ));
+    assert!(log.contains("b argv"), "{log}\n{shell}");
+    assert!(!log.contains("a argv"), "{log}");
 }
