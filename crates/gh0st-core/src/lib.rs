@@ -27,6 +27,7 @@ pub mod link;
 pub mod mime;
 pub mod notify;
 pub mod password;
+pub mod pointer;
 pub mod procfs;
 pub mod recent;
 pub mod rfkill;
