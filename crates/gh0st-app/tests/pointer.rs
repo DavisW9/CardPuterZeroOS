@@ -428,3 +428,128 @@ fn a_printed_key_is_pressed_as_its_key() {
     assert_eq!(*log.borrow(), ["Enter", "Tab", "Up"]);
     assert!(d.lint().is_empty());
 }
+
+/// The menu's rows, as the frame marks them: list 255 is no page's.
+fn menu_rows(d: &mut Driver) -> Vec<Rect> {
+    d.hits()
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Row { list: 255, .. }))
+        .map(|(r, _)| *r)
+        .collect()
+}
+
+#[test]
+fn the_right_button_opens_the_menu_where_it_is_on_what_it_is_on() {
+    let (mut d, _, at) = names();
+    let row = d
+        .hits()
+        .iter()
+        .find(|(_, t)| matches!(t, Target::Row { i: 1, .. }))
+        .map(|h| h.0)
+        .expect("row 1");
+    let (x, y) = (row.x + 10, row.y + 2);
+    d.keys(&format!("rclick {x} {y}"));
+    assert!(d.menu_open());
+    assert_eq!(at.get(), 1, "the row under it is the one the menu acts on");
+    let rows = menu_rows(&mut d);
+    assert!(!rows.is_empty());
+    let first = rows[0];
+    assert!(
+        (x..x + 8).contains(&first.x) && (y..y + 8).contains(&first.y),
+        "its top left at the cursor: {first:?} for {x},{y}"
+    );
+    assert!(first.w < 320 - 2 * 6, "as wide as its rows, not the panel");
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    // The middle button is Esc: it closes.
+    d.keys(&format!("mclick {x} {y}"));
+    assert!(!d.menu_open());
+    // At the foot and the right edge it opens up and to the left, on screen.
+    d.keys("rclick 315 130");
+    let rows = menu_rows(&mut d);
+    let last = rows.last().copied().unwrap_or_default();
+    assert!(rows[0].x < 315 && last.right() <= 320, "{rows:?}");
+    assert!(last.bottom() <= 170 - 34, "above the action bar: {rows:?}");
+    // A press off it closes it; on the box's own edge, nothing happens.
+    d.click(2, 30);
+    assert!(!d.menu_open());
+}
+
+#[test]
+fn a_menu_row_clicked_runs_and_the_keyboard_menu_keeps_its_panel() {
+    let (mut d, log, _) = names();
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(8));
+    d.click(x, y);
+    let rows = menu_rows(&mut d);
+    assert_eq!(rows[0].x, 6, "key 8's menu is the panel it always was");
+    // Find, Help, Close app: Find is the first.
+    let (x, y) = centre(rows[0]);
+    d.click(x, y);
+    assert!(!d.menu_open());
+    assert_eq!(*log.borrow(), [format!("command {FIND}")]);
+    // The right button's menu runs a row the same way.
+    d.keys("rclick 40 60");
+    let (x, y) = centre(menu_rows(&mut d)[0]);
+    d.click(x, y);
+    assert_eq!(log.borrow().len(), 2);
+}
+
+const ASK: u32 = 4;
+
+struct Asker {
+    log: Log,
+}
+
+impl Page for Asker {
+    fn title(&self) -> &str {
+        "Asker"
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Char('d') => cx.ask(ASK, Dialog::confirm("Delete it?", "It goes.").yes("delete")),
+            Key::Char('h') => cx.ask(
+                ASK,
+                Dialog::confirm("Erase all?", "All of it goes.")
+                    .yes("erase")
+                    .hold(),
+            ),
+            _ => {}
+        }
+    }
+
+    fn answer(&mut self, _: u32, a: Answer, _: &mut Cx) {
+        self.log.borrow_mut().push(format!("{a:?}"));
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.text("A page");
+    }
+}
+
+#[test]
+fn a_dialog_takes_clicks_on_its_keys_and_a_press_off_it_cancels() {
+    let log = Log::default();
+    let mut d = Driver::new(Asker { log: log.clone() });
+    d.keys("d");
+    let (x, y) = spot(&mut d, |t| t == Target::Key(28));
+    d.click(x, y);
+    assert_eq!(*log.borrow(), ["Yes(\"\")"], "Enter's pill says yes");
+    d.keys("d");
+    let (x, y) = spot(&mut d, |t| t == Target::Key(1));
+    d.click(x, y);
+    d.keys("d");
+    // The card's own ground does nothing; off it, the dialog cancels.
+    let card = d.hits()[0].0;
+    d.click(card.x + 4, card.y + 4);
+    assert_eq!(log.borrow().len(), 2, "{:?}", log.borrow());
+    d.click(2, 30);
+    assert_eq!(*log.borrow(), ["Yes(\"\")", "No", "No"]);
+    // A held answer is never a click: off the card it cancels, and its chip
+    // must be held.
+    d.keys("h");
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(7));
+    d.click(x, y);
+    assert_eq!(log.borrow().len(), 3, "a click is too short to erase");
+    d.press(x, y).wait(1500).release(x, y);
+    assert_eq!(log.borrow().last().map(String::as_str), Some("Yes(\"\")"));
+}

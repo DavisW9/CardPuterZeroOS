@@ -1488,6 +1488,16 @@ pub const CURSOR: &[&str] = &[
 pub const CURSOR_EDGE: Color = crate::color::rgb(0, 0, 0);
 pub const CURSOR_FILL: Color = crate::color::rgb(255, 255, 255);
 
+/// How far a press moves before it is a drag, in pixels: past it a list
+/// scrolls and the press clicks nothing. Under it a shaky hand still
+/// clicks.
+pub const DRAG_SLOP: i32 = 6;
+
+/// A context menu, opened by the right button where it was pressed: its
+/// space from its edge to the rows, and its least width.
+pub const POPUP_PAD: i32 = 3;
+pub const POPUP_MIN_W: i32 = 120;
+
 /// A QR code is dark on light on every palette: that is what cameras read.
 pub const QR_DARK: Color = crate::color::rgb(0, 0, 0);
 pub const QR_LIGHT: Color = crate::color::rgb(255, 255, 255);

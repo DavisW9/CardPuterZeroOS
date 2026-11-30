@@ -880,33 +880,16 @@ impl Runtime {
                 self.raw_key(code, 1, now);
                 self.pointer_down = Some((Target::Chip(n), Some(code)));
             }
-            // Over the menu, Help or a dialog, a press off the chips goes
-            // back, as a press outside a menu closes it.
-            _ if covered => {
-                if !matches!(self.overlay, Overlay::Dialog { .. }) {
+            // Under the menu, Help or a dialog the frame marked only what
+            // they drew. A press off them goes back, as a press outside a
+            // menu closes it: a dialog hears Esc, which never says yes.
+            (_, Some(Target::Raw(_)) | None) if covered => {
+                if e.target.is_none() {
                     self.tap(keys_code::ESC, now);
                 }
             }
-            (_, Some(t @ Target::Row { i, at, .. })) => {
-                let code = if i > at {
-                    keys_code::DOWN
-                } else {
-                    keys_code::UP
-                };
-                for _ in 0..i.abs_diff(at) {
-                    self.tap(code, now);
-                }
-                self.pointer_down = Some((t, None));
-            }
-            (_, Some(t @ Target::Cell { i, at, .. })) => {
-                let code = if i > at {
-                    keys_code::RIGHT
-                } else {
-                    keys_code::LEFT
-                };
-                for _ in 0..i.abs_diff(at) {
-                    self.tap(code, now);
-                }
+            (_, Some(t @ (Target::Row { .. } | Target::Cell { .. }))) => {
+                self.select_spot(t, now);
                 self.pointer_down = Some((t, None));
             }
             (_, Some(Target::Key(code))) => {
@@ -920,6 +903,47 @@ impl Runtime {
             }
             (_, Some(Target::Raw(_)) | None) => {}
         }
+    }
+
+    /// Moves the selection of a list or grid onto the row or tile `t`, with
+    /// the arrows: the page hears it as keys.
+    fn select_spot(&mut self, t: Target, now: u64) {
+        let (code, n) = match t {
+            Target::Row { i, at, .. } if i > at => (keys_code::DOWN, i - at),
+            Target::Row { i, at, .. } => (keys_code::UP, at - i),
+            Target::Cell { i, at, .. } if i > at => (keys_code::RIGHT, i - at),
+            Target::Cell { i, at, .. } => (keys_code::LEFT, at - i),
+            _ => return,
+        };
+        for _ in 0..n {
+            self.tap(code, now);
+        }
+    }
+
+    /// The right button at `(x, y)`: the page's menu, opened there as a
+    /// context menu, on the row or tile under it. Over a dialog or the busy
+    /// card it does nothing; over the menu or Help it opens anew there.
+    fn context_menu(&mut self, x: i32, y: i32, now: u64) {
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        if busy || matches!(self.overlay, Overlay::Dialog { .. }) || self.drag.is_some() {
+            return;
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        if !self.top_bars().menu {
+            return;
+        }
+        if matches!(self.overlay, Overlay::None) {
+            // Commands act on the selection: the click picks what it is on.
+            if let Some((_, t @ (Target::Row { .. } | Target::Cell { .. }))) = self.hits.at(x, y) {
+                self.select_spot(t, now);
+            }
+        } else {
+            self.overlay = Overlay::None;
+        }
+        self.sound(Sound::Select);
+        self.open_menu_at(top, Some((x, y)));
     }
 
     /// Motion with the button down goes to the page, with what was pressed
@@ -992,7 +1016,9 @@ impl Runtime {
             Kind::Release => PointerKind::Release,
             Kind::Wheel(n) => PointerKind::Wheel(n),
             Kind::Cancel => PointerKind::Cancel,
-            Kind::Menu | Kind::Back => return,
+            Kind::Menu => return self.context_menu(x, y, now),
+            // A tap: the hold that leaves the app takes a held key.
+            Kind::Back => return self.tap(keys_code::ESC, now),
         };
         if kind == PointerKind::Move && self.drag.is_none() {
             return;
@@ -1385,9 +1411,16 @@ impl Runtime {
     }
 
     fn open_menu(&mut self, top: usize) {
+        self.open_menu_at(top, None);
+    }
+
+    /// The menu, or with `at` a context menu opened there.
+    fn open_menu_at(&mut self, top: usize, at: Option<(i32, i32)>) {
         let select = self.menu_last.filter(|l| l.0 == top).map(|l| l.1);
         let cmds = self.commands_of(top);
-        self.overlay = Overlay::Menu(Menu::new(top, cmds, select, self.s.closable));
+        let mut m = Menu::new(top, cmds, select, self.s.closable);
+        m.anchor = at;
+        self.overlay = Overlay::Menu(m);
         self.dirty = true;
     }
 
@@ -1893,11 +1926,16 @@ impl Runtime {
         // Above the action bar the menu and Help draw.
         let panel_h = (t.m.height - t.m.hint_h - area.y).min(area.h);
         let panel = Rect::new(area.x, area.y, area.w, panel_h);
+        // Under a cover the page takes no pointer: only what the cover marks.
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        if busy || !matches!(self.overlay, Overlay::None) {
+            self.hits.clear();
+        }
         match &self.overlay {
             Overlay::None => {}
-            Overlay::Menu(m) => m.draw(&mut self.canvas, &t, panel),
+            Overlay::Menu(m) => m.draw(&mut self.canvas, &t, panel, &mut self.hits),
             Overlay::Help(s) => s.draw(&mut self.canvas, &t, panel),
-            Overlay::Dialog { d, .. } => d.draw(&mut self.canvas, &t, area),
+            Overlay::Dialog { d, .. } => d.draw_marked(&mut self.canvas, &t, area, &mut self.hits),
         }
         if let Some(b) = self.busy.as_ref().filter(|b| b.shown) {
             widgets::busy(&mut self.canvas, &t, area, &b.text, b.phase);
@@ -1978,7 +2016,11 @@ impl Runtime {
                     .into_iter()
                     .map(|(key, label)| Hint { key, label })
                     .collect();
-                widgets::hint_bar(&mut self.canvas, &t, &h, None);
+                let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
+                widgets::hint_bar_marked(&mut self.canvas, &t, &h, None, &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, screen, k)
+                });
             }
             Overlay::Dialog { d, .. } => {
                 let mut chips = [none; 5];

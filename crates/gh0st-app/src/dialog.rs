@@ -1,6 +1,7 @@
 //! Dialogs: a card over the page that takes every key until it closes.
 //! `Cx::ask` opens one; `Page::answer` hears how it ended.
 
+use crate::hit::{HitMap, Target};
 use gh0st_core::keys::{Key as RawKey, State, code};
 use gh0st_ui::widgets::{self, Hint};
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -276,6 +277,12 @@ impl Dialog {
     /// The card, over `area` dimmed. The runtime draws it, and the bars;
     /// mockups may call this.
     pub fn draw(&self, c: &mut Canvas, t: &Theme, area: Rect) {
+        self.draw_marked(c, t, area, &mut HitMap::default());
+    }
+
+    /// [`draw`](Dialog::draw), marking the card and its keys for a pointer:
+    /// a press on a key presses it, and the card's ground does nothing.
+    pub(crate) fn draw_marked(&self, c: &mut Canvas, t: &Theme, area: Rect, hits: &mut HitMap) {
         widgets::scrim(c, t, area);
         let edge = if self.danger {
             t.c.critical
@@ -314,6 +321,7 @@ impl Dialog {
         let h = widgets::card_h(t, body_h);
         let r = Rect::new(t.m.dialog_margin, area.y + (area.h - h).max(0) / 2, w, h);
         let body = widgets::card(c, t, r, &self.title, edge);
+        hits.add(r, Target::Raw(crate::menu::COVER));
         let mut y = body.y;
         if let Some(f) = &self.field {
             let fr = Rect::new(body.x, y, body.w, t.m.field_h);
@@ -340,6 +348,13 @@ impl Dialog {
                 });
             }
             widgets::key_row(c, t, body.x, y, &hints);
+            let mut x = body.x;
+            for h in &hints {
+                let w = widgets::key_row_w(t, std::slice::from_ref(h));
+                let r = Rect::new(x, y, w, t.m.pill_h);
+                crate::ui::mark_key(hits, t, r, area, h.key);
+                x += w + widgets::KEY_ROW_GAP;
+            }
             // With Enter in the row there is no room, and the red chip on 7
             // names the held answer.
             if let Some(word) = self.held_word().filter(|_| self.hold) {

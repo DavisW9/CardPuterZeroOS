@@ -643,3 +643,42 @@ fn a_pointer_works_the_rails() {
     drv.click(20, h - 40).pump(200);
     assert_eq!(cells(&mut drv).len(), 1, "the gallery, with the shot");
 }
+
+#[test]
+fn the_mouse_deletes_with_a_held_chip_and_closes_from_the_menu() {
+    use gh0st_app::Target;
+    let _one = serial();
+    let (mut drv, d) = start(Source::Fake { camera: true }, "mouse-delete");
+    drv.keys("enter").pump(150);
+    drv.keys("enter").pump(150);
+    assert_eq!(count(&d, Kind::Photo), 2);
+    drv.keys("p").pump(100);
+    let chip = drv
+        .hits()
+        .iter()
+        .find(|(_, t)| *t == Target::Chip(6))
+        .map(|h| h.0)
+        .expect("Delete on 6");
+    let (x, y) = (chip.x + chip.w / 2, chip.y + chip.h / 2);
+    drv.click(x, y).pump(50);
+    assert_eq!(count(&d, Kind::Photo), 2, "a click is too short");
+    drv.press(x, y).wait(1000).release(x, y).pump(50);
+    assert_eq!(count(&d, Kind::Photo), 1);
+    // The right button's menu, then its Delete row.
+    drv.keys("rclick 160 80").pump(50);
+    assert!(drv.menu_open());
+    let rows: Vec<_> = drv
+        .hits()
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Row { list: 255, .. }))
+        .map(|h| h.0)
+        .collect();
+    // Close app asks first: one click arms it, the second closes.
+    let row = rows[rows.len() - 1];
+    let (x, y) = (row.x + 10, row.y + row.h / 2);
+    drv.click(x, y).pump(50);
+    assert!(drv.menu_open() && !drv.quit(), "it says press again");
+    assert!(drv.lint().is_empty());
+    drv.click(x, y).pump(50);
+    assert!(drv.quit());
+}

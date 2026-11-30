@@ -779,6 +779,49 @@ fn app_menu(t: &Theme) -> Canvas {
     c
 }
 
+/// The right button's menu: the same rows, in a box at the pointer.
+fn context_menu(t: &Theme) -> Canvas {
+    let mut c = settings(t, 1, link_slots());
+    let rows: [(Row, &str); 3] = [
+        (row("", t.c.accent, "Search", Trailing::None), "n"),
+        (row("", t.c.accent, "Top bar", Trailing::Toggle(true)), "b"),
+        (row("", t.c.accent, "Help", Trailing::Chevron), "Fn h"),
+    ];
+    let rows = rows.map(|(r, k)| (Row { icon: None, ..r }, k));
+    let kw = rows
+        .iter()
+        .map(|(_, k)| widgets::pills_w(t, k))
+        .max()
+        .unwrap_or(0);
+    let pad = theme::POPUP_PAD;
+    let w = rows
+        .iter()
+        .map(|(r, _)| widgets::menu_row_w(t, r, kw))
+        .max()
+        .unwrap_or(0)
+        + 2 * pad;
+    let h = 3 * t.m.menu_row_h + 2 * pad;
+    let page = Rect::new(0, t.m.bar_h, t.m.width, t.m.height - t.m.bar_h - t.m.hint_h);
+    let r = widgets::anchored((40, 62), w.max(theme::POPUP_MIN_W), h, page);
+    widgets::popup(&mut c, t, r);
+    let mut y = r.y + pad;
+    for (i, (rw, k)) in rows.iter().enumerate() {
+        let rr = Rect::new(r.x + pad, y, r.w - 2 * pad, t.m.menu_row_h);
+        widgets::menu_row(&mut c, t, rr, rw, k, kw, i == 0, false);
+        y += t.m.menu_row_h;
+    }
+    let slots = [NONE, NONE, NONE, NONE, l("menu", "", Look::On)];
+    widgets::action_bar(&mut c, t, &slots);
+    if let Some((cr, px, mask)) = widgets::cursor_image(40, 62, c.bounds()) {
+        for (i, (p, m)) in px.iter().zip(&mask).enumerate() {
+            if *m != 0 {
+                c.set(cr.x + i as i32 % cr.w, cr.y + i as i32 / cr.w, *p);
+            }
+        }
+    }
+    c
+}
+
 fn help(t: &Theme) -> Canvas {
     let mut c = frame(t);
     widgets::status_bar(&mut c, t, &sub("keyboard", "Help", "Settings"));
@@ -1316,7 +1359,7 @@ fn sheet(t: &Theme, screens: &[(&str, &str, Canvas)]) -> Canvas {
 }
 
 /// Screens docs/design.md shows.
-const DOC: [&str; 14] = [
+const DOC: [&str; 15] = [
     "01-roles",
     "03-top-a",
     "05-chips",
@@ -1326,6 +1369,7 @@ const DOC: [&str; 14] = [
     "16-dialog-typing",
     "19-dialog-danger",
     "21-menu",
+    "21b-context-menu",
     "22-help",
     "23-toasts",
     "27-esc-hold",
@@ -1425,6 +1469,12 @@ fn main() {
             "21-menu",
             "app menu (8): Esc goes back one level",
             app_menu,
+            false,
+        ),
+        (
+            "21b-context-menu",
+            "the right button: the menu at the pointer",
+            context_menu,
             false,
         ),
         ("22-help", "Help (Fn h): every key", help, false),

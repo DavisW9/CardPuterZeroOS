@@ -847,7 +847,11 @@ built from these takes a pointer with no code of its own:
 | Release on the same one | Opens it, as Enter |
 | Press on a chip | Presses its key; the release lets it go, so a hold chip wants a hold |
 | Press on a printed key (`ui.keys`, `ui.notice`, a header's, the hint bar's, the search bar's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
-| Press over the menu or Help, off the chips | Goes back, as Esc |
+| Press on a menu row | Selects it; the release runs it, as Enter. A row that asks first takes a second click |
+| Press on a dialog's key pill | Presses its key: Enter says yes, Esc no. A held answer still wants its chip held |
+| Press off the menu, Help or a dialog | Goes back, as Esc: a dialog cancels, never says yes. A press on a dialog's or a context menu's own ground does nothing |
+| The right button | The page's menu, opened as a context menu at the pointer, on the row or tile under it. Over a dialog or the busy card, nothing |
+| The middle button, or a side button for back | Esc, a tap: never the hold that leaves the app |
 | The wheel | Up or Down, a notch a step |
 | Motion with the button down | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
@@ -896,9 +900,15 @@ impl Page for Paint {
 }
 ```
 
+The right button's menu is the one key 8 opens, as a box as wide as its
+rows. Its top left sits at the pointer; where it would run off the screen
+it opens to the pointer's other side, and it never covers the bars. Key 8
+still opens the menu over the whole page.
+
 `testing::Driver` has `click`, `press`, `release`, `wheel`, `move_to` and
 `hits`, and `keys` takes a script's pointer lines (`move`, `click`,
-`press`, `release`, `wheel`; `docs/testing.md`).
+`press`, `release`, `wheel`, `rclick`, `mclick`, `back`, `touch ...`;
+`docs/testing.md`).
 
 ### Where it comes from
 
