@@ -6,6 +6,23 @@ use crate::fb::Framebuffer;
 use crate::geom::Rect;
 use std::path::PathBuf;
 
+/// The screen a host run draws: `GH0ST_SIZE=320x240`, else the panel's.
+/// `--sim` and the test driver take it, so any app can be seen at a size
+/// no device has yet.
+pub fn sim_size() -> (i32, i32) {
+    std::env::var("GH0ST_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .filter(|&(w, h): &(i32, i32)| (64..=4096).contains(&w) && (64..=4096).contains(&h))
+        .unwrap_or((
+            crate::theme::CARDPUTER.width,
+            crate::theme::CARDPUTER.height,
+        ))
+}
+
 pub trait Display {
     /// Writes the rows `area` covers. Returns how many changed.
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize;

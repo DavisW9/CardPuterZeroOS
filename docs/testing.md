@@ -55,6 +55,10 @@ needed, and the tests stub every system tool they touch.
   to look at.
 - **No golden images.** The lint holds the rules a picture would; a change
   of look is reviewed by eye from the mockups.
+- **A page fits other screens.** `GH0ST_SIZE=320x240 cargo test` draws
+  every mockup at that size under the lint. Tests that count the panel's
+  rows fail there; lint findings are what to read. The camera's viewfinder
+  is the panel's alone, as its helper makes panel-sized previews.
 - **A refactor keeps its pixels.** `scripts/frames-hash.sh` hashes every
   mockup, with the clock fixed by `GH0ST_CLOCK`. Run it before and after and
   diff the two. The hashes are not kept.

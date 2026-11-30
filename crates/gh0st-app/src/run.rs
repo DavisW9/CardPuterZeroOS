@@ -94,28 +94,29 @@ fn main_loop(
     files: Vec<PathBuf>,
     opts: Options,
 ) -> Result<(), String> {
-    let mut rt_ = Runtime::new(page, None);
+    // The screen first: the theme and the canvas take its size.
+    let (mut display, mut input, size): (Box<dyn Display>, Input, (i32, i32)) = match &sim {
+        Some(dir) => {
+            let (w, h) = gh0st_ui::display::sim_size();
+            let frames =
+                Frames::new(dir.clone(), w, h).map_err(|e| format!("{}: {e}", dir.display()))?;
+            (Box::new(frames), Input::Script(Script::stdin()), (w, h))
+        }
+        None => {
+            let path = fb::find();
+            let fb = Framebuffer::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let size = (fb.width, fb.height);
+            let kb = evdev::find().ok_or("no keyboard found")?;
+            let dev = evdev::Device::open(&kb).map_err(|e| format!("{}: {e}", kb.display()))?;
+            (Box::new(fb), Input::Keyboard(Some(dev), kb), size)
+        }
+    };
+    let mut rt_ = Runtime::new(page, None, size);
     rt_.s.closable = opts.closable;
     rt_.files = files;
     if sim.is_some() {
         rt_.off_device();
     }
-    let (w, h) = (rt_.canvas.width(), rt_.canvas.height());
-    let (mut display, mut input): (Box<dyn Display>, Input) = match &sim {
-        Some(dir) => (
-            Box::new(
-                Frames::new(dir.clone(), w, h).map_err(|e| format!("{}: {e}", dir.display()))?,
-            ),
-            Input::Script(Script::stdin()),
-        ),
-        None => {
-            let path = fb::find();
-            let fb = Framebuffer::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let kb = evdev::find().ok_or("no keyboard found")?;
-            let dev = evdev::Device::open(&kb).map_err(|e| format!("{}: {e}", kb.display()))?;
-            (Box::new(fb), Input::Keyboard(Some(dev), kb))
-        }
-    };
     let signals = Signals::install(&[libc::SIGTERM, libc::SIGINT, libc::SIGCHLD])
         .map_err(|e| format!("signals: {e}"))?;
     // Under --sim too when a test hands one over.

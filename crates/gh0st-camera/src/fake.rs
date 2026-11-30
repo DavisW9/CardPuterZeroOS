@@ -350,7 +350,8 @@ impl Fake {
 
     fn frame(&mut self) {
         let video = matches!(self.mode, Mode::Video(_));
-        let (w, h) = crate::app::preview_size(&gh0st_app::gfx::theme::CARDPUTER, video);
+        // As the helper: its previews are the panel's size.
+        let (w, h) = crate::app::preview_size(&gh0st_app::gfx::Theme::default().m, video);
         let (w, h) = (w as u16, h as u16);
         let seq = self.next_seq();
         self.slot = (self.slot + 1) % PREVIEW_SLOTS;

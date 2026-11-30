@@ -10,7 +10,7 @@ use crate::files::{self, Kind, Shot};
 use crate::helper::{Helper, Source};
 use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{CARDPUTER, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
+use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
 use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
 use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, clock, plate, plate_text};
 use gh0st_app::prelude::*;
@@ -216,6 +216,8 @@ pub struct Camera {
     full_pic: Picture,
     /// The full view's zoom and place over the photo's own size.
     full: PictureView,
+    /// The screen's metrics, from the theme once the page starts.
+    m: Metrics,
     info: bool,
     /// Photos sent to the helper and not yet saved, by path. It keeps two
     /// at most.
@@ -242,6 +244,7 @@ impl Camera {
 
     /// A camera over `source`, saving into `dir`: for tests and mockups.
     pub fn with(source: Source, dir: PathBuf) -> Camera {
+        let panel = gh0st_app::gfx::Theme::default().m;
         Camera {
             source,
             dir,
@@ -273,7 +276,8 @@ impl Camera {
             asks: AskQueue::new(),
             tiles: gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS),
             full_pic: Picture::default(),
-            full: PictureView::new(CARDPUTER.width, CARDPUTER.height),
+            full: PictureView::new(panel.width, panel.height),
+            m: panel,
             info: false,
             saving: Vec::new(),
             queued: false,
@@ -322,7 +326,7 @@ impl Camera {
     }
 
     fn launch(&mut self, cx: &mut Cx) {
-        let h = match Helper::start(&self.source) {
+        let h = match Helper::start(&self.source, (self.m.width * self.m.height) as usize) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("gh0st-camera: helper: {e}");
@@ -364,7 +368,7 @@ impl Camera {
     fn want_last_thumb(&mut self) {
         self.last = self.shots.first().map(|s| s.path.clone());
         if let Some(p) = self.last.clone() {
-            let t = thumb_size(&CARDPUTER);
+            let t = thumb_size(&self.m);
             self.ask(For::Last, p, t, 1.0, (0.5, 0.5));
         } else {
             self.last_pic = Picture::default();
@@ -405,7 +409,7 @@ impl Camera {
     /// The tiles on screen and the row past it, asked for if not drawn.
     fn want_tiles(&mut self) {
         let (first, n) = self.tiles.window();
-        let size = tile_size(&CARDPUTER);
+        let size = tile_size(&self.m);
         let end = (first + n + GRID_COLS).min(self.shots.len());
         for i in first..end {
             let p = self.shots[i].path.clone();
@@ -426,7 +430,7 @@ impl Camera {
             return;
         };
         let p = s.path.clone();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         self.ask(
             For::Full,
             p,
@@ -688,8 +692,8 @@ impl Camera {
                         && a.cmd
                             == (Cmd::Thumb {
                                 path: path.into(),
-                                w: CARDPUTER.width as u16,
-                                h: CARDPUTER.height as u16,
+                                w: self.m.width as u16,
+                                h: self.m.height as u16,
                                 zoom: self.full.zoom(),
                                 cx: self.full.centre().0,
                                 cy: self.full.centre().1,
@@ -749,7 +753,7 @@ impl Camera {
         }
         match self.play.as_ref().map(|p| p.state) {
             None => {
-                let m = &CARDPUTER;
+                let m = &{ self.m };
                 self.send(Cmd::Play {
                     path: s.path.to_string_lossy().into_owned(),
                     w: m.width as u16,
@@ -1465,6 +1469,8 @@ impl Page for Camera {
     }
 
     fn start(&mut self, cx: &mut Cx) {
+        self.m = cx.theme().m;
+        self.full = PictureView::new(self.m.width, self.m.height);
         // Framing a shot takes as long as it takes: the screen stays on
         // while the camera is in front. Home, a lock or the power key end it.
         cx.keep_awake(true);

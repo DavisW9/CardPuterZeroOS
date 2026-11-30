@@ -67,7 +67,7 @@ impl Driver {
         ));
         let notices = config.with_file_name("notify");
         let home = home.unwrap_or_else(|| config.with_file_name("home"));
-        let mut rt = Runtime::new(Box::new(page), Some(config));
+        let mut rt = Runtime::new(Box::new(page), Some(config), gh0st_ui::display::sim_size());
         rt.s.notices = notices;
         rt.s.home = home;
         rt.s.closable = opts.closable;

@@ -261,10 +261,12 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(page: Box<dyn Page>, config: Option<PathBuf>) -> Runtime {
+    /// A runtime for a screen of `size`: its theme's metrics and its canvas
+    /// follow it.
+    pub fn new(page: Box<dyn Page>, config: Option<PathBuf>, size: (i32, i32)) -> Runtime {
         let mut s = Shared::new(Theme::default(), config);
         let palette = s.settings.config().palette_name().unwrap_or("").to_string();
-        s.theme = Theme::new(theme::named(Some(&palette)));
+        s.theme = Theme::sized(theme::named(Some(&palette)), size.0, size.1);
         let t = s.theme;
         Runtime {
             stack: vec![page],
@@ -683,7 +685,8 @@ impl Runtime {
         let name = self.s.settings.config().palette_name().unwrap_or("");
         if name != self.palette {
             self.palette = name.to_string();
-            self.s.theme = Theme::new(theme::named(Some(name)));
+            let m = self.s.theme.m;
+            self.s.theme = Theme::sized(theme::named(Some(name)), m.width, m.height);
             self.dirty = true;
         }
     }
@@ -1852,7 +1855,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("capacity"), "50\n").unwrap();
         std::fs::write(dir.join("status"), "Charging\n").unwrap();
-        let mut rt = Runtime::new(Box::new(Plain(top)), Some(dir.join("config.json")));
+        let mut rt = Runtime::new(
+            Box::new(Plain(top)),
+            Some(dir.join("config.json")),
+            (320, 170),
+        );
         rt.off_device();
         rt.bar.battery_dir = Some(dir.clone());
         rt.start(0);
@@ -1925,7 +1932,7 @@ mod tests {
             peer.send(Message::reply(&call).arg(Value::str("/r/1")))
                 .unwrap();
             let dir = std::env::temp_dir().join(format!("gh0st-rt-portal-{}", std::process::id()));
-            let mut rt = Runtime::new(root, Some(dir.join("config.json")));
+            let mut rt = Runtime::new(root, Some(dir.join("config.json")), (320, 170));
             rt.off_device();
             rt.portal = Some(Client::over(Conn::raw(a).unwrap()));
             (rt, peer)

@@ -97,6 +97,25 @@ as the camera has.
 keeps all 170 rows: a viewfinder that wants its chips and its whole
 picture. Leave the last `hint_h` rows free of marks, so the chips read.
 
+### Other screens
+
+The sizes above are the CardputerZero's panel. An app runs on any screen it
+is given: the theme's metrics follow the framebuffer's size, so the page
+area grows and a list or a grid shows more rows. Type and row heights stay
+the same. Lay a page out from `ui.area()` and `theme().m`, never from 320
+or 170.
+
+Where no keys sit under the screen (`m.keys_under` is false), the chips
+spread evenly across the bar. Help still names each chip's key.
+
+`GH0ST_SIZE=320x240` runs `--sim` and the test driver at that size, so a
+page can be checked at a size no device has yet:
+
+```sh
+GH0ST_SIZE=320x240 cargo test        # every mockup under the lint
+GH0ST_SIZE=320x240 cargo run -- --sim frames < keys.txt
+```
+
 The top bar shows where you are and the device. The action bar has the page's
 chips over keys 5 to 7 and the menu on 8, or key hints while the page types.
 A page can change its bars at any time, for example to hide them while a

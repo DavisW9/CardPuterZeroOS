@@ -157,10 +157,14 @@ impl Tone {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub width: i32,
     pub height: i32,
+    /// The number keys 4 to 8 sit right under the screen, each below its
+    /// chip at `softkey_x`. Elsewhere the chips are spread evenly and each
+    /// names its key.
+    pub keys_under: bool,
     pub bar_h: i32,
     pub hint_h: i32,
     /// Text inset inside the bars.
@@ -227,6 +231,12 @@ pub struct Metrics {
     /// Centres of the five bottom slots. The screen sits over the number keys
     /// 4 to 8, so each slot is above its key. Stock's guide gives these.
     pub softkey_x: [i32; 5],
+    /// A page's lines as `Ui` stacks them: a heading, body text, a note and
+    /// a labelled progress bar.
+    pub head_h: i32,
+    pub text_h: i32,
+    pub note_h: i32,
+    pub progress_h: i32,
     /// An action chip, a pill over its key: its height, its corners, the
     /// space each side of its ink, and the room under it to the screen's
     /// edge.
@@ -1095,6 +1105,7 @@ pub const TV: TvMetrics = TvMetrics {
 pub const CARDPUTER: Metrics = Metrics {
     width: 320,
     height: 170,
+    keys_under: true,
     bar_h: 18,
     hint_h: 20,
     pad: 8,
@@ -1132,6 +1143,10 @@ pub const CARDPUTER: Metrics = Metrics {
     slot_icon: 12,
     cards: 3,
     softkey_x: [49, 105, 161, 217, 273],
+    head_h: 26,
+    text_h: 21,
+    note_h: 18,
+    progress_h: 23,
     // A 16 px pill two rows above the edge, 48 px wide over a 56 px key.
     chip_h: 16,
     chip_r: 4,
@@ -1341,11 +1356,54 @@ pub const FONTS: Fonts = Fonts {
     clock: &font::SANS_50_BOLD,
 };
 
+/// The narrowest home tile, and the shortest: what decides how many fit.
+const TILE_MIN_W: i32 = 73;
+const TILE_MIN_H: i32 = 61;
+
+impl Metrics {
+    /// The metrics for a screen of `w` by `h`. Sizes stay as they are, since
+    /// the faces are baked at theirs: a bigger screen shows more, not
+    /// bigger. 320x170 is the CardputerZero's panel, keys under it.
+    pub const fn for_display(w: i32, h: i32) -> Metrics {
+        let mut m = CARDPUTER;
+        if w == CARDPUTER.width && h == CARDPUTER.height {
+            return m;
+        }
+        m.width = w;
+        m.height = h;
+        m.keys_under = false;
+        // Five even slots, as no key sits under any of them.
+        let mut i = 0;
+        while i < 5 {
+            m.softkey_x[i] = w * (2 * i as i32 + 1) / 10;
+            i += 1;
+        }
+        let grid_w = w - 2 * m.margin - m.scrollbar_w;
+        let grid_h = h - m.bar_h - m.hint_h - 2 * m.grid_v;
+        m.cols = max(1, (grid_w + m.gap) / (TILE_MIN_W + m.gap));
+        m.rows = max(1, (grid_h + m.gap) / (TILE_MIN_H + m.gap));
+        m
+    }
+}
+
+const fn max(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
 impl Theme {
     pub const fn new(c: Palette) -> Theme {
         Theme {
             c,
             m: CARDPUTER,
+            f: FONTS,
+        }
+    }
+
+    /// As [`new`](Theme::new), for a screen of `w` by `h`.
+    pub const fn sized(c: Palette, w: i32, h: i32) -> Theme {
+        Theme {
+            c,
+            m: Metrics::for_display(w, h),
             f: FONTS,
         }
     }
@@ -1361,6 +1419,17 @@ impl Default for Theme {
 mod tests {
     use super::*;
     use crate::color::contrast;
+
+    #[test]
+    fn the_panel_keeps_its_metrics_and_a_bigger_screen_shows_more() {
+        assert_eq!(Metrics::for_display(320, 170), CARDPUTER);
+        let m = Metrics::for_display(320, 240);
+        assert_eq!((m.cols, m.rows), (CARDPUTER.cols, 3));
+        assert!(!m.keys_under);
+        assert_eq!(m.softkey_x, [32, 96, 160, 224, 288]);
+        assert_eq!((m.row_h, m.bar_h), (CARDPUTER.row_h, CARDPUTER.bar_h));
+        assert_eq!(Metrics::for_display(640, 480).cols, 8);
+    }
 
     #[test]
     fn a_scheme_starts_from_its_base_and_overrides_roles() {

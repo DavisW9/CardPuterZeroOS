@@ -264,7 +264,8 @@ impl Term {
             alt_esc: true,
             history: 1 << 20,
             cursor: CursorShape::Block,
-            area: Rect::new(0, 0, 320, 152),
+            // Set from the theme on start.
+            area: Rect::default(),
             mode: Mode::Typing,
             query: String::new(),
             hit: None,

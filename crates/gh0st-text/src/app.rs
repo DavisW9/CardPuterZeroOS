@@ -345,7 +345,8 @@ impl Editor {
             size: 0,
             numbers: true,
             saved: 0,
-            area: Rect::new(0, 18, 320, 152),
+            // Set from the theme on start.
+            area: gh0st_app::Bars::top_only().content(&gh0st_app::gfx::Theme::default()),
             index: None,
             budget: 1 << 20,
             finder: None,

@@ -68,13 +68,13 @@ impl<'a> Ui<'a> {
     /// A page heading.
     pub fn heading(&mut self, s: &str) {
         let t = self.t;
-        self.line(t.f.title, 26, s, t.c.fg);
+        self.line(t.f.title, t.m.head_h, s, t.c.fg);
     }
 
     /// Body text, wrapped to the width.
     pub fn text(&mut self, s: &str) {
         let t = self.t;
-        self.wrapped(t.f.body, 21, s, t.c.fg);
+        self.wrapped(t.f.body, t.m.text_h, s, t.c.fg);
     }
 
     /// Body text wrapped to at most `max` lines, so what follows stays on
@@ -88,14 +88,14 @@ impl<'a> Ui<'a> {
             lines.push(rest);
         }
         for l in lines {
-            self.line(t.f.body, 21, &l, t.c.fg);
+            self.line(t.f.body, t.m.text_h, &l, t.c.fg);
         }
     }
 
     /// Secondary text, smaller and softer, wrapped.
     pub fn note(&mut self, s: &str) {
         let t = self.t;
-        self.wrapped(t.f.small, 18, s, t.c.muted);
+        self.wrapped(t.f.small, t.m.note_h, s, t.c.muted);
     }
 
     fn wrapped(&mut self, f: Font, h: i32, s: &str, color: Color) {
@@ -188,7 +188,7 @@ impl<'a> Ui<'a> {
     /// isn't known: a segment at `phase` (0 to 255), moved only while shown.
     pub fn progress(&mut self, label: &str, value: Option<u8>, phase: u8) {
         let (x, w) = self.inner();
-        let r = Rect::new(x, self.y, w, 23);
+        let r = Rect::new(x, self.y, w, self.t.m.progress_h);
         widgets::progress(self.c, self.t, r, label, value, phase);
         self.y = r.bottom() + 6;
     }

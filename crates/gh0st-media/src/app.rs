@@ -16,7 +16,7 @@ use crate::mpris;
 use crate::proto::{Cmd, Event, Fail, Flags, Info, Kind, PlayState, Tags};
 use crate::resume::Resume;
 use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{CARDPUTER, Metrics, ON_PICTURE, PANEL_OFF};
+use gh0st_app::gfx::theme::{Metrics, ON_PICTURE, PANEL_OFF};
 use gh0st_app::gfx::{Canvas, Rect, Theme, widgets};
 use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, plate, plate_text};
 use gh0st_app::prelude::*;
@@ -168,6 +168,8 @@ pub struct Media {
     next_id: u32,
     full: Picture,
     pv: PictureView,
+    /// The screen's metrics, from the theme once the page starts.
+    m: Metrics,
     show_info: bool,
     slides: Option<Timer>,
     play: Option<Playback>,
@@ -225,8 +227,9 @@ impl Media {
     /// The app over `source`, its places under `home`: for tests and
     /// mockups.
     pub fn with(source: Source, home: PathBuf, file: Option<PathBuf>) -> Media {
-        let m = &CARDPUTER;
+        let m = &gh0st_app::gfx::Theme::default().m;
         Media {
+            m: *m,
             source,
             helper: None,
             watch: None,
@@ -302,7 +305,7 @@ impl Media {
     }
 
     fn launch(&mut self, cx: &mut Cx) {
-        match Helper::start(&self.source) {
+        match Helper::start(&self.source, (self.m.width * self.m.height) as usize) {
             Ok(h) => {
                 self.watch = Some(cx.watch(h.fd()));
                 if let Some(pid) = h.pid() {
@@ -337,7 +340,7 @@ impl Media {
             }
         }
         let id = self.id();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         let cmd = match &what {
             For::Tile(path) => {
                 let (w, h) = tile_size(m);
@@ -683,7 +686,7 @@ impl Media {
         // A track says it is music once started (`track`).
         self.music = false;
         let id = self.id();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         let audio = flags.audio;
         let subs = flags.subs;
         self.send(&Cmd::PlayOpen {
@@ -1201,8 +1204,8 @@ impl Media {
                 // Only if it is still what the screen wants.
                 let want = Cmd::View {
                     id: a.id,
-                    w: CARDPUTER.width as u16,
-                    h: CARDPUTER.height as u16,
+                    w: self.m.width as u16,
+                    h: self.m.height as u16,
                     zoom: self.pv.zoom(),
                     cx: self.pv.centre().0,
                     cy: self.pv.centre().1,
@@ -1860,6 +1863,8 @@ impl Page for Media {
     }
 
     fn start(&mut self, cx: &mut Cx) {
+        self.m = cx.theme().m;
+        self.pv = PictureView::new(self.m.width, self.m.height);
         self.read_positions(cx);
         self.load(cx);
         self.launch(cx);
