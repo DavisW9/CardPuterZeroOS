@@ -701,7 +701,7 @@ fn the_middle_button_held_closes_any_app_as_esc_held_does() {
     assert_eq!(
         strips(&shell),
         [
-            "Hold the button to close Voice",
+            "Hold to close Voice",
             "Closing Voice\u{2026}",
             "Force closing Voice\u{2026}",
         ],
@@ -730,9 +730,9 @@ fn the_middle_button_held_closes_any_app_as_esc_held_does() {
     assert_eq!(
         strips(&shell)[..3],
         [
-            "Hold the button to close Voice",
+            "Hold to close Voice",
             "hidden",
-            "Hold the button to close Voice",
+            "Hold to close Voice",
         ],
         "{shell}"
     );

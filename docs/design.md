@@ -303,8 +303,8 @@ a tap, Esc brings up a strip in the top bar's place: the app's icon and
 at 3 s the shell asks the app to close (SIGTERM): "Closing Notes…". One
 that has not gone 3 s later is made to (SIGKILL): "Force closing Notes…".
 Let go before 3 s and the strip goes; nothing else happens. A mouse's
-middle or back button held is the same hold, and its strip reads "Hold the
-button to close Notes".
+middle or back button held is the same hold. Its strip reads "Hold to
+close Notes": a mouse has no Esc to name.
 
 The menu's last row, Close app, is the same close as a command, for a
 mouse or a touch. It asks first, then the app stops as it does at SIGTERM.

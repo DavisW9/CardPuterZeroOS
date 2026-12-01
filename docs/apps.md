@@ -489,8 +489,8 @@ the same.
   unless the app sends `close-hint`, as the SDK does for an Esc on its
   first page.
 - A mouse's middle or back button held is the same hold, over any app.
-  Its strip says "Hold the button to close" and the name, as a mouse has
-  no Esc.
+  Its strip says "Hold to close" and the name: a mouse has no Esc to
+  name.
 - An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop
   passes Esc on to the TV, where a long Esc is an app's. It closes from
   the switcher.

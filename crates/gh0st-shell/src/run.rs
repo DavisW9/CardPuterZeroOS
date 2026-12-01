@@ -2657,9 +2657,9 @@ impl Shell {
             })
         };
         match self.esc.phase(now) {
-            // A mouse has no Esc: its own button is named.
+            // A mouse has no Esc to name, and its words leave the name room.
             Phase::Holding(line) if self.mouse_back => {
-                return esc("", "", format!("Hold the button to close {name}"), line);
+                return esc("", "", format!("Hold to close {name}"), line);
             }
             Phase::Holding(line) => return esc("Hold", "Esc", format!("to close {name}"), line),
             Phase::Closing => return esc("", "", format!("Closing {name}\u{2026}"), 1000),
