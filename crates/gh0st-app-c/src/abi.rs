@@ -77,9 +77,23 @@ impl From<Rect> for RectC {
     }
 }
 
+/// The most a coordinate from C may be, either way: past any screen,
+/// and far from where the canvas's sums overflow.
+const COORD: i32 = 1 << 15;
+
+/// A coordinate from C, kept in range.
+pub fn coord(v: i32) -> i32 {
+    v.clamp(-COORD, COORD)
+}
+
 impl From<RectC> for Rect {
     fn from(r: RectC) -> Rect {
-        Rect::new(r.x, r.y, r.w.max(0), r.h.max(0))
+        Rect::new(
+            coord(r.x),
+            coord(r.y),
+            r.w.clamp(0, COORD),
+            r.h.clamp(0, COORD),
+        )
     }
 }
 

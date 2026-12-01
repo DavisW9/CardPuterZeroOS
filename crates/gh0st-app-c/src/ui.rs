@@ -514,6 +514,7 @@ pub unsafe extern "C" fn gh0st_ui_draw_text(
         return x;
     };
     let font = face(ui.theme(), f);
+    let (x, baseline) = (abi::coord(x), abi::coord(baseline));
     // SAFETY: the app's string.
     font.draw(ui.canvas(), x, baseline, &unsafe { s.text() }, c)
 }
@@ -539,6 +540,8 @@ pub unsafe extern "C" fn gh0st_ui_blit565(
     stride: usize,
     px: *const u16,
 ) {
+    let (x, y) = (abi::coord(x), abi::coord(y));
+    let (w, rows) = (w.min(1 << 15), rows.min(1 << 15));
     if px.is_null() || w <= 0 || rows <= 0 || stride < w as usize {
         return;
     }

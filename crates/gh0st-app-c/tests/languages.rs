@@ -210,6 +210,26 @@ fn have(tool: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// The library under the names the kit gives it, in `out/lib`: on Linux
+/// a binary asks for the soname, `libgh0st_app.so.1`, not the file
+/// cargo wrote. The macOS one keeps the name it was built with.
+fn kit_names(out: &Path) -> PathBuf {
+    let lib = library();
+    let dir = out.join("lib");
+    std::fs::create_dir_all(&dir).expect("lib dir");
+    let built = lib.file_name().expect("name").to_owned();
+    let names = [
+        "libgh0st_app.so.1".as_ref(),
+        "libgh0st_app.so".as_ref(),
+        "libgh0st_app.dylib".as_ref(),
+        built.as_os_str(),
+    ];
+    for n in names {
+        std::os::unix::fs::symlink(&lib, dir.join(n)).expect("link the library");
+    }
+    dir
+}
+
 /// Builds `src` against the header and the library, or None without a
 /// compiler.
 fn compile(lang: Lang, src: &Path, out: &Path) -> Option<PathBuf> {
@@ -222,8 +242,7 @@ fn compile(lang: Lang, src: &Path, out: &Path) -> Option<PathBuf> {
         println!("skip: no {cc} for {}", src.display());
         return None;
     }
-    let lib = library();
-    let dir = lib.parent().expect("lib dir");
+    let dir = kit_names(out);
     let exe = out.join(src.file_stem().expect("stem"));
     let st = Proc::new(&cc)
         .args([std, "-Wall", "-Wextra", "-Werror"])
@@ -233,7 +252,7 @@ fn compile(lang: Lang, src: &Path, out: &Path) -> Option<PathBuf> {
         .arg("-o")
         .arg(&exe)
         .arg(format!("-L{}", dir.display()))
-        .arg("-lgh0st_app_c")
+        .arg("-lgh0st_app")
         .arg(format!("-Wl,-rpath,{}", dir.display()))
         .status()
         .expect("run the compiler");
