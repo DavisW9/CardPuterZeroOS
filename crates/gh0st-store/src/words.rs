@@ -5,10 +5,10 @@ use gh0st_core::store::{Flags, Outcome};
 use gh0st_core::update::size_text;
 
 /// Help's About section.
-pub const ABOUT: &str = "The Store lists every app in M5Stack's catalog. \
-Gh0st signs a copy of the list so it arrives unchanged, but doesn't review \
-the apps. Each runs in its own sandbox, apart from your secrets and other \
-apps. No account, no device ID.";
+pub const ABOUT: &str = "The Store lists every app in M5Stack's catalog, \
+read straight from M5. Each download must match the SHA-256 M5 gives for \
+it. Gh0st doesn't review the apps. Each runs in its own sandbox, apart from \
+your secrets and other apps. No account, no device ID.";
 
 /// Asked before installing apps named like a system package: what the
 /// install does to it. `names`: the Store apps' titles.

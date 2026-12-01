@@ -622,49 +622,7 @@ impl Parser<'_> {
     }
 
     fn string(&mut self) -> Option<String> {
-        if self.s.get(self.i) != Some(&b'"') {
-            return None;
-        }
-        self.i += 1;
-        let mut out = Vec::new();
-        while let Some(&b) = self.s.get(self.i) {
-            self.i += 1;
-            match b {
-                b'"' => return String::from_utf8(out).ok(),
-                b'\\' => {
-                    let e = *self.s.get(self.i)?;
-                    self.i += 1;
-                    match e {
-                        b'n' => out.push(b'\n'),
-                        b't' => out.push(b'\t'),
-                        b'r' => out.push(b'\r'),
-                        b'b' => out.push(8),
-                        b'f' => out.push(12),
-                        b'u' => {
-                            let hex = std::str::from_utf8(self.s.get(self.i..self.i + 4)?).ok()?;
-                            self.i += 4;
-                            let mut cp = u32::from_str_radix(hex, 16).ok()?;
-                            if (0xd800..0xdc00).contains(&cp)
-                                && self.s.get(self.i..self.i + 2) == Some(b"\\u")
-                            {
-                                let lo = std::str::from_utf8(self.s.get(self.i + 2..self.i + 6)?)
-                                    .ok()?;
-                                let lo = u32::from_str_radix(lo, 16).ok()?;
-                                if (0xdc00..0xe000).contains(&lo) {
-                                    self.i += 6;
-                                    cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-                                }
-                            }
-                            let ch = char::from_u32(cp).unwrap_or('\u{fffd}');
-                            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-                        }
-                        other => out.push(other),
-                    }
-                }
-                _ => out.push(b),
-            }
-        }
-        None
+        crate::json::string(self.s, &mut self.i)
     }
 }
 

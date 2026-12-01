@@ -1,7 +1,7 @@
 //! The Store's files, shared by the engine (`gh0st store`, root) and the
-//! Store app: the signed catalog, its descriptions and icon pack, the state
-//! of the last run, and what dpkg has installed. Formats are in
-//! docs/store.md.
+//! Store app: the catalog the engine builds from M5's registry, its
+//! descriptions and icon pack, the state of the last run, and what dpkg has
+//! installed. Formats are in docs/store.md.
 
 use crate::debver;
 use std::collections::HashMap;
@@ -11,12 +11,11 @@ pub const STATE_DIR: &str = "/var/lib/gh0st/store";
 pub const RUN_DIR: &str = "/run/gh0st-store";
 pub const CACHE_DIR: &str = "/var/cache/gh0st/store";
 pub const DPKG_STATUS: &str = "/var/lib/dpkg/status";
-/// The apt repo's key, which signs the catalog too.
-pub const KEYRING: &str = "/usr/share/keyrings/gh0st-archive-keyring.pgp";
+pub const DPKG_INFO: &str = "/var/lib/dpkg/info";
 /// The first line of a catalog this build reads.
 pub const MAGIC: &str = "gh0st-store 1";
 
-/// The verified catalog and what came with it, or `$GH0ST_STORE_STATE`.
+/// The catalog and what came with it, or `$GH0ST_STORE_STATE`.
 pub fn state_dir() -> PathBuf {
     dir("GH0ST_STORE_STATE", STATE_DIR)
 }
@@ -36,32 +35,20 @@ pub fn dpkg_status() -> PathBuf {
     dir("GH0ST_DPKG_STATUS", DPKG_STATUS)
 }
 
-/// Our apt source, from gh0st-base. The store site sits beside the repo.
-pub const SOURCES: &str = "/etc/apt/sources.list.d/gh0st.sources";
-
-/// The store site: `$GH0ST_STORE_URL`, or the apt source's URI with
-/// `/store` in place of `/apt`. None without a Gh0st OS source.
-pub fn site() -> Option<String> {
-    if let Ok(u) = std::env::var("GH0ST_STORE_URL") {
-        return Some(u.trim_end_matches('/').to_string());
-    }
-    site_of(&std::fs::read_to_string(SOURCES).ok()?)
+/// dpkg's file lists, or `$GH0ST_DPKG_INFO`.
+pub fn dpkg_info() -> PathBuf {
+    dir("GH0ST_DPKG_INFO", DPKG_INFO)
 }
 
-fn site_of(sources: &str) -> Option<String> {
-    let uri = sources.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("uris").then(|| v.trim())
-    })?;
-    let base = uri.split_whitespace().next()?.trim_end_matches('/');
-    let base = base.strip_suffix("/apt")?;
-    base.starts_with("https://")
-        .then(|| format!("{base}/store"))
+/// Where M5's registry comes from: `$GH0ST_STORE_REGISTRY`, a URL or a
+/// file, or M5's own.
+pub fn registry_source() -> String {
+    std::env::var("GH0ST_STORE_REGISTRY").unwrap_or_else(|_| crate::registry::REGISTRY.into())
 }
 
-/// The key the catalog must be signed with, or `$GH0ST_STORE_KEYRING`.
-pub fn keyring() -> PathBuf {
-    dir("GH0ST_STORE_KEYRING", KEYRING)
+/// The registry's China copy, or `$GH0ST_STORE_CN_REGISTRY`.
+pub fn cn_registry_source() -> String {
+    std::env::var("GH0ST_STORE_CN_REGISTRY").unwrap_or_else(|_| crate::registry::CN_REGISTRY.into())
 }
 
 fn dir(var: &str, default: &str) -> PathBuf {
@@ -80,6 +67,11 @@ pub fn about_path() -> PathBuf {
 
 pub fn icons_path() -> PathBuf {
     state_dir().join("icons")
+}
+
+/// Each app's icon at 48 px, as the engine last fetched it.
+pub fn icon_cache() -> PathBuf {
+    state_dir().join("icon-cache")
 }
 
 pub fn state_path() -> PathBuf {
@@ -181,14 +173,15 @@ pub struct Pinned {
     pub size: u64,
 }
 
-/// The catalog: what the Store lists. Signed by our apt key; the engine
-/// checks the signature before it lands in [`state_dir`].
+/// The catalog: what the Store lists. The engine builds it from M5's
+/// registry and writes it to [`state_dir`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
-    /// When CI built it, Unix seconds. An older one never replaces a newer.
+    /// When the engine built it, Unix seconds.
     pub date: u64,
-    /// Past this the engine refuses it: a stale catalog can't hide updates
-    /// for long.
+    /// Past this the engine won't install from it: a list that can't be
+    /// refreshed can't hide updates for long. The Store still lists and
+    /// removes apps.
     pub expires: u64,
     pub about: Pinned,
     pub icons: Pinned,
@@ -226,20 +219,6 @@ impl Catalog {
         Catalog::parse(&std::fs::read_to_string(catalog_path()).ok()?).ok()
     }
 
-    /// Whether this catalog, already verified, replaces `old` at `now`.
-    /// One no newer than `old` changes nothing: a replayed catalog can't
-    /// bring back a version with a known hole, and a CDN edge may still
-    /// serve the last one. An expired one is refused.
-    pub fn fresh(&self, old: Option<&Catalog>, now: u64) -> Result<bool, Outcome> {
-        if old.is_some_and(|o| self.date <= o.date) {
-            return Ok(false);
-        }
-        if self.expires <= now {
-            return Err(Outcome::Stale);
-        }
-        Ok(true)
-    }
-
     pub fn find(&self, package: &str) -> Option<&App> {
         self.apps.iter().find(|a| a.package == package)
     }
@@ -255,7 +234,7 @@ impl Catalog {
         out
     }
 
-    /// The catalog's text: what CI signs and [`parse`](Catalog::parse) reads.
+    /// The catalog's text: what [`parse`](Catalog::parse) reads.
     pub fn text(&self) -> String {
         let mut s = format!(
             "{MAGIC}\ndate {}\nexpires {}\nabout {} {}\nicons {} {}\n",
@@ -373,18 +352,21 @@ pub fn is_package(s: &str) -> bool {
             .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'+' | b'-' | b'.'))
 }
 
+/// A screenshot's hash when there is none to check: M5 gives none.
+pub const UNPINNED: &str = "-";
+
 /// A detail page's text: the description and the screenshots, read only
 /// when the page opens. One app a line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct About {
     pub description: String,
-    /// SHA-256 and URL of each 320x170 screenshot.
+    /// SHA-256 and URL of each screenshot, or [`UNPINNED`] and its URL.
     pub shots: Vec<(String, String)>,
 }
 
 impl About {
     /// Finds `package` in an about file: `package \t text \t sha url...`,
-    /// with `\n` in the text for a new paragraph.
+    /// with `\n` in the text for a new paragraph and `-` for no sha.
     pub fn find(text: &str, package: &str) -> Option<About> {
         let line = text
             .lines()
@@ -394,7 +376,7 @@ impl About {
         let shots = f
             .filter_map(|s| {
                 let (h, u) = s.split_once(' ')?;
-                is_sha256(h).then(|| (h.to_string(), u.to_string()))
+                (is_sha256(h) || h == UNPINNED).then(|| (h.to_string(), u.to_string()))
             })
             .collect();
         Some(About { description, shots })
@@ -470,7 +452,7 @@ impl Icons {
         self.data.get(self.base + o..self.base + o + n)
     }
 
-    /// Builds a pack, for CI and tests.
+    /// Builds a pack.
     pub fn build(icons: &[(&str, &[u8])]) -> Vec<u8> {
         let mut head = String::from("gh0st-icons 1\n");
         let mut body = Vec::new();
@@ -492,11 +474,11 @@ pub enum Outcome {
     None,
     Ok,
     Offline,
-    /// The catalog's signature didn't check out.
+    /// An older engine's: the catalog's signature didn't check out.
     BadSignature,
     /// The catalog is past its expiry date.
     Stale,
-    /// The device's clock is behind the catalog's signature.
+    /// The device's clock is behind.
     Clock,
     /// A deb didn't match the catalog's SHA-256.
     Checksum,
@@ -544,7 +526,7 @@ impl Outcome {
 /// What the engine last did: `key=value` lines in [`state_path`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
-    /// When the catalog was last fetched and checked, Unix seconds.
+    /// When the catalog was last built, Unix seconds.
     pub refreshed: u64,
     /// When the last run ended, so two runs that end alike still differ.
     pub ended: u64,
@@ -805,52 +787,38 @@ impl Pinned {
     }
 }
 
-/// Whether `sig` is a detached signature over `data` by [`keyring`], checked
-/// by `sqv`, apt's own verifier. The image has no gpgv.
-pub fn signed(data: &Path, sig: &Path) -> bool {
-    signed_by(&keyring(), data, sig)
-}
-
-fn signed_by(keyring: &Path, data: &Path, sig: &Path) -> bool {
-    // The positional form: sqv 1.1 on CI's Ubuntu has no --signature-file.
-    std::process::Command::new("sqv")
-        .arg("--keyring")
-        .arg(keyring)
-        .arg("--")
-        .arg(sig)
-        .arg(data)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-/// Checks a downloaded catalog and its signature: signed by our key,
-/// readable and unexpired. `None` when it is no newer than `old`.
-pub fn verify(
-    data: &Path,
-    sig: &Path,
-    old: Option<&Catalog>,
-    now: u64,
-) -> Result<Option<Catalog>, Outcome> {
-    let text = std::fs::read_to_string(data).map_err(|_| Outcome::Failed)?;
-    if !signed(data, sig) {
-        // sqv refuses a signature from the future. Say so, rather than
-        // blame the signature, when the clock is what's wrong.
-        return Err(match Catalog::parse(&text) {
-            Ok(c) if c.date > now + CLOCK_SLACK => Outcome::Clock,
-            _ => Outcome::BadSignature,
-        });
+/// A short key for a URL, to name what is cached from it. FNV-1a: not a
+/// check, only a name.
+pub fn url_key(url: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    // Signed but unreadable: a format this build doesn't know.
-    let c = Catalog::parse(&text).map_err(|_| Outcome::Failed)?;
-    Ok(c.fresh(old, now)?.then_some(c))
+    format!("{h:016x}")
 }
 
-/// How far ahead of the clock a catalog's date may be before the clock is
-/// the suspect. sqv allows half an hour.
-const CLOCK_SLACK: u64 = 1800;
+/// The stem of the `.desktop` file `package` installed, from dpkg's file
+/// list. The registry doesn't name it.
+pub fn desktop_of(package: &str) -> Option<String> {
+    if !is_package(package) {
+        return None;
+    }
+    let info = dpkg_info();
+    [format!("{package}.list"), format!("{package}:arm64.list")]
+        .iter()
+        .find_map(|n| std::fs::read_to_string(info.join(n)).ok())
+        .and_then(|t| stem_in_list(&t))
+}
+
+fn stem_in_list(list: &str) -> Option<String> {
+    list.lines().find_map(|l| {
+        let stem = l
+            .strip_prefix("/usr/share/APPLaunch/applications/")?
+            .strip_suffix(".desktop")?;
+        crate::unsandboxed::is_stem(stem).then(|| stem.to_string())
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -1037,32 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn an_old_catalog_changes_nothing_and_an_expired_one_is_refused() {
-        let c = sample();
-        let now = c.date + 60;
-        assert_eq!(c.fresh(None, now), Ok(true));
-        assert_eq!(c.fresh(Some(&c), now), Ok(false), "the same catalog again");
-        let newer = Catalog {
-            date: c.date + 1,
-            ..c.clone()
-        };
-        assert_eq!(c.fresh(Some(&newer), now), Ok(false), "an older one");
-        assert_eq!(newer.fresh(Some(&c), now), Ok(true));
-        assert_eq!(c.fresh(None, c.expires), Err(Outcome::Stale));
-    }
-
-    #[test]
-    fn the_store_site_sits_beside_the_apt_repo() {
-        let src = include_str!("../../../os/repo/gh0st.sources");
-        assert_eq!(
-            site_of(src).as_deref(),
-            Some("https://therezor.github.io/CardPuterZeroOS/store")
-        );
-        assert_eq!(site_of("URIs: http://x/apt\n"), None, "https only");
-        assert_eq!(site_of("URIs: https://x/debian\n"), None);
-    }
-
-    #[test]
     fn a_pinned_file_matches_by_size_and_hash() {
         // Another test's waitpid(-1) would take this child's exit.
         let _one = crate::child::CHILD_TESTS
@@ -1081,73 +1023,39 @@ mod tests {
         std::fs::remove_file(&p).unwrap();
     }
 
-    /// A real signature, made with a throwaway gpg key and checked by sqv.
-    /// Skipped where either tool is missing; CI installs both.
     #[test]
-    fn sqv_accepts_our_signature_and_nothing_else() {
-        // Another test's waitpid(-1) would take this child's exit.
-        let _one = crate::child::CHILD_TESTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let have = |t: &str| {
-            std::process::Command::new(t)
-                .arg("--version")
-                .output()
-                .is_ok_and(|o| o.status.success())
+    fn about_reads_an_unpinned_shot() {
+        let a = About {
+            description: "One.".into(),
+            shots: vec![
+                (UNPINNED.into(), "https://x/1.png".into()),
+                ("e".repeat(64), "https://x/2.png".into()),
+            ],
         };
-        if !have("sqv") || !have("gpg") {
-            eprintln!("skipped: needs sqv and gpg");
-            return;
-        }
-        let d = std::env::temp_dir().join(format!("g0sq{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        let gpg = |home: &str, args: &[&str]| {
-            let h = d.join(home);
-            std::fs::create_dir_all(&h).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&h, std::fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            let ok = std::process::Command::new("gpg")
-                .env("GNUPGHOME", &h)
-                .args(["--batch", "--quiet", "--pinentry-mode", "loopback"])
-                .args(["--passphrase", ""])
-                .args(args)
-                .current_dir(&d)
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "gpg {args:?}");
-        };
-        for k in ["ours", "theirs"] {
-            let uid = format!("{k} <{k}@example.invalid>");
-            gpg(k, &["--quick-gen-key", &uid, "ed25519", "sign", "never"]);
-            gpg(k, &["--output", &format!("{k}.pgp"), "--export", k]);
-        }
-        std::fs::write(d.join("catalog"), sample().text()).unwrap();
-        gpg(
-            "ours",
-            &["--output", "ours.sig", "--detach-sign", "catalog"],
+        let line = a.line("acidzero");
+        assert!(line.contains("\t- https://x/1.png\t"), "{line}");
+        assert_eq!(About::find(&line, "acidzero"), Some(a));
+        let bad = "acidzero\tOne.\tnope https://x/1.png\n";
+        assert!(About::find(bad, "acidzero").unwrap().shots.is_empty());
+    }
+
+    #[test]
+    fn url_keys_differ_by_url() {
+        assert_eq!(url_key("https://x/a.png").len(), 16);
+        assert_eq!(url_key("https://x/a.png"), url_key("https://x/a.png"));
+        assert_ne!(url_key("https://x/a.png"), url_key("https://x/b.png"));
+    }
+
+    #[test]
+    fn the_desktop_stem_comes_from_dpkgs_list() {
+        let list = "/.\n/usr\n/usr/share/APPLaunch/applications\n\
+                    /usr/share/APPLaunch/applications/acid-zero.desktop\n/usr/bin/acidzero\n";
+        assert_eq!(stem_in_list(list).as_deref(), Some("acid-zero"));
+        assert_eq!(stem_in_list("/usr/share/applications/a.desktop\n"), None);
+        assert_eq!(
+            stem_in_list("/usr/share/APPLaunch/applications/.x.desktop\n"),
+            None
         );
-        gpg(
-            "theirs",
-            &["--output", "theirs.sig", "--detach-sign", "catalog"],
-        );
-        let (cat, ours) = (d.join("catalog"), d.join("ours.pgp"));
-        assert!(signed_by(&ours, &cat, &d.join("ours.sig")));
-        assert!(!signed_by(&ours, &cat, &d.join("theirs.sig")));
-        assert!(!signed_by(&ours, &cat, &d.join("missing.sig")));
-        std::fs::write(&cat, sample().text().replace("0.2.0", "0.2.1")).unwrap();
-        assert!(!signed_by(&ours, &cat, &d.join("ours.sig")));
-        for k in ["ours", "theirs"] {
-            let _ = std::process::Command::new("gpgconf")
-                .env("GNUPGHOME", d.join(k))
-                .args(["--kill", "gpg-agent"])
-                .status();
-        }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

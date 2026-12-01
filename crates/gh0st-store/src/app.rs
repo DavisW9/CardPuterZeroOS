@@ -1,6 +1,6 @@
 //! The Store's one page, in three views: the app list, an app's details,
-//! and its screenshots full screen. It reads the verified catalog the
-//! engine keeps, watches the engine's files with inotify, and asks
+//! and its screenshots full screen. It reads the catalog the engine
+//! keeps, watches the engine's files with inotify, and asks
 //! gh0st-helper to refresh, install or remove. Nothing touches the network
 //! until the user asks.
 
@@ -93,11 +93,13 @@ enum Work {
     Apps(Vec<String>),
 }
 
-/// A screenshot on its way: the curl job, where it lands, its hash.
+/// A screenshot on its way: the curl job, where it lands, its cache key
+/// and the hash it must have, if the about file pins one.
 struct Fetch {
     job: Job,
     tmp: PathBuf,
-    sha256: String,
+    key: String,
+    sha256: Option<String>,
     /// Downloaded; `sha256sum` now runs, and this is what it said.
     hashing: Option<String>,
 }
@@ -417,12 +419,13 @@ impl Store {
         }
         let want = format!("{}={}", a.package, a.version);
         if self.installed.contains_key(package) && !self.has_update(&a) {
+            // M5's registry names no stem: dpkg's file list has it.
             let name = if a.desktop.is_empty() {
-                &a.package
+                store::desktop_of(&a.package).unwrap_or(a.package)
             } else {
-                &a.desktop
+                a.desktop
             };
-            cx.open(name);
+            cx.open(&name);
             return;
         }
         self.check_shared(cx, std::slice::from_ref(&a.package), Pending::Install(want));
@@ -631,7 +634,8 @@ impl Store {
         let Some((sha, url)) = self.about.as_ref().and_then(|a| a.shots.get(i)).cloned() else {
             return;
         };
-        if let Some(p) = shots::cached(&sha) {
+        let key = shots::key(&sha, &url);
+        if let Some(p) = shots::cached(&key) {
             match Image::load_png(&p, 320) {
                 Ok(img) => self.shot = Some(Rc::new(img)),
                 Err(_) => self.shot_failed = true,
@@ -646,14 +650,15 @@ impl Store {
             return;
         }
         let _ = std::fs::create_dir_all(shots::dir());
-        let tmp = shots::dir().join(format!("{sha}.part"));
+        let tmp = shots::dir().join(format!("{key}.part"));
         let argv = shots::fetch(&url, &tmp);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         let job = cx.spawn(&argv);
         self.fetch = Some(Fetch {
             job,
             tmp,
-            sha256: sha,
+            key,
+            sha256: store::is_sha256(&sha).then_some(sha),
             hashing: None,
         });
     }
@@ -667,13 +672,18 @@ impl Store {
             (JobEvent::Line(l), Some(h)) if h.is_empty() => {
                 *h = l.split_whitespace().next().unwrap_or("").to_string();
             }
+            // M5 pins no screenshot: the size is what can be checked.
+            (JobEvent::Done(Some(0)), None) if f.sha256.is_none() => {
+                let ok = shots::screen_sized(&f.tmp);
+                self.fetched(cx, ok);
+            }
             (JobEvent::Done(Some(0)), None) => {
                 let tmp = f.tmp.to_string_lossy().into_owned();
                 f.job = cx.spawn(&["sha256sum", "--", &tmp]);
                 f.hashing = Some(String::new());
             }
             (JobEvent::Done(_), hashing) => {
-                let ok = hashing.as_deref() == Some(f.sha256.as_str());
+                let ok = hashing.is_some() && *hashing == f.sha256;
                 self.fetched(cx, ok);
             }
             _ => {}
@@ -684,15 +694,15 @@ impl Store {
         let Some(f) = self.fetch.take() else {
             return;
         };
-        let ok = ok && shots::keep(&f.tmp, &f.sha256);
+        let ok = ok && shots::keep(&f.tmp, &f.key);
         if !ok {
             let _ = std::fs::remove_file(&f.tmp);
         }
         let want = match (&self.view, &self.about) {
-            (View::Shots(_, i), Some(a)) => a.shots.get(*i).map(|s| s.0.clone()),
+            (View::Shots(_, i), Some(a)) => a.shots.get(*i).map(|s| shots::key(&s.0, &s.1)),
             _ => None,
         };
-        if want.as_deref() == Some(&f.sha256) {
+        if want.as_deref() == Some(&f.key) {
             if ok {
                 self.load_shot(cx);
             } else {
@@ -940,7 +950,7 @@ impl Store {
             APP_ICON,
             None,
             "No app list yet",
-            "Gh0st's server lists the apps, signed.\nNo account, no device ID.",
+            "M5Stack's catalog lists the apps.\nNo account, no device ID.",
             &[("Enter", "get the list")],
         );
     }

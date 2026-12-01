@@ -165,7 +165,7 @@ pub enum Verb {
     UpdateChannel(bool),
     AptClean,
     /// The Store's engine (docs/store.md): the helper checks the job
-    /// against the verified catalog, writes it, and starts the unit.
+    /// against the engine's catalog, writes it, and starts the unit.
     StoreRefresh,
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
@@ -1279,7 +1279,7 @@ fn act(v: Verb) -> Result<(), String> {
     }
 }
 
-/// Every name must be an app in the verified catalog: the Store installs
+/// Every name must be an app in the engine's catalog: the Store installs
 /// only what it lists.
 fn listed(pkgs: &[String]) -> Result<(), String> {
     let c = store::Catalog::load().ok_or("no app list yet")?;
