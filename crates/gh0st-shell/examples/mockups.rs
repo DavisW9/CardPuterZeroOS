@@ -447,13 +447,13 @@ fn low_battery(t: &Theme, stock: Option<&Path>) -> Canvas {
     t.f.big.draw(&mut c, x, inner.y + 24, "3%", t.c.critical);
     t.f.body
         .draw(&mut c, x, inner.y + 43, "Shutting down in 12 s", t.c.fg);
-    t.f.small.draw(
-        &mut c,
-        inner.x,
-        inner.bottom() - 2,
-        "Plug in the charger to cancel.",
-        t.c.muted,
+    let foot = gh0st_shell::power::LOW_FOOT;
+    assert!(
+        t.f.small.measure(foot) <= inner.w,
+        "the card holds its foot"
     );
+    t.f.small
+        .draw(&mut c, inner.x, inner.bottom() - 2, foot, t.c.muted);
     c
 }
 

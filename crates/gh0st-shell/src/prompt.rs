@@ -535,17 +535,25 @@ pub fn draw_marked(
     }
 }
 
+/// The crosshair's ink over `under`: the palette's text or ground,
+/// whichever stands out more there. A light palette's text is dark, so
+/// lightness alone would hide it on a dark picture.
+fn reticle_ink(t: &Theme, under: gh0st_ui::Color) -> gh0st_ui::Color {
+    use gh0st_ui::color::contrast;
+    if contrast(t.c.fg, under) >= contrast(t.c.bg, under) {
+        t.c.fg
+    } else {
+        t.c.bg
+    }
+}
+
 /// The frozen screen, whole, with a crosshair and what is under it: a
 /// swatch, its hex, and the keys. The card keeps away from the crosshair.
 fn draw_picker(c: &mut Canvas, t: &Theme, at: (i32, i32)) {
     let all = c.bounds();
     c.clear(all, t.c.bg);
     let under = c.get(at.0, at.1);
-    let ink = if gh0st_ui::color::luminance(under) > 0.5 {
-        t.c.bg
-    } else {
-        t.c.fg
-    };
+    let ink = reticle_ink(t, under);
     let (x, y) = at;
     let (g, a) = (RETICLE_GAP, RETICLE_GAP + RETICLE_ARM);
     c.hline(x - a, x - g, y, ink);
@@ -729,6 +737,18 @@ mod tests {
             Action::Answer(Origin::Portal(4, "account"), Answer::Once)
         );
         assert_eq!(p.key(&key(30, Some('a')), T), Action::None);
+    }
+
+    #[test]
+    fn the_crosshair_stands_out_in_a_light_palette_too() {
+        use gh0st_ui::color::{contrast, rgb};
+        for p in gh0st_ui::theme::PALETTES {
+            let t = Theme::new(*p);
+            for under in [rgb(0, 0, 0), rgb(255, 255, 255)] {
+                let ink = reticle_ink(&t, under);
+                assert!(contrast(ink, under) >= 4.5, "{} on {under:#x}", p.name);
+            }
+        }
     }
 
     #[test]

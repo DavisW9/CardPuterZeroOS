@@ -6114,7 +6114,7 @@ impl Shell {
         t.f.big.draw(c, x, inner.y + 24, &big, color);
         t.f.body.draw(c, x, inner.y + 43, &line, t.c.fg);
         let foot = if self.low.warning() == Warning::Countdown {
-            "Plug in the charger to cancel."
+            crate::power::LOW_FOOT
         } else {
             "Any key closes this."
         };
