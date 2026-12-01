@@ -541,6 +541,11 @@ impl Page for App {
         self.sync(cx);
     }
 
+    /// Esc leaves the app list, and the pointer for typing.
+    fn can_back(&self) -> bool {
+        matches!(self.view, View::Apps | View::Tv { mouse: true })
+    }
+
     fn back(&mut self, _: &mut Cx) -> bool {
         match self.view {
             // Esc belongs to the window on the TV.

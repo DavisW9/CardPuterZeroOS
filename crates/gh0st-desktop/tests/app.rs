@@ -273,3 +273,21 @@ fn device_apps_open_on_a_panel_and_get_the_keys_as_they_are() {
         ["panel 30 down", "panel 30 up", "panel 1 down", "panel 1 up"]
     );
 }
+
+#[test]
+fn a_finger_leaves_the_app_list_by_the_bars_back_arrow() {
+    let (mut d, _) = running();
+    let arrow = |d: &mut Driver| {
+        d.hits()
+            .into_iter()
+            .find(|(_, t)| *t == gh0st_app::Target::Key(1))
+            .map(|(r, _)| (r.x + r.w / 2, r.y + r.h / 2))
+    };
+    assert_eq!(arrow(&mut d), None, "the window list is the first page");
+    d.keys("5");
+    d.wait(50);
+    assert_eq!(d.title(), "Apps");
+    let (x, y) = arrow(&mut d).expect("Esc goes back from the apps");
+    d.click(x, y);
+    assert_eq!(d.title(), "Desktop");
+}
