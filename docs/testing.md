@@ -22,6 +22,7 @@ cargo test --workspace
 | Design lint | `gh0st_ui::lint`, the mockups, `crates/gh0st-settings/tests/pages.rs` | every screen in every palette keeps design.md's rules |
 | Source rules | `crates/gh0st-ui/tests/rules.rs` | colours and faces only from the theme; no em dash |
 | Idle budget | `Driver::idle_wakes`, `crates/gh0st-settings/tests/pages.rs` | an idle page wakes for the clock and nothing else |
+| Languages | `crates/gh0st-app-c/tests/languages.rs` | the C, C++ and Python hellos and a tour, built against the library, draw what the same pages in Rust draw; the header names exactly what the library exports; a language whose compiler or `python3` is missing is skipped with a line |
 | Store mirror | `os/store/test_mirror.py` | CI's mirror of M5's catalog, from a fixture registry |
 | Store registry | `gh0st_core::registry`, `crates/gh0st/tests/store_sim.rs` | the engine reads the same fixture registry as CI does, mangled registries never panic, and a bad list changes nothing |
 | Sandbox | `crates/gh0st-core/tests/sandbox_run.rs` | an app in a real bwrap keeps its files and reaches no secret, start file, process or network; runs where bwrap and user namespaces work (CI sets the sysctl Ubuntu's AppArmor needs) |

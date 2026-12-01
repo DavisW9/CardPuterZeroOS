@@ -36,8 +36,8 @@ runs. Three ways to get it:
 
 There is no package of the SDK on the image. Stock firmware has no apt
 source of ours, so an app that needed one would not install there. A C
-or C++ app links the static library, about 1.5 MB, and a Python app
-ships the `.so` beside its code.
+or C++ app links the static library, which adds a megabyte or two, and
+a Python app ships the `.so` beside its code.
 
 ## Hello
 

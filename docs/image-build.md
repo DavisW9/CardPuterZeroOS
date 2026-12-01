@@ -15,6 +15,7 @@ os/build.sh debs            # build our packages and the drivers
 os/build.sh image release   # os/out/gh0st-release-YYYYMMDD.img.xz
 os/build.sh check release   # tier 1 checks
 os/build.sh smoke           # first boot of the image in QEMU, about 10 min
+os/build.sh sdk             # the SDK kit for C, C++ and Python apps, os/out/sdk
 ```
 
 A clean build takes about ten minutes. `.github/workflows/os.yml` runs the
