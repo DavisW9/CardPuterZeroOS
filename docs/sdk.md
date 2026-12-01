@@ -23,7 +23,7 @@ difference.
 
 ```toml
 [dependencies]
-gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", tag = "sdk-v1" }
+gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
 ```
 
 `src/main.rs`:
@@ -1710,12 +1710,14 @@ A mockup that draws its own bars hands a page's body a `Ui` with
 ## Versions
 
 The SDK has its own version, apart from Gh0st OS's. This is SDK v1, and
-`gh0st_app::SDK` is 1. Releases are git tags: `sdk-v1`, then `sdk-v1.1`
-and on for what each adds. `crates/gh0st-app/CHANGELOG.md` says what each
-one changed.
+`gh0st_app::SDK` is 1. Versions are majors only. An app depends on the
+`sdk-v1` branch, and additions land there: `cargo update` picks them up.
+There are no point releases. `crates/gh0st-app/CHANGELOG.md` lists each
+addition under `## SDK v1`, by date. Work that breaks an app goes to a
+later branch, `sdk-v2`.
 
-A v1.x release never breaks an app built on v1. It may only add. The
-promise covers every public item: the crate root, `prelude`, every
+Nothing that lands on `sdk-v1` breaks an app built on v1: it only adds.
+The promise covers every public item: the crate root, `prelude`, every
 module, and in `gfx`, `rt` and `dbus` each item they name (`gfx` is
 not all of `gh0st-ui`, the crate underneath). It covers what a page
 sees too: the bars, chips, dialogs, lists and key meanings `design.md`

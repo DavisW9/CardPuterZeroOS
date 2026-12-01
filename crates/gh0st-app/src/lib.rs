@@ -56,9 +56,9 @@ pub use steps::Steps;
 pub use tiles::Tiles;
 pub use ui::{Header, KeyHint, Size, Ui};
 
-/// The SDK's major version: 1 for SDK v1. A v1.x release only adds, so an
-/// app built on v1 builds and runs on every later v1 (`docs/sdk.md`,
-/// Versions). The SDK tells the shell in its `hello`.
+/// The SDK's major version: 1 for SDK v1. What lands on the `sdk-v1`
+/// branch only adds, so an app built on v1 builds and runs on every later
+/// v1 (`docs/sdk.md`, Versions). The SDK tells the shell in its `hello`.
 pub const SDK: u32 = 1;
 
 /// Time as the SDK's loop keeps it.

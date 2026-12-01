@@ -90,7 +90,7 @@ rules. For an app in Rust with the full Gh0st look, use SDK v1, the
 and the dependency is:
 
 ```toml
-gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", tag = "sdk-v1" }
+gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
 ```
 
 Add `X-Gh0st-SDK=1` to its `.desktop` file.

@@ -297,7 +297,7 @@ pub trait Page {
 }
 
 /// What [`Cx::post_with`] adds to a notice. Build it with
-/// `..Post::default()`: a v1.x release may add fields.
+/// `..Post::default()`: SDK v1 may add fields.
 #[derive(Clone, Debug, Default)]
 pub struct Post {
     /// `(id, label)`: lowercase ids, short labels. At most three show.

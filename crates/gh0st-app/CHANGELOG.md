@@ -1,11 +1,13 @@
 # gh0st-app changelog
 
 The SDK's own versions, apart from Gh0st OS's (`docs/sdk.md`, Versions).
-Each is a git tag: `sdk-v1`, then `sdk-v1.1` and on.
+Versions are majors only, each a branch: apps depend on `sdk-v1`. There
+are no point releases. Additions land on the branch and are listed under
+their major, by date.
 
 ## SDK v1
 
-The first versioned SDK. A v1.x release only adds to it.
+The first versioned SDK. What lands on `sdk-v1` only adds to it.
 
 - Pages in a stack, each with its title, bars and chips, drawn in
   immediate mode. Layout by columns and regions; one text wrap.
