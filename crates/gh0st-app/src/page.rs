@@ -101,6 +101,14 @@ pub trait Page {
         false
     }
 
+    /// Esc on the page over this one has somewhere to go: the bar there
+    /// leads with the back arrow. False from a page that is never seen
+    /// and sends Esc nowhere, as [`Steps`](crate::Steps) under its first
+    /// step.
+    fn back_over(&self) -> bool {
+        true
+    }
+
     /// On the first page, an Esc tapped, let go before the shell's strip
     /// shows, opens the app menu. Held, it is the shell's. For a page with
     /// no other way to the menu, as the terminal while typing.

@@ -255,3 +255,36 @@ fn what_a_step_asks_after_done_is_dropped() {
         "no timer on step 2"
     );
 }
+
+/// Whether the bar the app last told the shell leads with a back arrow.
+fn arrow(d: &mut Driver) -> bool {
+    d.frame();
+    let bars: Vec<String> = d
+        .heard()
+        .into_iter()
+        .filter(|m| m.starts_with("bar"))
+        .collect();
+    bars.last().expect("a bar").ends_with(" 1")
+}
+
+#[test]
+fn the_first_step_shows_no_back_arrow_since_esc_goes_nowhere_there() {
+    let log = Log::default();
+    let mut d = Driver::new(three(&log, false));
+    d.listen().shell_hello(&["5", "bar"]);
+    assert!(!arrow(&mut d), "step 1: Esc makes it again");
+    d.keys("enter");
+    assert!(arrow(&mut d), "step 3: Esc goes to step 1");
+    d.keys("esc");
+    assert!(!arrow(&mut d));
+    // Its menu still closes on Esc, so the arrow shows under it.
+    d.keys("8");
+    assert!(arrow(&mut d));
+
+    // Resumed part way, the step before is there to go back to.
+    let mut d = Driver::new(three(&log, true).from(1));
+    d.listen().shell_hello(&["5", "bar"]);
+    assert!(arrow(&mut d));
+    d.keys("esc");
+    assert!(!arrow(&mut d), "back at the first");
+}

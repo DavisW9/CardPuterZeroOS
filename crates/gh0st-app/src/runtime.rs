@@ -2158,7 +2158,10 @@ impl Runtime {
         // Esc has a step to take: a page to leave, a step of the page's
         // own, or the menu, Help or a dialog to close. A pointer then
         // finds a way back on the screen.
-        let back = top > 0 || !matches!(self.overlay, Overlay::None) || page.can_back();
+        let under = top.checked_sub(1).and_then(|i| self.stack.get(i));
+        let back = under.is_some_and(|p| p.back_over())
+            || !matches!(self.overlay, Overlay::None)
+            || page.can_back();
         if bars.top {
             let icon = match page.icon() {
                 "" => root.icon(),
