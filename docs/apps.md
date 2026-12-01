@@ -261,7 +261,8 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
   release runs it, as Enter. Off the menu or the power dialog, a press
   closes it, as Esc. On a prompt its key pills press their keys and an
   approval's chips theirs; off its card a press is Esc, which says no and
-  never yes. The notifications take the wheel. In search, on the lock
+  never yes. A notification's row works as a tile does: the release on it
+  opens its app. The notifications take the wheel. In search, on the lock
   screen and in a password prompt the digits type, so chips there take no
   press.
 - **Drags.** On home, the switcher and the notifications, a press that
