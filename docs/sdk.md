@@ -866,7 +866,7 @@ built from these takes a pointer with no code of its own:
 | Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
 | The menu, Help or a dialog comes over a held press | The same cancel: the release will land on the cover, so the page drops its drag now |
-| A press or a release read before the frame it changed is drawn | Nothing. A second click queued behind the one that opened a page, the menu or a dialog was aimed at the frame before: it is never that dialog's Enter |
+| A press or a release read before the frame it changed is drawn | Nothing. A second click queued behind the one that opened a page, a folder, the menu or a dialog was aimed at the frame before: it is never that dialog's Enter or a row of the new folder. Wheel notches read together stop at the list's end |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to

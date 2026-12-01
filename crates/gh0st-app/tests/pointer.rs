@@ -1076,6 +1076,73 @@ fn a_click_queued_behind_the_one_that_opened_a_dialog_answers_nothing() {
     assert_eq!(*log.borrow(), ["No"]);
 }
 
+/// Folders as one page: Enter opens the selected one, whose rows are new.
+struct Folders {
+    list: List,
+    depth: usize,
+    log: Log,
+}
+
+impl Page for Folders {
+    fn title(&self) -> &str {
+        "Folders"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        if let Some(Action::Open(i)) = self.list.key(key) {
+            self.log
+                .borrow_mut()
+                .push(format!("open {}/{i}", self.depth));
+            self.depth += 1;
+            self.list.select(0);
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let rows: Vec<Row> = NAMES.iter().map(|n| Row::text(n)).collect();
+        ui.list(&self.list, &rows);
+    }
+}
+
+fn folders(log: &Log) -> Driver {
+    Driver::new(Folders {
+        list: List::new(),
+        depth: 0,
+        log: log.clone(),
+    })
+}
+
+#[test]
+fn a_click_queued_behind_one_that_opened_a_folder_opens_nothing_more() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 2, .. }));
+    let (x, y) = (x.to_string(), y.to_string());
+    let press: &[&str] = &["press", &x, &y];
+    let release: &[&str] = &["release", &x, &y];
+    // The second click of a double click, read in the wake of the first,
+    // was aimed at the folder before: the new rows were never seen.
+    d.shell_burst(&[press, release, press, release]);
+    assert_eq!(*log.borrow(), ["open 0/2"]);
+    // Clicks on the new frame work as ever.
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 1, .. }));
+    d.click(x, y);
+    assert_eq!(*log.borrow(), ["open 0/2", "open 1/1"]);
+}
+
+#[test]
+fn wheel_notches_read_in_one_wake_stop_at_the_list_s_end() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
+    let (x, y) = (x.to_string(), y.to_string());
+    let notch: &[&str] = &["wheel", &x, &y, "4"];
+    // Each burst was aimed at the frame where the first row was selected.
+    d.shell_burst(&[notch, notch, notch]);
+    d.keys("enter");
+    assert_eq!(*log.borrow(), [format!("open 0/{}", NAMES.len() - 1)]);
+}
+
 #[test]
 fn a_cover_that_comes_over_a_held_press_ends_it_for_the_page() {
     // A drag is held on the page's own spot and key 8 opens the menu. The

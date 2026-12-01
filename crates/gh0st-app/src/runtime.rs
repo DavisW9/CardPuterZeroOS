@@ -194,6 +194,16 @@ struct Busy {
     phase: u8,
 }
 
+/// What pointer input did to the page since the frame on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Since {
+    Nothing,
+    /// A row or a tile was opened.
+    Click,
+    /// The wheel moved a list's selection by this many rows.
+    Wheel(isize),
+}
+
 /// A press held: what it landed on, and what moving it does.
 struct Drag {
     target: Option<Target>,
@@ -290,6 +300,10 @@ pub(crate) struct Runtime {
     hits: HitMap,
     /// What `hits` was drawn for: [`Runtime::frame_key`] at that frame.
     hits_key: (usize, u8, u32),
+    /// What pointer input did since `hits` was drawn, in the same wake.
+    since: Since,
+    /// A press was dropped as aimed at an old frame: its release is too.
+    press_dropped: bool,
     /// What a pointer press landed on, and the key it holds down, if any:
     /// the release finishes it.
     pointer_down: Option<(Target, Option<u16>)>,
@@ -350,6 +364,8 @@ impl Runtime {
             bar: Bar::new(),
             hits: HitMap::default(),
             hits_key: (0, 0, 0),
+            since: Since::Nothing,
+            press_dropped: false,
             pointer_down: None,
             drag: None,
             palette,
@@ -860,6 +876,21 @@ impl Runtime {
             }
             return;
         }
+        // The same inside one page: a click opened a row, so the rows on
+        // screen may be new (a folder), and the frame's selection moved.
+        // A press aimed at it clicks nothing; a wheel after a click too.
+        match (kind, self.since) {
+            (PointerKind::Press, Since::Nothing) => self.press_dropped = false,
+            (PointerKind::Press, _) | (PointerKind::Wheel(_), Since::Click) => {
+                self.press_dropped = kind == PointerKind::Press;
+                return;
+            }
+            (PointerKind::Release, _) if self.press_dropped => {
+                self.press_dropped = false;
+                return;
+            }
+            _ => {}
+        }
         // A drag that scrolled has had its cancel: the release ends it.
         if kind == PointerKind::Release && self.drag.as_ref().is_some_and(|d| d.scrolling) {
             self.drag = None;
@@ -946,9 +977,15 @@ impl Runtime {
                     keys_code::UP
                 };
                 // The arrows wrap a menu or a list; a wheel stops at its ends.
+                // Notches read in one wake count from where the last left it.
+                let went = match self.since {
+                    Since::Wheel(w) => w,
+                    _ => 0,
+                };
                 let room = match (&self.overlay, e.target) {
                     (Overlay::Menu(m), _) => m.room(n > 0),
                     (_, Some(t @ Target::Row { at, .. })) if !covered => {
+                        let at = at.saturating_add_signed(went);
                         match self.hits.scroller(t) {
                             Some(s) if n > 0 => s.len.saturating_sub(at + 1),
                             Some(_) => at,
@@ -957,9 +994,13 @@ impl Runtime {
                     }
                     _ => usize::MAX,
                 };
-                for _ in 0..(n.unsigned_abs() as usize).min(16).min(room) {
+                let steps = (n.unsigned_abs() as usize).min(16).min(room);
+                for _ in 0..steps {
                     self.tap(code, now);
                 }
+                let steps = steps as isize;
+                self.since = Since::Wheel(went + if n > 0 { steps } else { -steps });
+                self.dirty = true;
             }
             (_, Some(Target::Chip(n))) => {
                 // Held while the button is: a hold chip runs on a hold.
@@ -1230,6 +1271,9 @@ impl Runtime {
     /// The release on what was pressed: a row or a tile opens, as Enter.
     fn click(&mut self, t: Target, now: u64) {
         if matches!(t, Target::Row { .. } | Target::Cell { .. }) {
+            // A frame is due either way: it is what lets presses in again.
+            self.since = Since::Click;
+            self.dirty = true;
             self.tap(keys_code::ENTER, now);
         }
     }
@@ -2158,6 +2202,7 @@ impl Runtime {
     pub fn render(&mut self) {
         self.dirty = false;
         self.hits_key = self.frame_key();
+        self.since = Since::Nothing;
         let Some(page) = self.stack.last() else {
             return;
         };
