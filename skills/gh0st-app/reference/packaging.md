@@ -13,7 +13,9 @@ usr/share/APPLaunch/apps/myapp/...            your code
 usr/share/APPLaunch/share/images/myapp.png    the icon
 ```
 
-`starter/build-deb.sh` builds this tree.
+Each starter's `build-deb.sh` builds this tree. An SDK app in Python
+keeps the SDK in its code folder (`apps/myapp/vendor/gh0st_app`, with
+`libgh0st_app.so.1`); one in C or C++ links it into the binary.
 
 ## `DEBIAN/control`
 
@@ -30,7 +32,8 @@ Description: One line about the app
  A longer paragraph, each line starting with a space.
 ```
 
-- `Architecture` is `all` for Python and scripts, `arm64` for compiled code.
+- `Architecture` is `all` for Python and scripts, `arm64` for compiled code
+  and for a Python app that carries the SDK's library.
 - Every dependency must be in Debian 13 (trixie) for arm64. If one is
   missing, Gh0st's Store refuses the install before it changes anything.
 - Don't use the name of a Debian package or a name starting with

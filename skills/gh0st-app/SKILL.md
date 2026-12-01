@@ -70,30 +70,49 @@ device.
     timers that tick for nothing. The panel is on SPI and the device runs
     on a battery.
 
-## Steps
+## Pick a path
 
-1. Copy `starter/` and rename `hello-zero` to your app's name in every
-   file (`DEBIAN/control`, the `.desktop` file, `APP_ID` in `app.py`).
-   Don't start the name with `gh0st`: those names are the OS's.
-2. Test the drawing on a PC: `python3 app.py --fb /tmp/f.raw --size 320x170 --once`
-   writes one frame as raw RGB565.
-3. Build: `./build-deb.sh` (needs `dpkg-deb`).
-4. On the device: `sudo apt install ./your-app_0.1.0_all.deb`, then open
-   it from the home screen. Check the list below.
-5. Submit the `.deb` to M5's Store as its guide says. Gh0st's Store lists
-   every app in M5's catalog.
+SDK v1 gives an app the Gh0st look: the OS bars, chips over keys 5 to 7,
+the menu on 8, Help on Fn+H, lists, dialogs. It draws to the panel,
+reads the keys, pauses and exits as the rules say, so rules 3 to 7 and
+12 come with it. It runs on stock firmware too. One SDK, four languages:
 
-The starter is Python with Pillow. Any language works if it follows the
-rules. For an app in Rust with the full Gh0st look, use SDK v1, the
-`gh0st-app` crate. The guide is
-[docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md),
-and the dependency is:
+| Language | Use | Guide |
+|---|---|---|
+| Python | `starter/python`: the `gh0st_app` package | [docs/sdk-python.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-python.md) |
+| C++ | `starter/cpp`: `gh0st_app.hpp`, linked static | [docs/sdk-c.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-c.md) |
+| C | `gh0st_app.h`, linked static | [docs/sdk-c.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-c.md) |
+| Rust | the `gh0st-app` crate | [docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md) |
+
+Python, C and C++ build on the SDK kit, `gh0st-app-sdk-1-arm64.tar.gz`:
+the library, the headers and the Python package (`docs/sdk-c.md`, The
+kit). Rust depends on the branch:
 
 ```toml
 gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
 ```
 
-Add `X-Gh0st-SDK=1` to its `.desktop` file.
+An SDK app says `X-Gh0st-SDK=1` in its `.desktop` file. Start new apps
+on the SDK. An app that must draw every pixel itself, such as a game on
+its own engine or an LVGL port, follows the rules by hand:
+`starter/plain-python` draws with Pillow and shows how.
+
+## Steps
+
+1. Copy `starter/python` or `starter/cpp`, and rename `hello-zero` to
+   your app's name in every file (`DEBIAN/control`, the `.desktop` file,
+   `APP_ID` in `app.py`, the keys in `main.cpp`). Don't start the name
+   with `gh0st`: those names are the OS's.
+2. Test on a PC with the kit for that PC. Keys come from stdin, frames
+   land as PNGs: `printf 'down\nenter\n' | python3 app.py --sim frames`,
+   or the same with `./hello-zero`. The guides say how.
+3. Build: `GH0ST_SDK=path/to/kit ./build-deb.sh` for Python;
+   `make GH0ST_SDK=...` on arm64 Linux, then `./build-deb.sh`, for C++.
+   Both need `dpkg-deb`.
+4. On the device: `sudo apt install ./your-app_0.1.0_arm64.deb`, then
+   open it from the home screen. Check the list below.
+5. Submit the `.deb` to M5's Store as its guide says. Gh0st's Store lists
+   every app in M5's catalog.
 
 ## Before you ship
 
@@ -106,6 +125,8 @@ Add `X-Gh0st-SDK=1` to its `.desktop` file.
 - [ ] Writes only under `$HOME`.
 - [ ] `postinst` does only what `reference/packaging.md` allows.
 - [ ] Idle at 0% CPU: `top` shows it at 0.0 while you don't type.
+- [ ] An SDK app: `X-Gh0st-SDK=1` in the `.desktop` file, and the SDK
+      inside the `.deb` (linked static, or the `.so` beside the code).
 - [ ] Every dependency is in `Depends:` and in Debian trixie arm64.
 - [ ] Screenshots for the Store are 320x170 PNGs under 2 MB.
 
@@ -120,3 +141,5 @@ Add `X-Gh0st-SDK=1` to its `.desktop` file.
   pattern, and the Store's checks.
 - `reference/examples.md`: two real Store apps. What one does right, and
   what the other must change.
+- `starter/`: `python` and `cpp` on SDK v1, and `plain-python`, which
+  draws with Pillow and speaks the contract by hand.

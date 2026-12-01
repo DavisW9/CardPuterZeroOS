@@ -2,8 +2,9 @@
 
 This page is the contract between the shell and every app, stock or ours.
 Everything past the home screen is an app, Settings and the terminal included.
-Rust apps get all of it through the SDK (`sdk.md`). Apps in other languages
-use this page directly. `skills/gh0st-app` is the short guide for app
+SDK apps get all of it through the SDK: Rust (`sdk.md`), C and C++
+(`sdk-c.md`) and Python (`sdk-python.md`). Apps in other languages, and
+apps that draw their own, use this page directly. `skills/gh0st-app` is the short guide for app
 developers, with a starter app and a skill for AI agents.
 
 The `gh0st` package provides `applaunch`, the stock launcher's package

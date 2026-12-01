@@ -6,7 +6,7 @@ full spec is "Shell link" in
 [docs/apps.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/apps.md).
 
 On stock firmware there is no link: `GH0ST_SHELL_FD` is unset. Make every
-link call a no-op then, as `starter/app.py` does.
+link call a no-op then, as `starter/plain-python/app.py` does.
 
 ## Transport
 
@@ -106,7 +106,6 @@ app in front.
 - **`pointer`**: where the shell reads a mouse, it sends
   `pointer kind x y` for clicks on your screen.
 
-The Rust SDK, SDK v1
-([docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md)),
-does all of this for you. Its `hello` adds `sdk=1`, so a later Gh0st OS
+SDK v1, for Python, C, C++ and Rust (`SKILL.md`, Pick a path), does all
+of this for you. Its `hello` adds `sdk=1`, so a later Gh0st OS
 keeps speaking to it as SDK v1 expects.

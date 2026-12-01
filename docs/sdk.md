@@ -10,7 +10,12 @@ The SDK draws all of it, so an app follows it by using the SDK.
 
 Settings (`crates/gh0st-settings`) is built on this SDK, plus `gh0st-core`
 for the app list, pins and the backlight, and `gh0st-ui` for the OS's own
-widgets. Read it for a full app. Apps in other languages use the contract in `apps.md` directly.
+widgets. Read it for a full app.
+
+C, C++ and Python apps use the same SDK through `libgh0st_app`, its C
+ABI: `sdk-c.md` for C and C++, `sdk-python.md` for Python. This page
+stays the guide to what each part does. An app in any other language
+uses the contract in `apps.md` directly.
 
 The SDK draws the OS bars inside the app. Under Gh0st, on its panel driver,
 the shell draws the top bar over the app instead, from what the page says
@@ -1746,9 +1751,11 @@ To add without breaking:
 - Structs an app builds stay open, fields and all: `AppItem`, `Image`,
   `canvas::Backdrop`, `RawKey` (a test builds one) and `KeyHint`.
 
-One item is public and outside the promise: `Settings::config`, hidden
-from these docs, hands our own apps the OS's config reader. It may change
-in any release; read your keys with `get_str`, `get_int` and `get_bool`.
+Two items are public and outside the promise, hidden from these docs.
+`Settings::config` hands our own apps the OS's config reader; read your
+keys with `get_str`, `get_int` and `get_bool`. `embed` is what the C
+library (`sdk-c.md`) needs, built from the same commit. Either may
+change at any time.
 
 A deprecated item stays until SDK v2. `Page::resume`, now `uncovered`,
 is one.

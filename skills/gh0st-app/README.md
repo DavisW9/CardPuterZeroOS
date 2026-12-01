@@ -1,13 +1,15 @@
 # gh0st-app: make apps for the CardputerZero
 
 A guide and an AI skill for building apps that run on the M5Stack
-CardputerZero's stock firmware and on Gh0st OS. Any language works. The
-starter is Python.
+CardputerZero's stock firmware and on Gh0st OS. Any language works. SDK
+v1 gives Python, C, C++ and Rust apps the Gh0st look, and the starters
+use it.
 
 - `SKILL.md`: the rules, the steps and a checklist. Start here.
 - `reference/`: the details. What the launcher gives an app, the Gh0st
   shell link, packaging, and two real apps reviewed.
-- `starter/`: a small working app and a script that builds its `.deb`.
+- `starter/`: a small working app in Python and in C++ on SDK v1, one in
+  Python that draws itself, and the scripts that build their `.deb`s.
 
 ## Use it with an AI agent
 

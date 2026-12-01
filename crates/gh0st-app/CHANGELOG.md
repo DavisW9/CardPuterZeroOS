@@ -26,6 +26,18 @@ The first versioned SDK. What lands on `sdk-v1` only adds to it.
   declares (`X-Gh0st-Permissions`).
 - A test driver and a sim backend, for apps tested on any host.
 
+Other languages, through `libgh0st_app` (`crates/gh0st-app-c`):
+
+- 2026-12-01: a C ABI, `gh0st_app.h`, written by hand: pages as vtables
+  of hooks, bars, commands, the text calls of `Ui`, lists, apps, tiles,
+  fields, long text, dialogs, jobs, timers, watched fds, settings, the
+  clipboard, sounds and drawing of the page's own (`docs/sdk-c.md`).
+  Structs carry their size, so the ABI grows by additions.
+- 2026-12-01: C++17 over it, header only: `gh0st_app.hpp`.
+- 2026-12-01: Python over it: the `gh0st_app` package, pure Python on
+  ctypes (`docs/sdk-python.md`).
+- 2026-12-01: the SDK kit for arm64 glibc, `os/build.sh sdk`.
+
 What changed on the way to v1:
 
 - `gfx` names what a page draws with: the canvas, colours, rects, the

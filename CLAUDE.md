@@ -53,6 +53,11 @@ are in `docs/hardware-facts.md`.
   `gh0st-core` for what it doesn't promise. The guide
   is `docs/sdk.md`, which is also the crate's rustdoc, so its examples
   compile in `cargo test`.
+- `crates/gh0st-app-c`: SDK v1 for C, C++ and Python. `libgh0st_app`, the
+  C ABI over `gh0st-app`; `include/gh0st_app.h` written by hand and
+  `gh0st_app.hpp` over it; `python/gh0st_app` on ctypes. `tests/languages.rs`
+  holds the hellos and a tour in each language to the Rust ones, frame for
+  frame. `kit.sh` packs the arm64 kit (`os/build.sh sdk`).
 - `crates/gh0st-settings`: Settings, an SDK app with its own binary. The page
   model is in `src/model`, the controller in `src/app.rs`.
   `examples/mockups.rs` renders every page into `mockups/settings`.
@@ -114,8 +119,9 @@ are in `docs/hardware-facts.md`.
   Store's, both run as root by systemd. `gh0st audio` parks a paused
   app's streams on a null sink, run by the shell.
 - `skills/gh0st-app`: the guide for third-party app developers, also a
-  drop-in AI skill. Rules, the contract in short, packaging, a Python
-  starter (`starter/`), and Quartermaster and RaspyJack reviewed.
+  drop-in AI skill. Rules, the contract in short, packaging, starters in
+  Python and C++ on the SDK and one in Python that draws itself
+  (`starter/`), and Quartermaster and RaspyJack reviewed.
 - `os/store/mirror.py`: CI's mirror of M5's registry, a signed catalog on
   our Pages for older engines (`os/build.sh store`).
 - `assets/`: Inter, JetBrains Mono and Terminus (OFL; the Terminus BDFs are
@@ -128,6 +134,9 @@ are in `docs/hardware-facts.md`.
   home is an app built to it, ours and stock alike.
 - `docs/lifecycle.md`: a page's and an app's life in the SDK: start,
   covered, uncovered, front, pause, resume and stop, in order.
+- `docs/sdk-c.md`, `docs/sdk-python.md`: the SDK from C and C++, and from
+  Python. The kit, the boundary's rules, packaging, and what the C ABI
+  covers.
 - `docs/updates.md`: the update engine, the Updates app, notifications and
   our apt repo on GitHub Pages (`os/repo/publish.sh`).
 - `docs/testing.md`: the test layers, the design lint, and what a change
