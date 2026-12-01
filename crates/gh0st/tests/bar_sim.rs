@@ -729,11 +729,7 @@ fn the_middle_button_held_closes_any_app_as_esc_held_does() {
     let (log, shell) = s.run_v(keys, "none");
     assert_eq!(
         strips(&shell)[..3],
-        [
-            "Hold to close Voice",
-            "hidden",
-            "Hold to close Voice",
-        ],
+        ["Hold to close Voice", "hidden", "Hold to close Voice",],
         "{shell}"
     );
     assert!(
