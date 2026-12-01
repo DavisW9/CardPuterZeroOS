@@ -507,6 +507,28 @@ fn the_right_button_opens_the_menu_where_it_is_on_what_it_is_on() {
 }
 
 #[test]
+fn a_finger_s_drag_steps_the_menu_and_clicks_nothing() {
+    let (mut d, log, _) = names();
+    d.keys("8");
+    let at = |d: &mut Driver| {
+        d.hits()
+            .iter()
+            .find_map(|(_, t)| match t {
+                Target::Row { list: 255, at, .. } => Some(*at),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (x, y) = centre(menu_rows(&mut d)[0]);
+    let up = y - 2 * gh0st_app::gfx::theme::CARDPUTER.line_h - 1;
+    d.keys(&format!("touch press {x} {y}\ntouch move {x} {up}"));
+    assert_eq!(at(&mut d), 2, "two lines up, two rows on");
+    d.keys(&format!("touch release {x} {up}"));
+    assert!(d.menu_open(), "and the release runs nothing");
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
+#[test]
 fn a_menu_row_clicked_runs_and_the_keyboard_menu_keeps_its_panel() {
     let (mut d, log, _) = names();
     let (x, y) = spot(&mut d, |t| t == Target::Chip(8));

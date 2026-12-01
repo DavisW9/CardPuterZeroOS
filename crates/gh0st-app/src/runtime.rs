@@ -1016,7 +1016,7 @@ impl Runtime {
             return;
         };
         if covered {
-            return;
+            return self.cover_drag(x, y, now);
         }
         if d.scrolling {
             return self.scroll_drag(y, now);
@@ -1040,6 +1040,42 @@ impl Runtime {
         self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
         if taken {
             self.dirty = true;
+        }
+    }
+
+    /// A drag over the menu or Help steps it as the wheel does, a line
+    /// for each one the pointer passes: a finger has no wheel. Nothing is
+    /// clicked after. A press on a chip or a key stays a held key.
+    fn cover_drag(&mut self, x: i32, y: i32, now: u64) {
+        if !matches!(self.overlay, Overlay::Menu(_) | Overlay::Help(_)) {
+            return;
+        }
+        let pitch = self.s.theme.m.line_h.max(1);
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        if matches!(d.target, Some(Target::Chip(_) | Target::Key(_))) {
+            return;
+        }
+        let far = (x - d.from.0).abs().max((y - d.from.1).abs()) > theme::DRAG_SLOP;
+        if far && !d.moved {
+            d.moved = true;
+            d.scrolling = true;
+            self.pointer_down = None;
+        }
+        if !d.scrolling {
+            return;
+        }
+        let went = (d.from.1 - y) / pitch;
+        let n = went - d.went;
+        d.went = went;
+        let code = if n > 0 {
+            keys_code::DOWN
+        } else {
+            keys_code::UP
+        };
+        for _ in 0..n.unsigned_abs().min(16) {
+            self.tap(code, now);
         }
     }
 

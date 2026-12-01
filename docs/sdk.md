@@ -858,6 +858,7 @@ built from these takes a pointer with no code of its own:
 | The middle button, or a side button for back | Esc, a tap: never the hold that closes the app |
 | The wheel | Up or Down, a notch a step |
 | A drag from a row or a tile, mouse or finger | Scrolls the list or grid with the pointer, a whole row each time it passes a row's height. The press clicks nothing |
+| A drag over the menu or Help | Steps it as the wheel does, a line for each one passed, so a finger can scroll them. The press clicks nothing |
 | Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
 
