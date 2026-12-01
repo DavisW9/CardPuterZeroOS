@@ -15,6 +15,7 @@
 //! rclick 40 60      the right button there: the menu
 //! mclick 40 60      the middle button there: back
 //! back 40 60        a side button for back there
+//! mdown 40 60       the middle button down there; `mup X Y` lets it go
 //! touch press 40 60 a finger: `touch` before move, click, press, release
 //! cancel            the mouse is pulled out with its button down
 //! # comment
@@ -147,7 +148,7 @@ impl Script {
     }
 
     /// `move`, `click`, `press`, `release`, `wheel`, `rclick`, `mclick`,
-    /// `back` and `cancel`, each after `touch` for a finger, or false if
+    /// `back`, `mdown`, `mup` and `cancel`, each after `touch` for a finger, or false if
     /// `verb` is none of them.
     fn pointer(&mut self, now: u64, verb: &str, rest: &str) -> bool {
         let (verb, rest, cursor) = match verb {
@@ -179,9 +180,12 @@ impl Script {
             ("release", 2) => &[Kind::Move, Kind::Release],
             ("wheel", 3) => &[Kind::Move, Kind::Wheel(n[2])],
             ("rclick", 2) => &[Kind::Move, Kind::Menu],
-            ("mclick" | "back", 2) => &[Kind::Move, Kind::Back],
+            ("mclick" | "back", 2) => &[Kind::Move, Kind::Back, Kind::BackUp],
+            ("mdown", 2) => &[Kind::Move, Kind::Back],
+            ("mup", 2) => &[Kind::Move, Kind::BackUp],
             (
-                "move" | "click" | "press" | "release" | "wheel" | "rclick" | "mclick" | "back",
+                "move" | "click" | "press" | "release" | "wheel" | "rclick" | "mclick" | "back"
+                | "mdown" | "mup",
                 _,
             ) => {
                 eprintln!(
@@ -375,14 +379,26 @@ mod tests {
                 Kind::Move,
                 Kind::Menu,
                 Kind::Back,
+                Kind::BackUp,
                 Kind::Move,
                 Kind::Back,
+                Kind::BackUp,
                 Kind::Move,
                 Kind::Press
             ]
         );
-        assert!(evs[..5].iter().all(|e| e.cursor));
-        assert!(!evs[6].cursor, "a finger draws no cursor");
+        assert!(evs[..7].iter().all(|e| e.cursor));
+        assert!(!evs[8].cursor, "a finger draws no cursor");
+        let mut s = Script::from_text("mdown 3 4\nmup 3 4");
+        let kinds: Vec<Kind> = s
+            .drain_all()
+            .into_iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some(e.kind),
+                Step::Key(..) => None,
+            })
+            .collect();
+        assert_eq!(kinds, [Kind::Move, Kind::Back, Kind::BackUp]);
         // In order with the keys around them.
         let mut s = Script::from_text("s\nmove 1 1\ns");
         let mut out = Vec::new();

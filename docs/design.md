@@ -272,7 +272,7 @@ On entry it says once how Esc works.
 | Keys | Does |
 |---|---|
 | Esc | back one step: out of a sheet, out of the menu, up a page |
-| Esc, held 3 s | close the app: the one way, for every app |
+| Esc, held 3 s | close the app: the one gesture, for every app. A mouse's middle button held is the same |
 | Enter | open, or the main thing |
 | Tab | the next field |
 | 5, 6, 7 | the chips |
@@ -292,7 +292,9 @@ a tap, Esc brings up a strip in the top bar's place: the app's icon and
 "Hold Esc to close Notes". A line along its foot fills from the press, and
 at 3 s the shell asks the app to close (SIGTERM): "Closing Notes…". One
 that has not gone 3 s later is made to (SIGKILL): "Force closing Notes…".
-Let go before 3 s and the strip goes; nothing else happens.
+Let go before 3 s and the strip goes; nothing else happens. A mouse's
+middle or back button held is the same hold, and its strip reads "Hold the
+button to close Notes".
 
 An Esc on an app's first page has no page to go back to, so the app asks
 the shell to show the strip at once, with its line empty, for 2 s. The Esc

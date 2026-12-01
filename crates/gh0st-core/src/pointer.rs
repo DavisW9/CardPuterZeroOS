@@ -29,6 +29,9 @@ pub enum Kind {
     Menu,
     /// The middle button, or a side button for back, went down: Esc.
     Back,
+    /// That button came up, or its device went. The shell's alone, to
+    /// time a hold: an app hears only `Back`.
+    BackUp,
 }
 
 /// A pointer event at a spot on the screen.
@@ -172,8 +175,11 @@ pub struct Device {
     button: Option<bool>,
     /// The right button went down in this report.
     menu: bool,
-    /// The middle or a back button went down in this report.
+    /// The middle or a back button went down in this report, or came up.
     back: bool,
+    back_up: bool,
+    /// It is down.
+    back_down: bool,
     notches: i32,
     hi_res: i32,
 }
@@ -194,6 +200,8 @@ impl Device {
             button: None,
             menu: false,
             back: false,
+            back_up: false,
+            back_down: false,
             notches: 0,
             hi_res: 0,
         }
@@ -211,6 +219,7 @@ impl Device {
         self.button = None;
         self.menu = false;
         self.back = false;
+        self.back_up = false;
         self.notches = 0;
     }
 }
@@ -287,6 +296,7 @@ impl Tracker {
             // Down only: their release does nothing.
             (EV_KEY, BTN_RIGHT) if value == 1 => dev.menu = true,
             (EV_KEY, BTN_MIDDLE | BTN_SIDE | BTN_BACK) if value == 1 => dev.back = true,
+            (EV_KEY, BTN_MIDDLE | BTN_SIDE | BTN_BACK) if value == 0 => dev.back_up = true,
             _ => {}
         }
     }
@@ -296,6 +306,15 @@ impl Tracker {
     /// while another device holds its button.
     pub fn lost(&mut self, dev: &mut Device, out: &mut Vec<Event>) {
         dev.clear();
+        if std::mem::take(&mut dev.back_down) {
+            let (x, y) = self.at();
+            out.push(Event {
+                kind: Kind::BackUp,
+                x,
+                y,
+                cursor: dev.cursor(),
+            });
+        }
         if !std::mem::take(&mut dev.down) {
             return;
         }
@@ -350,7 +369,11 @@ impl Tracker {
             out.push(ev(Kind::Menu));
         }
         if dev.back {
+            dev.back_down = true;
             out.push(ev(Kind::Back));
+        }
+        if dev.back_up && std::mem::take(&mut dev.back_down) {
+            out.push(ev(Kind::BackUp));
         }
         // Up, away from the user, is positive on the wire.
         if dev.notches != 0 {
@@ -836,8 +859,16 @@ mod tests {
         assert!(out.is_empty(), "the release says nothing");
         for b in [BTN_MIDDLE, BTN_SIDE, BTN_BACK] {
             let out = run(&mut t, &mut d, &[(EV_KEY, b, 1), SYN, (EV_KEY, b, 0), SYN]);
-            assert_eq!(kinds(out), [Kind::Back], "{b:#x}");
+            assert_eq!(kinds(out), [Kind::Back, Kind::BackUp], "{b:#x}");
         }
+        // Held, it says so once it comes up, or when its mouse goes.
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_MIDDLE, 1), SYN]);
+        assert_eq!(kinds(out), [Kind::Back]);
+        let mut out = Vec::new();
+        t.lost(&mut d, &mut out);
+        assert_eq!(kinds(out), [Kind::BackUp], "a hold ends with its mouse");
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_MIDDLE, 0), SYN]);
+        assert!(out.is_empty(), "it was not down");
         // Forward and extra are not back.
         assert!(
             run(

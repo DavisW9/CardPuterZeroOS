@@ -280,10 +280,13 @@ The buttons:
 |---|---|---|
 | Left | `pointer press`, `move`, `release` | Clicks, as above; a drag scrolls |
 | Right | `pointer menu`: the app's menu at the pointer, the bar over it included | Home: its menu as a context menu at the pointer, on the item under it. The switcher and the notifications: nothing, as the switcher's 8 closes an app |
-| Middle, side back | `pointer back`: the app taps Esc | Esc, a tap: never the hold that asks to restart |
+| Middle, side back | `pointer back`: the app taps Esc. Held 3 s, it closes the app, as Esc held | Esc, a tap: never the hold that asks to restart |
 | Wheel | `pointer wheel` | The arrows |
 
-A stock app hears no button: the shell types into no app.
+A stock app hears no button: the shell types into no app. The middle or
+a back button held 3 s still closes it, as Esc held does: the hold is the
+shell's own, so a mouse alone can leave any app. The cursor stays hidden
+there, and the strip shows the hold.
 
 ## Notifications
 
@@ -480,6 +483,9 @@ the same.
   says "Closing", and "Force closing" at SIGKILL. A tap shows nothing
   unless the app sends `close-hint`, as the SDK does for an Esc on its
   first page.
+- A mouse's middle or back button held is the same hold, over any app.
+  Its strip says "Hold the button to close" and the name, as a mouse has
+  no Esc.
 - An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop
   passes Esc on to the TV, where a long Esc is an app's. It closes from
   the switcher.

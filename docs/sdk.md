@@ -855,7 +855,7 @@ built from these takes a pointer with no code of its own:
 | Press on a dialog's key pill | Presses its key: Enter says yes, Esc no. A held answer still wants its chip held |
 | Press off the menu, Help or a dialog | Goes back, as Esc: a dialog cancels, never says yes. A press on a dialog's or a context menu's own ground does nothing |
 | The right button | The page's menu, opened as a context menu at the pointer, on the row or tile under it. Over a dialog or the busy card, nothing |
-| The middle button, or a side button for back | Esc, a tap: never the hold that closes the app |
+| The middle button, or a side button for back | Esc, a tap. Held 3 s, the shell closes the app, as Esc held: the page hears only the tap |
 | The wheel | Up or Down, a notch a step |
 | A drag from a row or a tile, mouse or finger | Scrolls the list or grid with the pointer, a whole row each time it passes a row's height. The press clicks nothing |
 | A drag over the menu or Help | Steps it as the wheel does, a line for each one passed, so a finger can scroll them. The press clicks nothing |

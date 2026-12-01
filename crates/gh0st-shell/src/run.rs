@@ -414,6 +414,10 @@ struct Shell {
     held: Vec<u16>,
     esc: EscHold,
     esc_down: bool,
+    /// The middle or a back button is held: over an app it is Esc held.
+    mid_down: bool,
+    /// The last back came from the mouse, so the strip names its button.
+    mouse_back: bool,
     /// Over an app: the strip, for a hold of Esc or Tab or the battery's
     /// countdown.
     banner: Option<Overlay>,
@@ -657,6 +661,8 @@ impl Shell {
             held: Vec::new(),
             esc: EscHold::default(),
             esc_down: false,
+            mid_down: false,
+            mouse_back: false,
             banner: None,
             app_bar: None,
             app_bar_key: None,
@@ -2262,6 +2268,7 @@ impl Shell {
                 // mouse moves again.
                 if v == 1 {
                     self.cursor.hide();
+                    self.mouse_back = false;
                 }
                 match v {
                     1 if !self.held.contains(&c) => self.held.push(c),
@@ -2559,7 +2566,9 @@ impl Shell {
         // An app that passes Esc on (the Desktop's TV) closes from the
         // switcher instead.
         let closable = self.tasks.front().is_none_or(|t| t.closable);
-        let d = self.esc.update(now, self.esc_down && closable);
+        let d = self
+            .esc
+            .update(now, (self.esc_down || self.mid_down) && closable);
         let pgid = self.tasks.front().map_or(0, |t| t.pgid);
         if d.terminate {
             child::terminate(pgid);
@@ -2648,6 +2657,10 @@ impl Shell {
             })
         };
         match self.esc.phase(now) {
+            // A mouse has no Esc: its own button is named.
+            Phase::Holding(line) if self.mouse_back => {
+                return esc("", "", format!("Hold the button to close {name}"), line);
+            }
             Phase::Holding(line) => return esc("Hold", "Esc", format!("to close {name}"), line),
             Phase::Closing => return esc("", "", format!("Closing {name}\u{2026}"), 1000),
             Phase::Killing => return esc("", "", format!("Force closing {name}\u{2026}"), 1000),
@@ -4383,6 +4396,7 @@ impl Shell {
         }
         // Their held press was cancelled above.
         self.swipe = None;
+        self.mid_down = false;
         if let Some(mut p) = self.pointers.take() {
             p.close(&mut Vec::new());
         }
@@ -4458,6 +4472,11 @@ impl Shell {
 
     /// One pointer event: from a mouse or a touch, or a sim's script.
     fn on_pointer(&mut self, e: pointer::Event, now: u64) {
+        // Whatever else is going on, a button that came up is up.
+        if e.kind == PointerKind::BackUp {
+            self.mid_down = false;
+            return;
+        }
         if self.bye.is_some() || self.mouse_taken() {
             return;
         }
@@ -4535,7 +4554,7 @@ impl Shell {
                 self.send_drag();
                 self.back_at(e.x, e.y, now);
             }
-            PointerKind::Cancel => {}
+            PointerKind::Cancel | PointerKind::BackUp => {}
         }
     }
 
@@ -4578,9 +4597,13 @@ impl Shell {
 
     /// The middle button, or a side button for back: Esc. An app that
     /// hears the pointer taps its own; a stock app hears nothing, as the
-    /// shell types into no app.
+    /// shell types into no app. Held over either, it is Esc held: the
+    /// strip, then the close.
     fn back_at(&mut self, x: i32, y: i32, now: u64) {
         if let Some(t) = self.tasks.front() {
+            // Held on, it closes the app as Esc held does, stock or ours.
+            self.mid_down = true;
+            self.mouse_back = true;
             if self.hears_pointer(t) {
                 let pgid = t.pgid;
                 self.tell_pointer(pgid, PointerKind::Back, x, y);
@@ -5667,6 +5690,7 @@ impl Shell {
         child::cont(pgid);
         self.esc = EscHold::default();
         self.esc_down = false;
+        self.mid_down = false;
         self.toast = None;
     }
 
@@ -5679,6 +5703,7 @@ impl Shell {
         self.esc_armed = false;
         self.home_armed = false;
         self.esc = EscHold::default();
+        self.mid_down = false;
         // A Tab let go over an app never reached home's hold: left set, it
         // would lock as soon as the shell is in front.
         self.tab_down = None;

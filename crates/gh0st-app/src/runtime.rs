@@ -1190,8 +1190,9 @@ impl Runtime {
             Kind::Wheel(n) => PointerKind::Wheel(n),
             Kind::Cancel => PointerKind::Cancel,
             Kind::Menu => return self.context_menu(x, y, now),
-            // A tap: closing the app takes Esc held on the keyboard.
+            // A tap: the shell times the hold that closes the app.
             Kind::Back => return self.tap(keys_code::ESC, now),
+            Kind::BackUp => return,
         };
         if kind == PointerKind::Move && self.drag.is_none() {
             return;

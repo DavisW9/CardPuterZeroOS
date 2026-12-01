@@ -44,6 +44,7 @@ cargo test --workspace
 | `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
 | `rclick 40 60` | The right button there: the menu, at the pointer |
 | `mclick 40 60`, `back 40 60` | The middle button, or a side button for back, there: Esc |
+| `mdown 40 60`, `mup 40 60` | The middle button down there, then up: a hold between them closes the app in front |
 | `touch press 40 60` | A finger: `touch` before `move`, `click`, `press` or `release` |
 | `cancel` | The mouse goes with its button down: the press ends with no click |
 

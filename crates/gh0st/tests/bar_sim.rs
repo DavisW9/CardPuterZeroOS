@@ -641,6 +641,69 @@ fn esc_held_over_a_linked_app_fills_the_strip_then_closes_it() {
 }
 
 #[test]
+fn the_middle_button_held_closes_any_app_as_esc_held_does() {
+    // A linked app hears each press as back, and the hold closes it.
+    let s = Sim::new("mid");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["trap".into(), "wait 20000".into()],
+    );
+    let keys = "wait 600\nenter\nwait 800\nmclick 100 80\nwait 300\n\
+                mdown 100 80\nwait 3400\nmup 100 80\nwait 3300\n";
+    let (log, shell) = s.run_v(keys, "5");
+    assert_eq!(
+        strips(&shell),
+        [
+            "Hold the button to close Voice",
+            "Closing Voice\u{2026}",
+            "Force closing Voice\u{2026}",
+        ],
+        "a tap shows nothing, a hold names the button: {shell}"
+    );
+    assert_eq!(log.matches("rec got pointer back").count(), 2, "{log}");
+    let term = log
+        .lines()
+        .find_map(|l| l.strip_prefix("rec term "))
+        .expect(&log);
+    assert!(term.parse::<u64>().unwrap() >= 3000, "{log}");
+
+    // A stock app hears nothing, and closes the same way. Let go early,
+    // the strip goes and nothing more wakes.
+    let s = Sim::new("mid-stock");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["trap".into(), "wait 20000".into()],
+    );
+    let keys = "wait 600\nenter\nwait 800\nmdown 100 80\nwait 1500\nmup 100 80\nwait 2000\n\
+                mdown 100 80\nwait 3400\nmup 100 80\nwait 300\n";
+    let (log, shell) = s.run_v(keys, "none");
+    assert_eq!(
+        strips(&shell)[..3],
+        [
+            "Hold the button to close Voice",
+            "hidden",
+            "Hold the button to close Voice",
+        ],
+        "{shell}"
+    );
+    assert!(
+        !log.contains("got pointer"),
+        "a stock app hears none: {log}"
+    );
+    assert!(log.contains("rec term "), "{log}");
+    let gone = shell.find("strip hidden").unwrap();
+    let again = shell.rfind("strip says Hold").unwrap();
+    let idle = shell[gone..again].matches("wake at").count();
+    assert!(idle <= 2, "{idle} wakes between the holds:\n{shell}");
+}
+
+#[test]
 fn a_linked_apps_first_page_esc_shows_the_strip_and_a_let_go_wakes_nothing() {
     let s = Sim::new("esc-hint");
     // The app says Esc reached its first page: the strip shows at once,
