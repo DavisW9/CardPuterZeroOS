@@ -10,6 +10,7 @@ members = [
     "crates/gh0st-ui",
     "crates/gh0st-shell",
     "crates/gh0st-app",
+    "crates/gh0st-app-c",
     "crates/gh0st-settings",
     "crates/gh0st-term",
     "crates/gh0st-update",

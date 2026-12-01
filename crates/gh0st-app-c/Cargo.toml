@@ -1,0 +1,26 @@
+[package]
+name = "gh0st-app-c"
+# The SDK's version, as gh0st-app's: SDK v1 is 1.x (docs/sdk.md, Versions).
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SDK v1 for C, C++ and Python: libgh0st_app over gh0st-app"
+build = "build.rs"
+
+[lib]
+# Our own name, so it never collides with gh0st-app's outputs; packaging
+# installs it as libgh0st_app (docs/sdk-c.md).
+name = "gh0st_app_c"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+gh0st-app.workspace = true
+libc.workspace = true
+
+# The hellos in C, C++ and Python against the built library, frame for
+# frame with the Rust one: a main of its own, which also runs that Rust
+# hello when the test starts itself with --sim.
+[[test]]
+name = "languages"
+harness = false
