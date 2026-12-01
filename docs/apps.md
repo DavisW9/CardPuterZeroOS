@@ -264,7 +264,7 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
   never yes. A notification's row works as a tile does: the release on it
   opens its app. The notifications take the wheel. In search, on the lock
   screen and in a password prompt the digits type, so chips there take no
-  press.
+  press. A press on search's "Esc cancel" leaves it.
 - **Drags.** On home, the switcher and the notifications, a press that
   moves past 6 px (`theme::DRAG_SLOP`) scrolls, mouse or finger: the list,
   the grid a page, the row and the switcher's strip a card for each one

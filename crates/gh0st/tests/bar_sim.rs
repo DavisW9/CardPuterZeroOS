@@ -509,6 +509,28 @@ fn the_right_button_opens_home_s_menu_at_the_pointer_and_a_row_click_runs_it() {
 }
 
 #[test]
+fn a_click_on_the_search_bar_s_esc_leaves_search() {
+    let s = many("searchesc", 4);
+    let t = theme();
+    let (fx, fy) = chip(6);
+    let (x, y) = tile(1);
+    let esc = gh0st_ui::widgets::search_bar_esc(&t);
+    let (ex, ey) = (esc.x + esc.w / 2, esc.y + esc.h / 2);
+    // In search the right button opens no menu; back on home it does.
+    let keys = format!(
+        "wait 600\nclick {fx} {fy}\nwait 200\nrclick {x} {y}\nwait 200\n\
+         click {ex} {ey}\nwait 200\nrclick {x} {} \nwait 200\n",
+        y + 1
+    );
+    let (_, shell) = s.run(&keys);
+    assert!(!shell.contains(&format!("home menu at {x} {y}")), "{shell}");
+    assert!(
+        shell.contains(&format!("home menu at {x} {}", y + 1)),
+        "{shell}"
+    );
+}
+
+#[test]
 fn the_middle_and_back_buttons_are_esc_on_home() {
     let (x, y) = tile(2);
     for b in ["mclick", "back"] {

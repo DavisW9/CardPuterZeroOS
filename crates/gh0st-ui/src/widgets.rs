@@ -832,6 +832,21 @@ pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
     find_bar(c, t, query, &[esc], &mut |_, _| {});
 }
 
+/// Where [`search_bar`] draws "Esc cancel", so a press there can be Esc.
+pub fn search_bar_esc(t: &Theme) -> Rect {
+    let mut at = Rect::default();
+    let esc = Hint {
+        key: "Esc",
+        label: "cancel",
+    };
+    let r = hint_rect(t);
+    let w = key_row_w(t, &[esc]);
+    if r.w - 2 * t.m.pad - w > 0 {
+        at = Rect::new(r.right() - t.m.pad - w, r.y, w, r.h);
+    }
+    at
+}
+
 /// The search bar with the keys that act on what it finds, on its right:
 /// a find's `Enter next`, or `Esc cancel`. Keys go from the last while the
 /// query would have less than `m.find_query_w`. `mark` hears where each
@@ -2441,6 +2456,22 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_bar_s_esc_is_where_it_is_drawn() {
+        for t in [Theme::new(theme::MINT), Theme::sized(theme::MINT, 480, 270)] {
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            let esc = Hint {
+                key: "Esc",
+                label: "cancel",
+            };
+            let mut drawn = Rect::default();
+            find_bar(&mut c, &t, "re", &[esc], &mut |r, _| drawn = r);
+            let spot = search_bar_esc(&t);
+            assert_eq!((spot.x, spot.right()), (drawn.x, drawn.right()));
+            assert!(spot.y <= drawn.y && spot.bottom() >= drawn.bottom());
+        }
+    }
 
     #[test]
     fn the_caret_stands_clear_of_a_placeholder() {

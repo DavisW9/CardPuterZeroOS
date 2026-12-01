@@ -4716,6 +4716,16 @@ impl Shell {
                 return Press::Key(code);
             }
         }
+        // The search bar's "Esc cancel" is the way out for a mouse with no
+        // middle button, and for a finger.
+        let searching = self.screen == Screen::Home
+            && self.home.mode() == Mode::Search
+            && self.home_menu.is_none()
+            && self.power.is_none();
+        if searching && widgets::search_bar_esc(&self.t).contains(x, y) {
+            self.pointer_tap(code::ESC, now);
+            return Press::Nothing;
+        }
         match self.screen {
             // A row of the menu: selected now, run on the release.
             Screen::Home if self.home_menu.is_some() && self.power.is_none() => {
