@@ -1301,7 +1301,9 @@ impl Page for Store {
                 .detail_chips(p)
                 .into_iter()
                 .fold(Bars::top(), |b, (n, chip, _)| b.chip(n, chip)),
-            View::Shots(..) => Bars::none(),
+            // The picture keeps the screen. Its one chip is the SDK's back
+            // on 4, for a finger: the dots keep the other corner.
+            View::Shots(..) => Bars::actions().over().no_menu(),
         }
     }
 
