@@ -6306,7 +6306,9 @@ fn single_instance() -> Result<std::fs::File, String> {
 /// panel's refresh, so fbdev no longer tears. `GH0ST_DRM=1` draws through DRM
 /// instead: tighter rectangles, but the handover to and from an app shows.
 /// The panel, and its size.
-fn open_panel() -> Result<(Box<dyn Display>, (i32, i32)), String> {
+type SizedDisplay = (Box<dyn Display>, (i32, i32));
+
+fn open_panel() -> Result<SizedDisplay, String> {
     let fb_path = fb::find();
     let fbdev = fb_path.to_string_lossy().into_owned();
     if std::env::var_os("GH0ST_DRM").is_some() {
