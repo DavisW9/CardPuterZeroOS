@@ -1006,7 +1006,12 @@ struct Hooks {
         with(u, c, [&](Page &pg, Cx &cx) {
             auto it = pg.timers_.find(id);
             if (it == pg.timers_.end()) return pg.timer(id, cx);
-            if (!it->second.once) return it->second.fn(cx);
+            // A copy: the function may cancel its own timer, which frees
+            // the one in the map.
+            if (!it->second.once) {
+                auto fn = it->second.fn;
+                return fn(cx);
+            }
             auto fn = std::move(it->second.fn);
             pg.timers_.erase(it);
             fn(cx);
@@ -1018,7 +1023,10 @@ struct Hooks {
                         e->has_code ? std::optional<int>(e->code) : std::nullopt};
             auto it = pg.jobs_.find(id);
             if (it == pg.jobs_.end()) return pg.job(id, ev, cx);
-            if (ev.kind != JobEvent::Done) return it->second(cx, ev);
+            if (ev.kind != JobEvent::Done) {
+                auto fn = it->second;
+                return fn(cx, ev);
+            }
             auto fn = std::move(it->second);
             pg.jobs_.erase(it);
             fn(cx, ev);

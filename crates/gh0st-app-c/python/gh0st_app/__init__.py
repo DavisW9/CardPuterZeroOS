@@ -1339,8 +1339,9 @@ class Page:
         return False
 
     # Routing for functions given in place of ids. A function's id is
-    # kept by its code and its place among this call's, so a lambda made
-    # anew each frame keeps one id.
+    # kept by its code and its place among this hook's, so a lambda made
+    # anew each frame keeps one id. One with no code, a partial or a
+    # callable object, is kept by its place alone.
     _FIRST_FN = 0xF000_0000
 
     def _state(self) -> dict:
@@ -1363,7 +1364,7 @@ class Page:
         if isinstance(run, int):
             return run
         st = self._state()
-        code = getattr(getattr(run, "__func__", run), "__code__", run)
+        code = getattr(getattr(run, "__func__", run), "__code__", None)
         where = st["where"]
         nth = st["seen"].get((where, code), 0)
         st["seen"][(where, code)] = nth + 1
