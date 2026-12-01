@@ -34,12 +34,14 @@ these calls.
                                    picks end; jobs get SIGTERM
 ```
 
-- **`start`**: the page has opened. A page pushed from another starts at
-  once, in the push. The first page starts when the loop does, and hears
-  `opened` right after if the app was started with files.
+- **`start`**: the page has opened. A page pushed from another starts
+  once the call that pushed it returns. The first page starts when the
+  loop does, and hears `opened` right after if the app was started with
+  files.
 - **`covered`**: Help, the menu, a dialog or the busy card has come over
-  the top page. Keys, releases too, go there until it closes. It comes
-  once per cover. When the cover closes there is no call: the page is
+  the top page: right after the call that asked for a dialog returns,
+  and when the busy card shows, 0.3 s after `cx.busy`. Keys, releases
+  too, go there until it closes. It comes once per cover. When the cover closes there is no call: the page is
   drawn again, and a dialog's answer comes to `answer`.
 - **`uncovered`**: the page above this one closed and this one is on
   top again. The page above heard `stop` first. A push makes no call on

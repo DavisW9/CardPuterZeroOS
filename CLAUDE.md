@@ -47,9 +47,10 @@ are in `docs/hardware-facts.md`.
   Bluetooth audio devices when the adapter powers on.
 - `crates/gh0st-app`: the app SDK, SDK v1. Pages, OS bars, soft keys,
   lists, jobs, a sim backend and a test driver. It keeps its own version,
-  apart from the OS (`CHANGELOG.md`), and promises every public item
-  (`tests/surface.rs`). A third-party app depends on it alone; ours also
-  use `gh0st-ui` and `gh0st-core` for what it doesn't promise. The guide
+  apart from the OS (`CHANGELOG.md`), and promises every public item;
+  `tests/surface.rs` names the `gfx`, `rt` and `dbus` ones. A
+  third-party app depends on it alone; ours also use `gh0st-ui` and
+  `gh0st-core` for what it doesn't promise. The guide
   is `docs/sdk.md`, which is also the crate's rustdoc, so its examples
   compile in `cargo test`.
 - `crates/gh0st-settings`: Settings, an SDK app with its own binary. The page

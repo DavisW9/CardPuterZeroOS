@@ -1719,8 +1719,9 @@ promise covers every public item: the crate root, `prelude`, every
 module, and in `gfx`, `rt` and `dbus` each item they name (`gfx` is
 not all of `gh0st-ui`, the crate underneath). It covers what a page
 sees too: the bars, chips, dialogs, lists and key meanings `design.md`
-sets. `tests/surface.rs` names every item, so taking one away breaks
-the build.
+sets. `tests/surface.rs` names each item of `gfx`, `rt` and `dbus`, and
+the foreign types the SDK's signatures hand back, so taking one away
+breaks the build.
 
 To add without breaking:
 
@@ -1742,8 +1743,9 @@ SDK v1 speaks shell link 5 (`apps.md`, Shell link) and names its major in
 its `hello`, as `sdk=1`. A newer shell keeps speaking to it as SDK v1
 expects: one table in the OS maps each major to the link it gets. Say it
 in the `.desktop` file too, `X-Gh0st-SDK=1`: the shell then knows before
-the app starts, and a Gh0st OS older than the SDK an app needs says so
-instead of opening it. On stock firmware, with no shell, the SDK draws
+the app starts, and a Gh0st OS that knows the key but not the major
+says it needs a newer one instead of opening the app. A Gh0st OS from
+before the key ignores it. On stock firmware, with no shell, the SDK draws
 its own bars.
 
 ## Rules

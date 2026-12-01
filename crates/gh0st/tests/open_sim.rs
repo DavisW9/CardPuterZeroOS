@@ -459,7 +459,8 @@ fn an_app_on_a_newer_sdk_does_not_open_and_one_on_v1_does() {
     );
     assert!(!shell.contains("started Alpha"), "{shell}");
     assert!(!log.contains("a argv"), "{log}");
-    in_order(&log, &["b argv", "b got hello 5 bar pointer home keys"]);
+    // `bar` and `pointer` follow the display; the rest is fixed.
+    in_order(&log, &["b argv", "b got hello 5", "home keys"]);
 }
 
 #[test]
