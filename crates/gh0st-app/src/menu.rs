@@ -509,6 +509,15 @@ impl Sheet {
         }
     }
 
+    /// What Help says key `keys` does.
+    #[cfg(test)]
+    pub fn says(&self, keys: &str) -> Option<&str> {
+        self.lines.iter().find_map(|e| match e {
+            Entry::Key { keys: k, label, .. } if k == keys => Some(label.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn key(&mut self, k: &RawKey) -> SheetOut {
         if k.state == State::Release {
             return SheetOut::Nothing;

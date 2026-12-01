@@ -1641,10 +1641,13 @@ impl Runtime {
         } else if bars.corner && bars.menu {
             under.push(("8".into(), "Menu".into()));
         }
-        let back = if i == 0 && self.s.closable {
-            "Back; hold to close"
-        } else {
-            "Back"
+        // A page that opens the menu on an Esc tap says so, not "Back".
+        let esc_menu = i == 0 && self.stack.first().is_some_and(|p| p.esc_menu());
+        let back = match (esc_menu, i == 0 && self.s.closable) {
+            (true, true) => "Menu; hold to close",
+            (true, false) => "Menu",
+            (false, true) => "Back; hold to close",
+            (false, false) => "Back",
         };
         let keys = vec![
             ("Esc".into(), back.into()),
@@ -2789,6 +2792,18 @@ mod tests {
                     cx.redraw();
                 }
             }
+        }
+
+        #[test]
+        fn help_says_what_an_esc_tap_does_on_the_page() {
+            let rt =
+                crate::runtime::Runtime::new(Box::new(Menuer { hold: false }), None, (320, 170));
+            assert_eq!(rt.help(0, None).says("Esc"), Some("Menu; hold to close"));
+            let page = Forgetter {
+                log: Log::default(),
+            };
+            let rt = crate::runtime::Runtime::new(Box::new(page), None, (320, 170));
+            assert_eq!(rt.help(0, None).says("Esc"), Some("Back; hold to close"));
         }
 
         #[test]
