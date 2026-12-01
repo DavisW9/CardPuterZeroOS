@@ -239,6 +239,21 @@ fn a_click_on_a_tile_opens_it_and_the_wheel_moves_down_a_row() {
 }
 
 #[test]
+fn a_click_on_a_side_card_of_the_row_opens_it_though_the_row_centres_it() {
+    let s = Sim::with("rowclick", "\"home_layout\": \"row\", ");
+    for i in 0..4 {
+        s.app(&format!("a{i}"), &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let w = theme().m.width;
+    let (log, _) = s.run(&format!("wait 600\nclick {} 85\nwait 800\n", w - 50));
+    assert!(log.contains("a1 argv"), "{log}");
+    assert!(
+        !log.contains("a0 argv") && !log.contains("a2 argv"),
+        "{log}"
+    );
+}
+
+#[test]
 fn a_linked_app_hears_what_lands_on_its_page_and_its_icon_goes_home() {
     let s = Sim::new("fwd");
     s.app(

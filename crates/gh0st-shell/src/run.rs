@@ -4917,7 +4917,11 @@ impl Shell {
                     && !self.app_front()
                     && self.home_menu.is_none()
                     && self.power.is_none();
-                if home && self.home.item_at(x, y) == Some(i) && self.home.index() == i {
+                // The row centres the tile a press selects, so the release
+                // lands on another: there the press alone says which.
+                let row = self.home.layout() == Layout::Row;
+                let on = row || self.home.item_at(x, y) == Some(i);
+                if home && on && self.home.index() == i {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
