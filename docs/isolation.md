@@ -12,6 +12,7 @@ builds its command; the shell runs it from `launch`.
 |---|---|---|
 | User | UID 1000, its groups and devices | the same |
 | Other processes | only its own: it can't trace, signal or read another app | all of UID 1000 |
+| Input | one keyboard of its own, which the shell types into only while the app is in front; no other input device | every input device |
 | Home | read-write, but start files, `~/bin`, `~/.local/bin`, user units, D-Bus, PipeWire and WirePlumber config, and our other apps' data are read-only | read-write |
 | Secrets | `~/.ssh`, `~/.gnupg` and the keyring's vault folder are empty; `~/.bash_history` can't be read | readable |
 | Runtime folder | only the session bus, PipeWire and pulse sockets | everything, systemd's private socket too |
@@ -240,10 +241,16 @@ needs the `gh0st-base` of its own build.
   answer it as they answer any program of the device user.
 - The kernel has no Landlock and no Yama, so nothing narrows an app outside
   a sandbox.
-- A sandbox shows `/dev` as it is, so every app reads every input device:
-  the keyboard, which stock apps read raw, and any mouse or touchscreen. A
-  device plugged in later shows up there too. SDK apps read no mouse: the
-  shell forwards what lands on their page. An app must not grab one.
+- A sandboxed stock app reads no mouse, touchscreen or gamepad of its own:
+  its /dev/input holds its keyboard alone. An app that needs one runs with
+  Isolation off. SDK apps get the mouse from the shell (`docs/apps.md`).
+- An app outside a sandbox reads every input device. A stock one there
+  reads the device's keyboard itself, so while it is in front the shell
+  lets go of it, and a program outside a sandbox could read those keys
+  too. Every other app, and the shell's own screens, hold it.
+- An app the shell pauses is stopped as a process group. One that left its
+  group (`setsid`) runs on behind; in a sandbox it still sees its own
+  keyboard only, which the shell no longer types into.
 - While Files is in root mode, any program of the device user outside a
   sandbox could drive it: root mode is as strong as sudo, behind the same
   password, and ends when Files goes behind.

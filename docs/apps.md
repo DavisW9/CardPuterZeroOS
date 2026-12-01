@@ -102,17 +102,30 @@ An entry without a field code opens no files.
   | Variable | Value |
   |---|---|
   | `LV_LINUX_FBDEV_DEVICE`, `APPLAUNCH_LINUX_FBDEV_DEVICE` | The panel, usually `/dev/fb_lcd` |
-  | `LV_LINUX_KEYBOARD_DEVICE`, `APPLAUNCH_LINUX_KEYBOARD_DEVICE` | The keyboard's evdev node |
+  | `LV_LINUX_KEYBOARD_DEVICE`, `APPLAUNCH_LINUX_KEYBOARD_DEVICE` | The keyboard's evdev node. In a sandbox that path is the app's own keyboard (Keys) |
   | `APPLAUNCH_LINUX_KEYBOARD_MAP` | The symbol-layer map file |
   | `GH0ST_SYSPLAUSE` | `1` when a terminal should wait for a key after its command exits |
   | `CAMERA_APP_KEYBOARD_GRAB` | `false`: the stock camera grabs the keyboard otherwise |
   | `GH0ST_SHELL_FD` | The app's end of the shell link (Shell link) |
   | `PULSE_PROP` | `gh0st.app=<desktop file stem>`, which names the app's sound streams |
 
-- The shell never grabs the keyboard while the app is in front. The app reads
-  it directly. An app must not grab it either, or Fn+K, ESC held, the volume
-  keys and the screen timeout stop working. The shell takes the keyboard only
-  once the app has left the front: paused, dark or locked (see Pausing).
+- **Keys.** No app reads the keys typed into another, or types into one:
+  - An app on the link that answers `hello` with `keys` (every SDK app)
+    reads no keyboard. The shell sends it each key as `key`.
+  - A sandboxed app sees one input device: a keyboard of its own, at the
+    device keyboard's paths (`/dev/input/by-path/platform-3f804000.i2c-event`,
+    `/dev/input/cardputer-zero-internal`). Root's helper makes it at the
+    app's start (`gh0st-helper app-keyboard`, uinput), and the shell types
+    into it only while the app is in front. As the app leaves the front, the
+    keys held go up in it.
+  - While either kind is in front, the shell holds the device's keyboard
+    (`EVIOCGRAB`), so no other program reads it. It reads every key there
+    itself, for Fn+K, Esc held, the volume keys and the screen timeout.
+  - Only a stock app outside a sandbox (Isolation off, or one that runs as
+    root) reads the device's keyboard itself: the shell lets go of it then.
+    That app must not grab it, or those keys stop working.
+  - The shell holds the keyboard too once the app has left the front:
+    paused, dark or locked (see Pausing).
 - While an app is in front, the shell draws over it only for a strip in
   the top bar's place (Esc or Tab held, or the battery about to run out)
   and for toasts. A
@@ -163,7 +176,9 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
   while it is in front, and `mouse` from the app. Its `menu` and `back`
   kinds and a press's `touch` came later in version 5: an app from before
   drops a kind it doesn't know and reads past the extra field. So did
-  `close-hint`, which a shell from before ignores.
+  `close-hint`, which a shell from before ignores, and `keys`: an app
+  whose `hello` lacks it reads the keyboard as before, and a shell from
+  before never offers it.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -171,7 +186,7 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `5` | The app speaks the link, at that version. Without it the shell treats the app as stock |
+| `hello` `5` [`keys`] | The app speaks the link, at that version. Without it the shell treats the app as stock. `keys`: it reads no keyboard and takes the shell's `key` messages, if the shell offered them |
 | `bar` `1` icon title context status tone tabs front [back] | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. `back` is `1` on a page with a step to go back: the bar then leads with a back arrow in the icon's place, and a press on it or on the title comes as `pointer back`. Left out, it is `0`. The shell lays the bar over rows 0 to 17 while the app is in front |
 | `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
@@ -193,7 +208,8 @@ Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `5` [`bar`] [`pointer`] [`home`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home` |
+| `hello` `5` [`bar`] [`pointer`] [`home`] [`keys`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home`. `keys`: the shell types into the app, if its `hello` says `keys` too |
+| `key` code value | A key of the device's keyboard, as evdev gives it: 1 down, 0 up, 2 a repeat. Only to an app that answered `keys`, while it is in front |
 | `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down), `cancel`, `menu` (the right button: the page's menu, on what is under it) or `back` (the middle or a side button: tap Esc). A press from a touchscreen ends in `touch`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |

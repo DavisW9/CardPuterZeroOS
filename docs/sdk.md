@@ -1683,6 +1683,8 @@ A mockup that draws its own bars hands a page's body a `Ui` with
   a job or a timer.
 - Open no network connection at start. Wait until the user asks for something
   that needs one.
-- Never grab the keyboard (`EVIOCGRAB`). The OS reads it too, for Esc, the
-  global keys and the screen timeout.
+- Never grab the keyboard (`EVIOCGRAB`). Under the shell the app reads no
+  keyboard at all: the shell types into it over the link, and no other
+  program reads those keys (`docs/apps.md`, Keys). The shell reads them
+  too, for Esc, the global keys and the screen timeout.
 - Exit quickly on SIGTERM. `stop` runs first.

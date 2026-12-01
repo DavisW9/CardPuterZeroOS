@@ -176,8 +176,11 @@ are in `docs/hardware-facts.md`.
 - **Keep the stock app contract.** `.desktop` files in
   `/usr/share/APPLaunch/applications`, cwd `/usr/share/APPLaunch`, the
   `LV_LINUX_*` and `APPLAUNCH_LINUX_*` env, ESC held 3 s sends SIGTERM to the
-  group, SIGKILL 3 s later. Never `EVIOCGRAB` while an app is in front; the
-  shell grabs only while it is in front with apps paused, dark, or locked.
+  group, SIGKILL 3 s later. No app reads another's keys: the shell types
+  into an SDK app over the link and into a sandboxed app's own keyboard, and
+  holds the device's keyboard (`EVIOCGRAB`) while one of those is in front,
+  and while it is in front itself with apps paused, dark, or locked. Only a
+  stock app outside a sandbox reads the device's keyboard, ungrabbed.
 - **Shared config.** `~/.config/cardputerzero/config.json` is read by stock
   apps too. Keep unknown keys. Our keys use a `gh0st.` prefix. Stock apps
   write it too, so keys an app must not set (`config::is_secure`: the

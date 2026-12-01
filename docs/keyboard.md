@@ -101,11 +101,13 @@ That cuts the hub: the USB-A port, Ethernet and the other USB-C.
 
 `gh0st-helper usb-hid hold` (root, through pkexec, no password) builds a
 configfs gadget with three HID functions: a boot keyboard with its lights,
-a boot mouse and consumer control. It binds the board's controller, gives
-each `/dev/hidgN` to the user who asked (mode 0600), prints `node NAME PATH`
-for each and `state WORD` as the controller's state changes, and takes the
-gadget down when its stdin closes. The app keeps that pipe, so however the
-app ends, the host sees the keyboard unplugged and lets go of every key.
+a boot mouse and consumer control. It binds the board's controller and
+sends `node NAME PATH` for each with the `/dev/hidgN` node open, over its
+stdout, a socket. The nodes stay root's (mode 0600), so no other program
+of the user, sandboxed or not, can type into the host. It prints `state
+WORD` as the controller's state changes, and takes the gadget down when its
+stdin closes. The app keeps that pipe, so however the app ends, the host
+sees the keyboard unplugged and lets go of every key.
 
 A node takes one report until the host collects it. The app keeps a queue
 per node and tries again every 4 ms, only while reports wait.
