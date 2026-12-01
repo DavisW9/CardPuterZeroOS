@@ -39,9 +39,6 @@ pub fn dpkg_status() -> PathBuf {
 /// Our apt source, from gh0st-base. The store site sits beside the repo.
 pub const SOURCES: &str = "/etc/apt/sources.list.d/gh0st.sources";
 
-/// The apt pins that keep Debian's package of a pinned app's name out.
-pub const PINS: &str = "/etc/apt/preferences.d/gh0st-store.pref";
-
 /// The store site: `$GH0ST_STORE_URL`, or the apt source's URI with
 /// `/store` in place of `/apt`. None without a Gh0st OS source.
 pub fn site() -> Option<String> {
@@ -60,11 +57,6 @@ fn site_of(sources: &str) -> Option<String> {
     let base = base.strip_suffix("/apt")?;
     base.starts_with("https://")
         .then(|| format!("{base}/store"))
-}
-
-/// [`PINS`], or `$GH0ST_STORE_PINS`.
-pub fn pins_path() -> PathBuf {
-    dir("GH0ST_STORE_PINS", PINS)
 }
 
 /// The key the catalog must be signed with, or `$GH0ST_STORE_KEYRING`.
@@ -102,17 +94,13 @@ pub fn job_path() -> PathBuf {
     run_dir().join("job")
 }
 
-/// What an app's package does that the user should know before it runs as
-/// root, and what it asks of the device. One bit each.
+/// What an app asks of the device, in M5's own permission words. One bit
+/// each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags(pub u16);
 
 impl Flags {
-    /// It has maintainer scripts: they run as root on install and remove.
-    pub const SCRIPTS: Flags = Flags(1);
-    /// It writes outside /usr/bin, its own folders and the app folder.
-    pub const PATHS: Flags = Flags(1 << 1);
-    /// It starts a system service.
+    /// It runs a background service.
     pub const SERVICE: Flags = Flags(1 << 2);
     pub const NETWORK: Flags = Flags(1 << 3);
     pub const CAMERA: Flags = Flags(1 << 4);
@@ -124,13 +112,8 @@ impl Flags {
     /// It asks for root as it runs (sudo, pkexec, a setuid file), which a
     /// sandbox can't give: it runs outside one.
     pub const ROOT: Flags = Flags(1 << 9);
-    /// An input method: its bridge reads the keys of apps the user lets
-    /// it type into (`sandbox::bridges`).
-    pub const KEYS: Flags = Flags(1 << 10);
 
-    const NAMES: [(Flags, &'static str); 11] = [
-        (Flags::SCRIPTS, "scripts"),
-        (Flags::PATHS, "paths"),
+    const NAMES: [(Flags, &'static str); 8] = [
         (Flags::SERVICE, "service"),
         (Flags::NETWORK, "network"),
         (Flags::CAMERA, "camera"),
@@ -139,24 +122,14 @@ impl Flags {
         (Flags::DISPLAY, "display"),
         (Flags::IMU, "imu"),
         (Flags::ROOT, "root"),
-        (Flags::KEYS, "keys"),
     ];
 
     pub fn has(self, f: Flags) -> bool {
         self.0 & f.0 == f.0
     }
 
-    /// Flags that ask for a confirmation before install.
-    pub fn risky(self) -> bool {
-        self.has(Flags::SCRIPTS)
-            || self.has(Flags::PATHS)
-            || self.has(Flags::SERVICE)
-            || self.has(Flags::ROOT)
-            || self.has(Flags::KEYS)
-    }
-
-    /// `scripts,network`. Unknown words are skipped, so an older device
-    /// reads a newer catalog.
+    /// `service,network`. Unknown words are skipped, so an older catalog's
+    /// words and a newer one's read alike.
     pub fn parse(s: &str) -> Flags {
         let mut f = 0;
         for w in s.split(',') {
@@ -203,14 +176,6 @@ pub struct App {
     pub share: String,
     /// The stem of the `.desktop` file it installs, to open it.
     pub desktop: String,
-    /// Debian has a package of the same name. While the app is installed,
-    /// the engine pins Debian's out, so an upgrade never swaps one for the
-    /// other. An `app-pin` line: an engine without pins skips it.
-    pub pin: bool,
-    /// Packages the engine installs with the app: what it runs or imports
-    /// without asking for them (docs/store.md, Extras). The line's last
-    /// field, which an engine before them never reads.
-    pub extras: Vec<String>,
 }
 
 /// A file that comes with the catalog, pinned by it.
@@ -258,12 +223,8 @@ impl Catalog {
                 "expires" => c.expires = rest.trim().parse().map_err(|_| bad(n, "expires"))?,
                 "about" => c.about = pinned(rest).ok_or_else(|| bad(n, "about"))?,
                 "icons" => c.icons = pinned(rest).ok_or_else(|| bad(n, "icons"))?,
-                "app" => c.apps.push(app(rest).ok_or_else(|| bad(n, "app"))?),
-                "app-pin" => c.apps.push(
-                    app(rest)
-                        .map(|a| App { pin: true, ..a })
-                        .ok_or_else(|| bad(n, "app-pin"))?,
-                ),
+                // An older catalog's `app-pin` is an app like any other.
+                "app" | "app-pin" => c.apps.push(app(rest).ok_or_else(|| bad(n, key))?),
                 _ => {}
             }
         }
@@ -341,11 +302,8 @@ impl Catalog {
                 &a.share,
                 &a.desktop,
             ];
-            let mut f: Vec<String> = f.iter().map(|x| clean(x)).collect();
-            if !a.extras.is_empty() {
-                f.push(clean(&a.extras.join(",")));
-            }
-            s.push_str(if a.pin { "app-pin\t" } else { "app\t" });
+            let f: Vec<String> = f.iter().map(|x| clean(x)).collect();
+            s.push_str("app\t");
             s.push_str(&f.join("\t"));
             s.push('\n');
         }
@@ -364,6 +322,7 @@ fn pinned(rest: &str) -> Option<Pinned> {
     Some(Pinned { sha256, size })
 }
 
+/// An app line's fields. An older catalog's 15th, the extras, is ignored.
 fn app(rest: &str) -> Option<App> {
     let f: Vec<&str> = rest.split('\t').collect();
     if f.len() < 13 || !is_package(f[0]) || !is_sha256(f[3]) {
@@ -385,34 +344,7 @@ fn app(rest: &str) -> Option<App> {
         cn_url: s(11),
         share: s(12),
         desktop: f.get(13).map_or(String::new(), |d| d.to_string()),
-        pin: false,
-        extras: match f.get(14) {
-            Some(e) if !e.is_empty() => {
-                let v: Vec<String> = e.split(',').map(String::from).collect();
-                if !v.iter().all(|p| is_package(p)) {
-                    return None;
-                }
-                v
-            }
-            _ => Vec::new(),
-        },
     })
-}
-
-/// The pin file for these packages: Debian's package of each name never
-/// installs. Empty for none.
-pub fn pins_text(packages: &[&str]) -> String {
-    let mut out = String::new();
-    for p in packages.iter().filter(|p| is_package(p)) {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(&format!(
-            "Explanation: {p} is a Store app; Debian's {p} is another program.\n\
-             Package: {p}\nPin: release o=Debian\nPin-Priority: -1\n"
-        ));
-    }
-    out
 }
 
 /// One field of a tab-separated line: no tab, no newline.
@@ -972,8 +904,6 @@ mod tests {
                     cn_url: "https://oss.example/acidzero_0.2.0_arm64.deb".into(),
                     share: "ACID".into(),
                     desktop: "acidzero".into(),
-                    pin: false,
-                    extras: Vec::new(),
                 },
                 App {
                     package: "zsnake".into(),
@@ -994,58 +924,32 @@ mod tests {
         let c = sample();
         let back = Catalog::parse(&c.text()).unwrap();
         assert_eq!(back.apps[0].summary, "Acid bass synth with a sequencer");
-        assert_eq!(back.apps[1].flags.text(), "scripts,network");
-        assert!(back.apps[1].flags.risky());
-        assert!(!back.apps[0].flags.risky());
+        assert_eq!(
+            back.apps[1].flags.text(),
+            "network",
+            "old and new words skipped"
+        );
         assert_eq!(back.date, c.date);
         assert_eq!(back.icons, c.icons);
         assert_eq!(back.categories(), ["Creative & Office", "Games"]);
     }
 
     #[test]
-    fn extras_are_the_last_field_and_a_line_without_them_reads_as_before() {
-        let mut c = sample();
-        c.apps[1].extras = vec!["gpg".into(), "zstd".into()];
-        let t = c.text();
+    fn an_old_catalogs_pins_and_extras_read_as_plain_apps() {
+        let t = sample().text();
         let line = t.lines().find(|l| l.starts_with("app\tzsnake\t")).unwrap();
-        assert!(line.ends_with("\tgpg,zstd"));
-        assert_eq!(line.split('\t').count(), 16);
-        let back = Catalog::parse(&t).unwrap();
-        assert_eq!(back.apps[1].extras, ["gpg", "zstd"]);
-        assert!(back.apps[0].extras.is_empty());
-        // An engine before extras reads the first 14 fields; this one reads
-        // an old line as having none.
-        let acid = t
-            .lines()
-            .find(|l| l.starts_with("app\tacidzero\t"))
-            .unwrap();
-        assert_eq!(acid.split('\t').count(), 15);
-        let bad = t.replace("gpg,zstd", "gpg,Not A Name");
-        assert!(Catalog::parse(&bad).is_err(), "a bad extra spoils the line");
-    }
-
-    #[test]
-    fn a_pinned_app_reads_back_and_an_old_engine_skips_it() {
-        let mut c = sample();
-        c.apps[1].pin = true;
-        let t = c.text();
-        assert!(t.contains("\napp-pin\tzsnake\t"));
-        assert!(Catalog::parse(&t).unwrap().apps[1].pin);
-        // What an engine without pins does with the line: skips it.
-        let old: Vec<&str> = t.lines().filter(|l| !l.starts_with("app-pin\t")).collect();
-        assert_eq!(Catalog::parse(&old.join("\n")).unwrap().apps.len(), 1);
-    }
-
-    #[test]
-    fn pins_keep_debians_package_of_the_name_out() {
-        assert_eq!(pins_text(&[]), "");
-        let t = pins_text(&["loki", "Bad Name"]);
-        assert!(t.contains("Package: loki\nPin: release o=Debian\nPin-Priority: -1\n"));
-        assert!(!t.contains("Bad"));
         assert_eq!(
-            pins_text(&["a1", "b2"]).matches("Pin-Priority: -1").count(),
-            2
+            line.split('\t').count(),
+            15,
+            "app and 14 fields, as released engines read"
         );
+        let old = t.replace(
+            &format!("{line}\n"),
+            &format!("app-pin\t{}\tgpg,Not A Name\n", &line[4..]),
+        );
+        let back = Catalog::parse(&old).unwrap();
+        assert_eq!(back.apps.len(), 2);
+        assert_eq!(back.apps, Catalog::parse(&t).unwrap().apps);
     }
 
     #[test]
@@ -1135,16 +1039,14 @@ mod tests {
         let about = include_str!("../../../os/store/testdata/about");
         assert_eq!(c.about.size, about.len() as u64);
         let names: Vec<&str> = c.apps.iter().map(|a| a.package.as_str()).collect();
-        assert_eq!(names, ["acidzero", "rootsetup"]);
+        assert_eq!(names, ["acidzero", "needsfoo", "netclock"]);
         let acid = c.find("acidzero").unwrap();
         assert_eq!(acid.summary, "Acid bass synth with a sequencer");
         assert!(acid.cn_url.starts_with("https://") && acid.desktop == "acidzero");
-        assert!(!acid.flags.risky() && acid.flags.has(Flags::HARDWARE));
-        assert_eq!(acid.extras, ["alsa-utils", "zstd"]);
-        let root = c.find("rootsetup").unwrap();
-        assert!(root.flags.has(Flags::SCRIPTS) && root.flags.has(Flags::SERVICE));
-        assert!(root.cn_url.is_empty() && root.desktop.is_empty());
-        assert!(root.extras.is_empty());
+        assert_eq!(acid.flags.text(), "hardware");
+        let clock = c.find("netclock").unwrap();
+        assert_eq!(clock.flags.text(), "service,network");
+        assert!(clock.cn_url.is_empty() && clock.desktop.is_empty());
         let a = About::find(about, "acidzero").unwrap();
         assert_eq!(
             a.description,

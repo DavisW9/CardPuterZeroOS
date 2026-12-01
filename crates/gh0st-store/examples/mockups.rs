@@ -16,7 +16,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 /// Entries from M5's catalog: package, title, category, version, size,
-/// author, flags, summary. Some flags are made up, to show each look.
+/// author, M5's permission words, summary.
 type CatalogRow = (
     &'static str,
     &'static str,
@@ -46,7 +46,7 @@ const APPS: &[CatalogRow] = &[
         "0.4.0",
         24_292,
         "JackyC",
-        "service,root,network",
+        "service,network",
         "Network files transfer tool from smartphones and PCs",
     ),
     (
@@ -86,7 +86,7 @@ const APPS: &[CatalogRow] = &[
         "1.1.1",
         17_348,
         "InstantComet",
-        "scripts,service,paths,keys",
+        "service",
         "Longer battery life: USB autosuspend, screen-off idle, low-battery shutdown",
     ),
     (
@@ -168,13 +168,11 @@ const ABOUT: &[(&str, &str)] = &[
     ),
 ];
 
-/// What dpkg has: two apps current, one behind the catalog, and python3,
-/// one of Airfiles' extras.
+/// What dpkg has: two apps current, one behind the catalog.
 const INSTALLED: &[(&str, &str)] = &[
     ("acidzero", "0.1.0"),
     ("czmail", "0.3.4"),
     ("frotz-zero", "0.7.0-1"),
-    ("python3", "3.13.5-1"),
 ];
 
 fn sha(c: u8) -> String {
@@ -200,9 +198,6 @@ fn catalog() -> Catalog {
             cn_url: String::new(),
             share: String::new(),
             desktop: p.into(),
-            pin: false,
-            // What the Store installs with it: one the device has, one it lacks.
-            extras: if p == "airfiles" { vec!["python3".into(), "zstd".into()] } else { Vec::new() },
         })
         .collect();
     Catalog {
@@ -357,18 +352,6 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
             fixture: c,
             progress: None,
             keys: "c\nc\nenter\nwait\nx\nenter",
-        },
-        Scene {
-            name: "09-confirm",
-            fixture: c,
-            progress: None,
-            keys: "c\nc\nenter\nwait\nx\nenter\nwait\nenter",
-        },
-        Scene {
-            name: "18-root-question",
-            fixture: c,
-            progress: None,
-            keys: "c\nc\nenter\nwait\nx\nenter\nwait\nenter\nwait\nenter",
         },
         Scene {
             name: "10-installing",

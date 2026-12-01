@@ -314,9 +314,8 @@ case ${1:-} in
         "$OS/repo/publish.sh" "${2:?suite: stable or edge}" /out/pages/apt "$WORK/repo-ours" "$WORK/repo-vendor" ;;
     resign) "$OS/repo/publish.sh" edge /out/pages/apt ;;
     store)
-        # After publish or resign: it reads our apt indexes beside it.
         STORE_PREV=${STORE_PREV:-${REPO_PREV:+${REPO_PREV%/apt}/store}} \
-            python3 "$OS/store/mirror.py" /out/pages/store --apt /out/pages/apt \
+            python3 "$OS/store/mirror.py" /out/pages/store \
             --keyring "${STORE_KEYRING:-$OS/repo/gh0st-archive-keyring.pgp}" \
             ${STORE_ONLY:+--only "$STORE_ONLY"} ;;
     shell) exec bash ;;

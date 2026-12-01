@@ -52,75 +52,35 @@ Store app: reads those files and watches them with inotify
   two names, that opens the Store, or removes it when none are left. The
   same news keeps its time, so a dismissed notice stays dismissed.
 - **apt installs.** `apt-get install ./app.deb` resolves dependencies from
-  our sources, with the app's extras. A deb is deleted once installed.
+  our sources. A deb is deleted once installed.
 
-### Extras
+### Every app M5 lists
 
-Apps are written on stock Raspberry Pi OS, where most tools and Python
-modules are already there, so many use some without asking for them:
-`amixer`, `zstd`, `gpg`, `numpy`, `picamera2`. Here they would fail at the
-first call. The catalog names, for each app, the packages to install with
-it: its extras.
+The Store lists every app in M5's catalog. CI leaves out only an entry it
+can't read: see Left out, below. It does not judge what an app does.
 
-- **CI finds them.** The scan that reads code for the `root` mark also
-  notes each tool a shell runs (at the start of a command, after a pipe,
-  in `$(...)`) and each Python import or command, in the app's own code
-  and maintainer scripts. A tool or module counts only when it is in the
-  mirror's `TOOLS` or `MODULES`, which name its Debian package: a deb's
-  text never names a package to install. Libraries the app carries don't
-  count, nor do modules it ships: a folder with a `.dist-info` beside it,
-  or `vendor/`, `site-packages/` and the like.
-- **apt decides.** In the install check's private root, each candidate the
-  app's own dependencies don't bring must install with the app, and add at
-  most `EXTRA_CAP` (10 MB). `BIG_OK` lets numpy and the camera modules past
-  it. Then all of them together, or none. `EXTRAS_FIX` holds what a person
-  reviewed, by app: one to add, one to drop. `extras.tsv` lists each
-  candidate, what came of it, and the file and line that use it.
-- **The engine installs them best effort.** They go in the app's own apt
-  run. When they would stop it, the app installs without them. apt marks
-  the ones that run put in as automatic, so once no app needs them they
-  show in Updates' Remove unused (docs/updates.md); a package that was
-  already there stays as it was. An installed app's extras are never
-  unused.
-  An installed app whose line gains extras gets them with the next
-  updates the user starts, never from the daily refresh.
-- **The app's page says so:** "Also installs zstd, which it uses", for
-  the ones the device lacks.
-
-The image ships the small ones every app may reach for (`gpg`,
-`alsa-utils`, `zstd`, `xz-utils`, `bzip2`; docs/image-build.md), so
-extras are mostly Python modules.
+- **An app whose dependencies can't be met is listed.** Its install fails
+  with apt's own reason, and nothing changes.
+- **A name is only a name.** An app named like a Debian package, such as
+  `loki`, is listed as a plain app. Debian's package of that name may
+  replace it at an upgrade, when Debian's version is newer. A Debian
+  package installed under an app's name shows in the Store as that app,
+  Installed, and the Store can update or remove it.
+- **An app may use tools it doesn't ask for.** Apps are written on stock
+  Raspberry Pi OS, which has more installed. The image ships the small
+  ones apps reach for (`gpg`, `alsa-utils`, `zstd`, `xz-utils`, `bzip2`;
+  docs/image-build.md). Anything else the user installs from a terminal.
 
 ### What the signature does not do
 
 It proves the catalog is what M5 published, unchanged on the way. It does
 not vet an app. M5 merges version updates without review, and a package's
-maintainer scripts run as root. CI flags what it can see, and the detail
-page says it:
+maintainer scripts run as root at install. Every app then runs in its own
+sandbox (`isolation.md`).
 
-| Flag | Seen how | Shown as |
-|---|---|---|
-| `scripts` | the deb has `preinst`, `postinst`, `prerm` or `postrm` | Setup runs as root |
-| `paths` | a file where root reads, loads or runs it: `/etc` past the app's own config (`/etc/<pkg>/`, `/etc/<pkg>.conf`, `/etc/default/<pkg>`, unless the name is a system one such as `sudoers.d`), udev rules, sysctl, modprobe, binfmt, polkit, PAM, NSS, D-Bus system services, kernel modules, firmware, apt methods, `/usr/local`, `sbin`, Python `.pth` files, NetworkManager, `/boot`, tmpfiles that reach past the app's own folders, or a setuid file | System files |
-| `service` | M5's `background_service`, or a systemd unit in the deb | Service |
-| `root` | a setuid file, or `sudo`, `pkexec` or `doas` as a command in a program or script: the app asks for root as it runs, so it runs outside its sandbox (`isolation.md`) | Runs as root, outside its sandbox |
-| `keys` | code that writes `LD_PRELOAD` into a drop-in for `APPLaunch.service`: an input method, whose bridge reads the keys of apps the user allows (`isolation.md`) | Reads the keys of apps you allow |
-| `network`, `camera`, `microphone`, `hardware`, `display`, `imu` | M5's permissions | Uses network, camera |
-
-dpkg never lets a package overwrite another's files, so a file elsewhere
-is only data. A deb checked under an older rule is checked again. Installing an app with any of the first four asks first, and
-names them.
-An update doesn't ask, but for root: an app marked `root` asks once more,
-"RaspyJack needs root": allow it without the password, as on stock
-firmware, or have its sudo ask each time. The Store asks at install, and at
-the update that first marks an app; it remembers each app it asked
-(`gh0st.store.root_asked`). Allowed, it runs `gh0st-helper root-grant`
-once the install ends well. Removing an app drops its grant
-(`isolation.md`, Root apps).
-CI leaves out an app whose dependencies our sources don't have, or whose
-name clashes with Debian's. A dry run of CI listed 168 of 179: ten
-need Pi camera tools or M5's launcher, and `loki` is a Debian package's
-name. About 80 of the 168 ask before install.
+The flags are M5's own permission words, as its registry gives them:
+`service` (its `background_service`), `network`, `camera`, `microphone`,
+`hardware`, `display` and `imu`. The app's page shows them.
 
 ## The mirror in CI
 
@@ -136,20 +96,16 @@ registry as untrusted:
   `raw.githubusercontent.com/CardputerZero/` for art. Redirects to HTTP are
   refused.
 - **Debs.** Each new deb downloads once, is checked against the registry's
-  size and SHA-256, and only then does `dpkg-deb` list it. Code is read
-  from the stream for the `root` mark, never written to disk. The facts
-  carry over in `checked.tsv`, by SHA-256. Package, version and
-  architecture come from the deb's control file.
-- **Left out**, with the reason in `dropped.tsv`: a package named like one
-  of Debian's (unless `PINNED`) or ours, one whose `Provides`, `Replaces`, `Conflicts` or
-  `Breaks` names one, one with a `Depends` group nothing in trixie or
-  our repo offers, and one apt wouldn't install.
-- **Install check.** apt runs in a private root set up as a stable device
-  sees it: `debian.sources`, our stable suite, our pins and deny pins, and
-  the release image's packages installed (`packages.lock`). Each app's
-  control fields go into an empty deb, and `apt-get -s install` must
-  succeed. Versions and every dependency's dependencies count. The reason
-  apt gives goes to `dropped.tsv`.
+  size and SHA-256, and only then does `dpkg-deb` read it. It reads the
+  package, version and architecture from the control file, and the
+  `.desktop` file's name from the file list. Nothing is extracted. The
+  facts carry over in `checked.tsv`, by SHA-256. The catalog takes the
+  deb's version, since the engine insists the two match.
+- **Left out**, with the reason in `dropped.tsv`: an entry without a valid
+  package name, SHA-256, size or deb URL, a package listed twice, a deb
+  that doesn't match or can't be read, and one whose package differs from
+  the registry's, whose architecture isn't `arm64` or `all`, or whose
+  version isn't one.
 - **Text.** Control characters go, fields are capped, markdown becomes
   plain paragraphs. A field in Chinese or Japanese is taken from M5's `en`
   locale when there is one.
@@ -197,20 +153,15 @@ date 1763870000
 expires 1766462000
 about <sha256> <bytes>
 icons <sha256> <bytes>
-app	<package>	<version>	<size>	<sha256>	<category>	<flags>	<title>	<summary>	<author>	<licence>	<url>	<cn-url>	<share>	<desktop>	[<extras>]
-app-pin	<the same fields>
+app	<package>	<version>	<size>	<sha256>	<category>	<flags>	<title>	<summary>	<author>	<licence>	<url>	<cn-url>	<share>	<desktop>
 ```
 
-`app-pin` is an app named like a Debian package, listed by name in the
-mirror's `PINNED`. Each is a different program from Debian's. An engine
-that doesn't know the line kind skips it, so it never offers one it can't
-pin.
-
-`app` fields are tab-separated. `flags` is a comma list from the table
-above, or `-`. `desktop` is the stem of the `.desktop` file the deb
-installs, so Enter can open the app. `extras` is a comma list of
-packages, there only when the app has some; an engine before them reads
-the first fields and stops. `gh0st_core::store` reads and writes it.
+`app` fields are tab-separated, always all 14: released engines need at
+least 13. `flags` is a comma list of M5's words, or `-`; a word this
+build doesn't know is skipped. `desktop` is the stem of the `.desktop`
+file the deb installs, so Enter can open the app. An `app-pin` line reads
+as `app`, and fields past `desktop` are ignored. `gh0st_core::store` reads
+and writes it.
 
 `about` has one app a line: the package, its description with `\n` for a
 paragraph, then `<sha256> <url>` for each screenshot, all tab-separated.
@@ -252,15 +203,7 @@ The engine reads `job` once and deletes it. The password has the helper's
   checks dependencies and space, and the real run follows. An app whose
   install would upgrade a Gh0st OS package waits: "Update Gh0st OS
   first", since Updates installs the system as a whole. Old lists are
-  fetched again when a dependency is missing. The app's extras go in the
-  same run (Extras, above). The deb is deleted after.
-- **Pins.** Before a pinned app downloads, the engine writes
-  `/etc/apt/preferences.d/gh0st-store.pref`: Debian's package of each
-  pinned app installed, and this one, at priority -1. The daily upgrade
-  then never swaps the app for Debian's package. Debian's package
-  already installed under that name is refused. The file is rewritten
-  after a remove and goes when no pinned app is left. A name it pins
-  stays while installed, though the catalog may drop it.
+  fetched again when a dependency is missing. The deb is deleted after.
 - **Remove.** Only an app the catalog lists, and only when apt's simulation
   removes nothing else.
 - `state` gains `ended`, so two runs that end alike still differ.
@@ -287,8 +230,7 @@ Installed, Update, a percent or Queued. Left and Right step to the next
 category.
 
 **An app's page.** The icon, name, author, version and size, a pill for
-Installed or Update, then pills for its flags: the risks in amber, what it
-uses in blue. Under the screen sit what it can do: Shots, the main action
+Installed or Update, then a blue pill for each of M5's permission words. Under the screen sit what it can do: Shots, the main action
 (Install, Update or Open, which Enter does too) and Delete, held. While it
 works the main chip shows the percent. One chip goes on 6, two on 5 and 7,
 three on 5, 6 and 7.
@@ -306,8 +248,9 @@ previous or next one.
 
 On an app's page the top bar names the app. The menu (8) has Find, Update
 all, Refresh, Download from (Auto, GitHub, China; `gh0st.store.mirror`) and
-Categories as. Help opens with an About section that says Gh0st doesn't
-review the apps. Auto picks China's mirror in a Chinese time zone, as M5's
+Categories as. Help opens with an About section that says the Store lists
+every app in M5's catalog, Gh0st doesn't review them, and each runs in its
+own sandbox. Auto picks China's mirror in a Chinese time zone, as M5's
 Store does, with no network call.
 
 An install runs in a system unit, so it carries on when the user leaves the
