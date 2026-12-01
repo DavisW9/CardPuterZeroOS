@@ -42,7 +42,7 @@ cargo test --workspace
 | `click 40 60` | Moves there, presses the button and lets it go |
 | `press 40 60`, `release 40 60` | Moves there, then presses or lets go: a `move` between them drags |
 | `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
-| `rclick 40 60` | The right button there: the menu, at the pointer |
+| `rclick 40 60` | The right button there: the menu, on what is under it |
 | `mclick 40 60`, `back 40 60` | The middle button, or a side button for back, there: Esc |
 | `mdown 40 60`, `mup 40 60` | The middle button down there, then up: a hold between them closes the app in front |
 | `rdown 40 60`, `rup 40 60` | The right button down there, then up: a hold between them closes a stock app |

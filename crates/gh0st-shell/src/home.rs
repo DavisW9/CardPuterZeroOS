@@ -55,17 +55,14 @@ impl MenuRow<'_> {
     }
 }
 
-/// Where home's menu lies: the context menu's box when the right button
-/// opened it at a point, each row's rect, and the keys column's width.
+/// Where home's menu lies: each row's rect, and the keys column's width.
 pub struct MenuPlace {
-    pub popup: Option<Rect>,
     pub rows: Vec<Rect>,
     keys_w: i32,
 }
 
-/// Home's menu laid out: over the body, or as a box with its top left at
-/// `at`, kept between the bars.
-pub fn menu_place(t: &Theme, rows: &[MenuRow], at: Option<(i32, i32)>) -> MenuPlace {
+/// Home's menu laid out over the body: six rows fill it exactly.
+pub fn menu_place(t: &Theme, rows: &[MenuRow]) -> MenuPlace {
     let body = widgets::body(t);
     let keys_w = rows
         .iter()
@@ -73,50 +70,22 @@ pub fn menu_place(t: &Theme, rows: &[MenuRow], at: Option<(i32, i32)>) -> MenuPl
         .max()
         .unwrap_or(0);
     let h = t.m.menu_row_h;
-    let (x, y, w, popup) = match at {
-        // Six rows fill the body exactly.
-        None => (t.m.margin, body.y, t.m.width - 2 * t.m.margin, None),
-        Some(at) => {
-            // Six rows fill the body: then the box has no room for padding.
-            let all = rows.len() as i32 * h;
-            let pad = gh0st_ui::theme::POPUP_PAD.min((body.h - all) / 2).max(0);
-            let widest = rows
-                .iter()
-                .map(|r| widgets::menu_row_w(t, &r.row(t), keys_w))
-                .max()
-                .unwrap_or(0);
-            let w = (widest + 2 * pad).max(gh0st_ui::theme::POPUP_MIN_W);
-            let r = widgets::anchored(at, w, all + 2 * pad, body);
-            (r.x + pad, r.y + pad, r.w - 2 * pad, Some(r))
-        }
-    };
+    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin);
     let rows = (0..rows.len() as i32)
-        .map(|i| Rect::new(x, y + i * h, w, h))
+        .map(|i| Rect::new(x, body.y + i * h, w, h))
         .collect();
-    MenuPlace {
-        popup,
-        rows,
-        keys_w,
-    }
+    MenuPlace { rows, keys_w }
 }
 
 /// Home's menu over the grid: its rows with their keys, and the menu chip
-/// lit. As a context menu, the grid shows around it.
-pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize, at: Option<(i32, i32)>) {
-    let place = menu_place(t, rows, at);
-    let body = widgets::body(t);
-    match place.popup {
-        None => c.clear(body, t.c.bg),
-        Some(r) => {
-            c.set_clip(body);
-            widgets::popup(c, t, r);
-        }
-    }
+/// lit.
+pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
+    let place = menu_place(t, rows);
+    c.clear(widgets::body(t), t.c.bg);
     // The chip on 8 says whose menu it is.
     for (i, (r, rr)) in rows.iter().zip(&place.rows).enumerate() {
         widgets::menu_row(c, t, *rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
     }
-    c.set_clip(c.bounds());
     widgets::action_bar(c, t, &chips(true, false));
 }
 

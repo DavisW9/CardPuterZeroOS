@@ -24,7 +24,7 @@ pub enum Kind {
     /// The press ended with no release: the device went, or lost the
     /// events that said. Nothing is clicked.
     Cancel,
-    /// The right button went down: the menu, as a desktop's context menu.
+    /// The right button went down: the menu, on what is under it.
     /// A one-shot to an app: it is no press.
     Menu,
     /// That button came up, or its device went. The shell's alone, as

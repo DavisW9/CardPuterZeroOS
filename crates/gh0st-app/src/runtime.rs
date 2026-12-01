@@ -1048,9 +1048,10 @@ impl Runtime {
         }
     }
 
-    /// The right button at `(x, y)`: the page's menu, opened there as a
-    /// context menu, on the row or tile under it. Over a dialog or the busy
-    /// card it does nothing; over the menu or Help it opens anew there.
+    /// The right button at `(x, y)`: the page's menu, as key 8 opens it,
+    /// on the row or tile under it. Over a dialog or the busy card it does
+    /// nothing; over the menu it closes it, as 8 does; over Help it opens
+    /// the menu.
     fn context_menu(&mut self, x: i32, y: i32, now: u64) {
         let busy = self.busy.as_ref().is_some_and(|b| b.shown);
         if busy || matches!(self.overlay, Overlay::Dialog { .. }) || self.drag.is_some() {
@@ -1062,16 +1063,20 @@ impl Runtime {
         if !self.top_bars().menu {
             return;
         }
-        if matches!(self.overlay, Overlay::None) {
-            // Commands act on the selection: the click picks what it is on.
-            if let Some((_, t @ (Target::Row { .. } | Target::Cell { .. }))) = self.hits.at(x, y) {
-                self.select_spot(t, now);
+        match self.overlay {
+            Overlay::Menu(_) => return self.close_overlay(),
+            Overlay::None => {
+                // Commands act on the selection: the click picks what it is on.
+                if let Some((_, t @ (Target::Row { .. } | Target::Cell { .. }))) =
+                    self.hits.at(x, y)
+                {
+                    self.select_spot(t, now);
+                }
             }
-        } else {
-            self.overlay = Overlay::None;
+            _ => self.close_overlay(),
         }
         self.sound(Sound::Select);
-        self.open_menu_at(top, Some((x, y)));
+        self.open_menu(top);
     }
 
     /// Motion with the button down goes to the page, with what was pressed
@@ -1677,16 +1682,10 @@ impl Runtime {
     }
 
     fn open_menu(&mut self, top: usize) {
-        self.open_menu_at(top, None);
-    }
-
-    /// The menu, or with `at` a context menu opened there.
-    fn open_menu_at(&mut self, top: usize, at: Option<(i32, i32)>) {
         let select = self.menu_last.filter(|l| l.0 == top).map(|l| l.1);
         let cmds = self.commands_of(top);
         let home = self.shell_home && self.link.is_some();
-        let mut m = Menu::new(top, cmds, select, self.s.closable, home);
-        m.anchor = at;
+        let m = Menu::new(top, cmds, select, self.s.closable, home);
         self.overlay = Overlay::Menu(m);
         self.dirty = true;
     }

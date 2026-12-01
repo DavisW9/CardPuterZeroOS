@@ -487,8 +487,11 @@ fn menu_rows(d: &mut Driver) -> Vec<Rect> {
 }
 
 #[test]
-fn the_right_button_opens_the_menu_where_it_is_on_what_it_is_on() {
+fn the_right_button_opens_the_menu_as_8_does_on_what_it_is_on() {
     let (mut d, _, at) = names();
+    d.keys("8");
+    let panel = menu_rows(&mut d);
+    d.keys("8");
     let row = d
         .hits()
         .iter()
@@ -499,36 +502,13 @@ fn the_right_button_opens_the_menu_where_it_is_on_what_it_is_on() {
     d.keys(&format!("rclick {x} {y}"));
     assert!(d.menu_open());
     assert_eq!(at.get(), 1, "the row under it is the one the menu acts on");
-    let rows = menu_rows(&mut d);
-    assert!(!rows.is_empty());
-    let first = rows[0];
-    assert!(
-        (x..x + 8).contains(&first.x) && (y..y + 8).contains(&first.y),
-        "its top left at the cursor: {first:?} for {x},{y}"
-    );
-    // On whatever screen GH0ST_SIZE gives.
-    let (w, h) = gh0st_app::gfx::display::sim_size();
-    let m = gh0st_app::gfx::Theme::sized(gh0st_app::gfx::theme::MINT, w, h).m;
-    assert!(
-        first.w < m.width - 2 * 6,
-        "as wide as its rows, not the screen"
-    );
+    assert_eq!(menu_rows(&mut d), panel, "key 8's menu, where 8 puts it");
     assert!(d.lint().is_empty(), "{:?}", d.lint());
-    // The middle button is Esc: it closes.
-    d.keys(&format!("mclick {x} {y}"));
+    // A second right click closes it, as 8 does.
+    d.keys(&format!("rclick {x} {y}"));
     assert!(!d.menu_open());
-    // At the foot and the right edge it opens up and to the left, on screen.
-    let (cx, cy) = (m.width - 5, m.height - m.hint_h - 6);
-    d.keys(&format!("rclick {cx} {cy}"));
-    let rows = menu_rows(&mut d);
-    let last = rows.last().copied().unwrap_or_default();
-    assert!(rows[0].x < cx && last.right() <= m.width, "{rows:?}");
-    assert!(
-        last.bottom() <= m.height - m.hint_h,
-        "above the action bar: {rows:?}"
-    );
-    // A press off it closes it; on the box's own edge, nothing happens.
-    d.click(2, 30);
+    // The middle button is Esc: it closes it too.
+    d.keys(&format!("rclick {x} {y}\nmclick {x} {y}"));
     assert!(!d.menu_open());
 }
 
@@ -555,7 +535,7 @@ fn a_finger_s_drag_steps_the_menu_and_clicks_nothing() {
 }
 
 #[test]
-fn a_menu_row_clicked_runs_and_the_keyboard_menu_keeps_its_panel() {
+fn a_menu_row_clicked_runs_from_8_or_the_right_button() {
     let (mut d, log, _) = names();
     let (x, y) = spot(&mut d, |t| t == Target::Chip(8));
     d.click(x, y);

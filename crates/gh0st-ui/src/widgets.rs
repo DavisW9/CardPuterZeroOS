@@ -1390,48 +1390,6 @@ pub fn menu_row(
     row_body(c, t, body, row, selected, dim, false);
 }
 
-/// How wide a [`menu_row`] must be to show `row` whole, with a keys
-/// column `keys_w` wide: for a context menu that is as wide as its rows.
-pub fn menu_row_w(t: &Theme, row: &Row, keys_w: i32) -> i32 {
-    let icon = if row.icon.is_some() {
-        IconSize::Small as i32 + 9
-    } else {
-        0
-    };
-    let keys = if keys_w > 0 { keys_w + 6 } else { 0 };
-    9 + icon + t.f.body_bold.measure(row.label) + 12 + trailing_w(t, &row.trailing) + 8 + keys
-}
-
-/// Where a box `w` by `h` opened at `at` goes inside `bounds`: its top
-/// left on the point, flipped to the point's other side where it would
-/// run off, then kept in. A box larger than `bounds` is cut to it.
-pub fn anchored(at: (i32, i32), w: i32, h: i32, bounds: Rect) -> Rect {
-    let (w, h) = (w.min(bounds.w).max(0), h.min(bounds.h).max(0));
-    let x = if at.0 + w <= bounds.right() {
-        at.0
-    } else {
-        at.0 - w
-    };
-    let y = if at.1 + h <= bounds.bottom() {
-        at.1
-    } else {
-        at.1 - h
-    };
-    Rect::new(
-        x.clamp(bounds.x, bounds.right() - w),
-        y.clamp(bounds.y, bounds.bottom() - h),
-        w,
-        h,
-    )
-}
-
-/// A context menu's ground: a lifted surface with a rim, as a dialog's
-/// card, over the page it opened on.
-pub fn popup(c: &mut Canvas, t: &Theme, r: Rect) {
-    lifted(c, t, r, t.m.card_r);
-    c.stroke_round_rect(r, t.m.card_r, mix(t.c.surface, t.c.accent, 120));
-}
-
 /// How a key pill is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pill {
@@ -2543,20 +2501,6 @@ mod tests {
         assert_eq!(tallest(&Theme::sized(theme::MINT, 320, 240)), panel);
     }
 
-    #[test]
-    fn a_context_menu_opens_at_the_point_and_flips_to_stay_on_screen() {
-        let b = Rect::new(0, 20, 320, 116);
-        assert_eq!(anchored((10, 30), 100, 50, b), Rect::new(10, 30, 100, 50));
-        // Too near the right and the foot: it opens left of and above it.
-        assert_eq!(
-            anchored((300, 130), 100, 50, b),
-            Rect::new(200, 80, 100, 50)
-        );
-        // Flipped, it would leave the top: kept in.
-        assert_eq!(anchored((50, 60), 100, 90, b), Rect::new(50, 20, 100, 90));
-        // Larger than the screen: cut to it.
-        assert_eq!(anchored((5, 5), 400, 300, b), b);
-    }
     use crate::color::contrast;
     use crate::theme::PALETTES;
 

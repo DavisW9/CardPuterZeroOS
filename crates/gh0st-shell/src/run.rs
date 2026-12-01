@@ -472,8 +472,6 @@ struct Shell {
     esc_armed: bool,
     /// Home's menu, open on 8: the selected row.
     home_menu: Option<usize>,
-    /// The right button opened home's menu here, as a context menu.
-    home_menu_at: Option<(i32, i32)>,
     /// Every notice shown, newest first: posted and not dismissed.
     notices: Vec<Notice>,
     /// Ids and times already seen, so only a new post toasts.
@@ -743,7 +741,6 @@ impl Shell {
             enter_armed: false,
             esc_armed: false,
             home_menu: None,
-            home_menu_at: None,
             notices: Vec::new(),
             notices_known: Vec::new(),
             dismissed: Dismissed::load(&notify::dismissed_path()),
@@ -4000,14 +3997,14 @@ impl Shell {
         let t = self.t;
         let rows = self.menu_rows();
         let view = menu_view(&rows, self.home.selected().is_some());
-        home::draw_menu(&mut self.canvas, &t, &view, sel, self.home_menu_at);
+        home::draw_menu(&mut self.canvas, &t, &view, sel);
     }
 
     /// Where home's menu lies on screen now.
     fn menu_place(&self) -> home::MenuPlace {
         let rows = self.menu_rows();
         let view = menu_view(&rows, self.home.selected().is_some());
-        home::menu_place(&self.t, &view, self.home_menu_at)
+        home::menu_place(&self.t, &view)
     }
 
     fn draw_lock(&mut self, clock: &str) {
@@ -4614,10 +4611,11 @@ impl Shell {
         self.mouse_back = true;
     }
 
-    /// The right button: over an app that hears the pointer, its menu at
-    /// the pointer, the bar the shell draws over it included. On home, the
-    /// home menu as a context menu, on the item under it. The switcher's 8
-    /// closes an app, so there it does nothing, as on the notifications.
+    /// The right button: over an app that hears the pointer, its menu, the
+    /// bar the shell draws over it included. On home, as key 8: the home
+    /// menu, on the item under it, or closed when it is open. The
+    /// switcher's 8 closes an app, so there it does nothing, as on the
+    /// notifications.
     fn menu_at(&mut self, x: i32, y: i32) {
         if let Some(t) = self.tasks.front() {
             if self.hears_pointer(t) {
@@ -4634,18 +4632,18 @@ impl Shell {
         if !home {
             return;
         }
-        if self.home_menu.is_none() {
-            // The menu's Pin acts on what is selected: the click picks it.
-            if let Some(i) = self.home.item_at(x, y) {
-                if self.home.index() != i {
-                    self.home.select(i);
-                    self.sound(Sound::Move);
-                }
+        self.dirty = true;
+        if self.home_menu.take().is_some() {
+            return;
+        }
+        // The menu's Pin acts on what is selected: the click picks it.
+        if let Some(i) = self.home.item_at(x, y) {
+            if self.home.index() != i {
+                self.home.select(i);
+                self.sound(Sound::Move);
             }
         }
         self.home_menu = Some(0);
-        self.home_menu_at = Some((x, y));
-        self.dirty = true;
         if self.debug {
             eprintln!("gh0st shell: home menu at {x} {y}");
         }
@@ -4817,11 +4815,8 @@ impl Shell {
                     }
                     return Press::MenuRow(i);
                 }
-                // On the context menu's own ground nothing happens; off it
-                // the menu closes, as a press outside a menu does.
-                if !place.popup.is_some_and(|r| r.contains(x, y)) {
-                    self.pointer_tap(code::ESC, now);
-                }
+                // Off its rows the menu closes, as a press outside a menu does.
+                self.pointer_tap(code::ESC, now);
                 Press::Nothing
             }
             // Off the chips, a press cancels the dialog: Esc never restarts.
@@ -5199,7 +5194,6 @@ impl Shell {
             }
             Some('8') => {
                 self.home_menu = Some(0);
-                self.home_menu_at = None;
                 self.dirty = true;
             }
             Some('p') => self.toggle_pin(),

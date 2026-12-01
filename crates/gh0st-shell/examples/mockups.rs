@@ -372,12 +372,8 @@ fn password(reason: &str) -> Kind {
     }
 }
 
-/// Home's menu with Lock selected, or opened by the right button at `at`.
+/// Home's menu with Lock selected.
 fn home_menu(t: &Theme, stock: Option<&Path>) -> Canvas {
-    home_menu_at(t, stock, None)
-}
-
-fn home_menu_at(t: &Theme, stock: Option<&Path>, at: Option<(i32, i32)>) -> Canvas {
     let mut c = home(t, stock, Layout::Grid, None);
     let row = |label, choice, count, keys| home::MenuRow {
         label,
@@ -394,7 +390,7 @@ fn home_menu_at(t: &Theme, stock: Option<&Path>, at: Option<(i32, i32)>) -> Canv
         row("Lock", None, None, "Tab"),
         row("Power", None, None, "Esc"),
     ];
-    home::draw_menu(&mut c, t, &rows, 4, at);
+    home::draw_menu(&mut c, t, &rows, 4);
     c
 }
 
@@ -634,10 +630,6 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     lock(&t, None, true, Some((Tone::Info, "2 notifications"))),
                 ),
                 ("home-menu-lock", home_menu(&t, stock)),
-                (
-                    "home-menu-context",
-                    home_menu_at(&t, stock, Some((150, 60))),
-                ),
                 ("home-power", power(&t, false)),
                 ("home-power-hold", power(&t, true)),
                 ("bye-off", bye(&t, false, false)),

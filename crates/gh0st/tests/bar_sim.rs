@@ -530,21 +530,14 @@ fn config(s: &Sim) -> String {
 }
 
 #[test]
-fn the_right_button_opens_home_s_menu_at_the_pointer_and_a_row_click_runs_it() {
+fn the_right_button_opens_home_s_menu_as_8_does_and_a_row_click_runs_it() {
     let s = many("rmenu", 3);
     let t = theme();
     let (x, y) = tile(1);
-    // The box of six rows sits at the pointer, kept in the body, which
-    // the rows fill on the panel. The second row is Layout.
+    // The menu fills the body, as key 8 opens it. The second row is Layout.
     let body = gh0st_ui::widgets::body(&t);
-    let all = 6 * t.m.menu_row_h;
-    let pad = gh0st_ui::theme::POPUP_PAD.min((body.h - all) / 2).max(0);
-    let r = gh0st_ui::widgets::anchored((x, y), 1, all + 2 * pad, body);
-    let ly = r.y + pad + t.m.menu_row_h + t.m.menu_row_h / 2;
-    let keys = format!(
-        "wait 600\nrclick {x} {y}\nwait 200\nclick {} {ly}\nwait 300\n",
-        x + 20
-    );
+    let ly = body.y + t.m.menu_row_h + t.m.menu_row_h / 2;
+    let keys = format!("wait 600\nrclick {x} {y}\nwait 200\nclick 40 {ly}\nwait 300\n");
     let (_, shell) = s.run(&keys);
     assert!(shell.contains(&format!("home menu at {x} {y}")), "{shell}");
     assert!(
@@ -552,10 +545,11 @@ fn the_right_button_opens_home_s_menu_at_the_pointer_and_a_row_click_runs_it() {
         "Layout stepped: {}",
         config(&s)
     );
-    // A press off the box closes it: Enter then opens the app picked.
+    // A second right click closes it, as 8 does: Enter then opens the app
+    // the first one picked.
     let s = many("rmenu-off", 3);
     let (log, _) = s.run(&format!(
-        "wait 600\nrclick {x} {y}\nwait 200\nclick 2 {ly}\nwait 200\nenter\nwait 800\n"
+        "wait 600\nrclick {x} {y}\nwait 200\nrclick {x} {y}\nwait 200\nenter\nwait 800\n"
     ));
     assert!(log.contains("a01 argv"), "the right click picked it: {log}");
 }

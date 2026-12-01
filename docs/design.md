@@ -446,14 +446,10 @@ between them: the Home key as a row, since the bar's icon is a back arrow
 past the first page. While the
 menu is open its chip on 8 is lit, and 8 closes it.
 
-![The context menu](design/21b-context-menu.png)
-
-A mouse's right button opens the same menu as a context menu: a box as
-wide as its rows, on a card's lifted surface with an accent rim, its top
-left at the pointer. Near an edge it opens to the pointer's other side,
-and it stays between the bars. It acts on the row or tile under the
-pointer, which the click selects first. A click on a row runs it, a click
-off the box closes it, and the middle button closes it as Esc does.
+A mouse's right button opens the same menu, where 8 puts it. It acts on
+the row or tile under the pointer, which the click selects first. A click
+on a row runs it, a second right click closes it as 8 does, and the
+middle button closes it as Esc does.
 
 ![Help](design/22-help.png)
 

@@ -6,7 +6,7 @@ use crate::command::{Command, Commands, Hit, Kind, Step};
 use crate::hit::{HitMap, Target};
 use gh0st_core::keys::{Key as RawKey, Nav, State, code};
 use gh0st_ui::widgets::{self, Trailing};
-use gh0st_ui::{Canvas, Rect, Theme, theme};
+use gh0st_ui::{Canvas, Rect, Theme};
 use std::cell::Cell;
 
 /// Ids of the rows the SDK adds. Pages keep their ids below these.
@@ -59,9 +59,6 @@ pub(crate) struct Menu {
     /// The last row changed in place.
     changed: Option<u32>,
     first: Cell<usize>,
-    /// Opened by the right button: a context menu with its top left here,
-    /// as wide as its rows. None: the panel over the page, as key 8 opens.
-    pub anchor: Option<(i32, i32)>,
 }
 
 impl Menu {
@@ -84,7 +81,6 @@ impl Menu {
             armed: false,
             changed: None,
             first: Cell::new(0),
-            anchor: None,
         };
         m.refresh(cmds);
         if let Some(id) = select {
@@ -298,8 +294,7 @@ impl Menu {
         first
     }
 
-    /// The menu over `panel`, or as a context menu inside it, with its rows
-    /// marked in `hits` for a pointer.
+    /// The menu over `panel`, with its rows marked in `hits` for a pointer.
     pub fn draw(&self, c: &mut Canvas, t: &Theme, panel: Rect, hits: &mut HitMap) {
         let keys: Vec<String> = self
             .rows
@@ -312,27 +307,11 @@ impl Menu {
             .max()
             .unwrap_or(0)
             .min(t.m.keys_col_max);
-        let (x, w, top, h) = match self.anchor {
-            None => {
-                c.set_clip(panel);
-                c.fill(panel, t.c.bg);
-                let x = panel.x + t.m.margin;
-                let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
-                (x, w, panel.y + 2, panel.h - 4)
-            }
-            Some(at) => {
-                let r = self.popup_rect(t, panel, at, &keys, keys_w);
-                c.set_clip(panel);
-                widgets::popup(c, t, r);
-                hits.add(r, Target::Raw(COVER));
-                let pad = theme::POPUP_PAD;
-                let inner = r.inset(pad);
-                c.set_clip(inner);
-                let all: i32 = self.lines.iter().map(|l| self.line_h(t, l)).sum();
-                let bar = if all > inner.h { t.m.scrollbar_w } else { 0 };
-                (inner.x, inner.w - bar, inner.y, inner.h)
-            }
-        };
+        c.set_clip(panel);
+        c.fill(panel, t.c.bg);
+        let x = panel.x + t.m.margin;
+        let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
+        let (top, h) = (panel.y + 2, panel.h - 4);
         let first = self.scroll(t, h);
         let mut y = top;
         let mut shown = 0;
@@ -379,40 +358,6 @@ impl Menu {
             label: &cmd.label,
             trailing,
         }
-    }
-
-    /// A context menu's box: as wide as its widest row with "Press again"
-    /// in it, as tall as its lines, opened at `at` and kept in `panel`.
-    fn popup_rect(
-        &self,
-        t: &Theme,
-        panel: Rect,
-        at: (i32, i32),
-        keys: &[String],
-        keys_w: i32,
-    ) -> Rect {
-        let pad = theme::POPUP_PAD;
-        let widest = self
-            .rows
-            .iter()
-            .zip(keys)
-            .map(|(&i, k)| {
-                let cmd = &self.cmds.list[i];
-                let row = self.row(t, cmd, false);
-                let armed = widgets::Row {
-                    trailing: Trailing::Armed,
-                    ..row
-                };
-                let kw = if k.is_empty() { 0 } else { keys_w };
-                widgets::menu_row_w(t, &row, kw).max(widgets::menu_row_w(t, &armed, kw))
-            })
-            .max()
-            .unwrap_or(0);
-        let lines: i32 = self.lines.iter().map(|l| self.line_h(t, l)).sum();
-        let all_shown = lines + 2 * pad <= panel.h;
-        let bar = if all_shown { 0 } else { t.m.scrollbar_w };
-        let w = (widest + bar + 2 * pad).max(theme::POPUP_MIN_W);
-        widgets::anchored(at, w, lines + 2 * pad, panel)
     }
 }
 
