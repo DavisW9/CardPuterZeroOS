@@ -22,7 +22,7 @@ use gh0st_ui::wallpaper;
 use std::path::{Path, PathBuf};
 
 const WINDOWS: &[(&str, &str)] = &[
-    ("foot", "lol@zero: ~/projects"),
+    ("foot", "user@zero: ~/projects"),
     ("org.xfce.mousepad", "notes.md - Mousepad"),
     ("netsurf-gtk", "Raspberry Pi - Wikipedia"),
     ("abiword", "Letter.odt - AbiWord"),
