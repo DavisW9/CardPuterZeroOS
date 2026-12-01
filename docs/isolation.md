@@ -29,6 +29,36 @@ from the app's next start, and every app has all three until then.
 | Microphone | ALSA's capture nodes are gone; pulse comes through `pulse/native-nomic`, whose clients see no source and can't record what the device plays; no PipeWire socket |
 | Isolation | none of the above: the app runs as any program of UID 1000 does |
 
+**Direct keyboard** gives a stock app what the user would otherwise turn
+Isolation off for: /dev/input as it is, the device's keyboard, mice and
+gamepads, in place of a keyboard of its own. It reads every key typed
+while it runs, into any app or the shell, and can type into the device's
+keyboard. The shell lets go of the keyboard while the app is in front. It
+is off for every app until the user turns it on, and our apps have no
+switch: they take keys from the shell.
+
+## What an app asks for
+
+An app names what it needs in its `.desktop` file:
+
+```ini
+X-Gh0st-Permissions=keyboard;network
+```
+
+The names are `network`, `camera`, `mic` and `keyboard`; others are
+ignored. A declaration is a request, never a grant:
+
+- What is on by default (network, camera, mic) stays as the user set it.
+  Declaring it changes nothing, and leaving it out takes nothing away.
+- What is off by default (`keyboard`) the shell asks about before the
+  app's first open, on its own screen, as it asks for the keyring. **Once**
+  opens it with the grant this time; **Always** keeps the grant; Esc keeps
+  a no. Either kept answer shows in Settings > Apps and can change there.
+- An app with no sandbox is not asked: it has the device's keyboard
+  anyway. Ours are never asked.
+- The answer lives in `~/.config/gh0st/settings.json` with the other
+  grants, which a sandbox only reads: an app can't answer for the user.
+
 ## Input methods
 
 A Store input method, such as voice typing or pinyin, types into other
@@ -242,15 +272,20 @@ needs the `gh0st-base` of its own build.
 - The kernel has no Landlock and no Yama, so nothing narrows an app outside
   a sandbox.
 - A sandboxed stock app reads no mouse, touchscreen or gamepad of its own:
-  its /dev/input holds its keyboard alone. An app that needs one runs with
-  Isolation off. SDK apps get the mouse from the shell (`docs/apps.md`).
-- An app outside a sandbox reads every input device. A stock one there
+  its /dev/input holds its keyboard alone. An app that needs one gets
+  Direct keyboard. SDK apps get the mouse from the shell (`docs/apps.md`).
+- An app with Direct keyboard can write key events into the device's
+  keyboard, and they reach whoever holds it, the shell's own screens too.
+  It is as trusted as an app outside a sandbox, for input.
+- An app outside a sandbox, or with Direct keyboard, reads every input
+  device. A stock one there
   reads the device's keyboard itself, so while it is in front the shell
   lets go of it, and a program outside a sandbox could read those keys
   too. Every other app, and the shell's own screens, hold it.
 - An app the shell pauses is stopped as a process group. One that left its
   group (`setsid`) runs on behind; in a sandbox it still sees its own
-  keyboard only, which the shell no longer types into.
+  keyboard only, which the shell no longer types into. With Direct
+  keyboard it reads the device's.
 - While Files is in root mode, any program of the device user outside a
   sandbox could drive it: root mode is as strong as sudo, behind the same
   password, and ends when Files goes behind.

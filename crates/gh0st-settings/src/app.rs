@@ -436,6 +436,7 @@ impl Settings {
                     isolation: apps::isolation(&config, &a, root(&a)),
                     exempt: apps::exempt(&a, root(&a)),
                     input_methods: bridges && !a.ours && apps::exempt(&a, root(&a)).is_none(),
+                    ours: a.ours,
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -742,6 +743,15 @@ impl Settings {
                 cx.settings().set_bool(&apps::app_key(file, "input"), on);
                 cx.toast(if on {
                     "From its next open, input methods read its keys"
+                } else {
+                    "Counts from the next time it opens"
+                });
+            }
+            Setting::AppKeyboard(file) => {
+                let on = !self.app(file).is_some_and(|a| a.isolation.grants.keyboard);
+                cx.settings().set_bool(&apps::app_key(file, "keyboard"), on);
+                cx.toast(if on {
+                    "From its next open, it reads every key typed, in any app"
                 } else {
                     "Counts from the next time it opens"
                 });

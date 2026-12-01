@@ -106,6 +106,10 @@ fn sample_state() -> State {
         root: (file == "raspyjack.desktop").then_some(true),
         // An input method is installed: Music shows its switch.
         input_methods: file == "music.desktop",
+        ours: matches!(
+            file,
+            "files.desktop" | "camera.desktop" | "terminal.desktop"
+        ),
     };
     State {
         brightness: Some(80),

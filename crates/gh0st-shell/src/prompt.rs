@@ -32,6 +32,9 @@ pub enum Origin {
     Portal(u64, &'static str),
     /// An app's sudo, through `gh0st-askpass`, by the helper's id.
     Sudo(u64),
+    /// An app about to open declares what is off until the user says
+    /// (`X-Gh0st-Permissions`), by its desktop file.
+    Launch(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +240,10 @@ impl Prompts {
                 if k.state != State::Press {
                     return Action::None;
                 }
-                if !matches!(a.origin, Origin::Daemon(_) | Origin::Portal(..)) {
+                if !matches!(
+                    a.origin,
+                    Origin::Daemon(_) | Origin::Portal(..) | Origin::Launch(_)
+                ) {
                     return Action::None;
                 }
                 // On chips, not Enter: Enter is the key a typing user hits
@@ -331,6 +337,7 @@ pub fn bar(origin: &Origin) -> (&'static str, &'static str) {
         Origin::Portal(_, "shot") => ("camera", "Screenshot"),
         Origin::Portal(_, "color") => ("palette", "Pick a colour"),
         Origin::Sudo(_) => ("shield", "Root"),
+        Origin::Launch(_) => ("keyboard", "Permissions"),
         _ => ("key-round", "Keyring"),
     }
 }
@@ -340,6 +347,7 @@ impl View<'_> {
         match (&self.ask.origin, &self.ask.kind) {
             (Origin::Stale, _) => "Update the keyring",
             (Origin::Sudo(_), _) => "Allow root?",
+            (Origin::Launch(_), _) => "Direct keyboard?",
             (_, Kind::Password { reason, .. }) if reason.contains(" wants to show ") => {
                 "Show a secret"
             }

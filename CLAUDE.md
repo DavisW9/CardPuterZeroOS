@@ -180,7 +180,8 @@ are in `docs/hardware-facts.md`.
   into an SDK app over the link and into a sandboxed app's own keyboard, and
   holds the device's keyboard (`EVIOCGRAB`) while one of those is in front,
   and while it is in front itself with apps paused, dark, or locked. Only a
-  stock app outside a sandbox reads the device's keyboard, ungrabbed.
+  stock app outside a sandbox, or granted Direct keyboard, reads the
+  device's keyboard, ungrabbed.
 - **Shared config.** `~/.config/cardputerzero/config.json` is read by stock
   apps too. Keep unknown keys. Our keys use a `gh0st.` prefix. Stock apps
   write it too, so keys an app must not set (`config::is_secure`: the

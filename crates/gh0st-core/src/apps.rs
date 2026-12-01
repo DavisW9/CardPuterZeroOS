@@ -313,8 +313,25 @@ pub fn isolation(c: &crate::config::Config, app: &App, root: bool) -> Isolation 
             // Off until asked: a bridge reads every key the app gets. Ours
             // are static, so a preload does nothing in them.
             input: !app.ours && c.get_bool(&app_key(&app.file, "input")).unwrap_or(false),
+            // Off until the user says, whatever the app declares: ours take
+            // keys from the shell and never need it.
+            keyboard: !app.ours && c.get_bool(&app_key(&app.file, "keyboard")).unwrap_or(false),
         },
     }
+}
+
+/// What `app` declares that is off until the user says, and the user has
+/// not said yet: the shell asks before it opens. Ours ask nothing.
+pub fn to_ask(c: &crate::config::Config, app: &App) -> Vec<&'static str> {
+    if app.ours {
+        return Vec::new();
+    }
+    app.entry
+        .permissions
+        .iter()
+        .copied()
+        .filter(|&p| p == "keyboard" && c.get_bool(&app_key(&app.file, p)).is_none())
+        .collect()
 }
 
 /// An `Exec` line that asks for root. A sandbox can't give it: setuid
@@ -593,6 +610,48 @@ mod tests {
         assert_eq!(exempt(&app, false), Some(Exempt::BuiltIn));
         assert!(!isolation(&c, &app, false).sandbox);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_declared_keyboard_is_asked_once_and_never_granted_by_the_app() {
+        let path = std::env::temp_dir()
+            .join(format!("gh0st-apps-kb-{}", std::process::id()))
+            .join("cardputerzero")
+            .join("config.json");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        crate::config::Config::migrate(&path).unwrap();
+        let entry = DesktopEntry {
+            name: "Pad".into(),
+            exec: "/opt/pad/pad".into(),
+            permissions: vec!["network", "keyboard"],
+            ..Default::default()
+        };
+        let mut app = App::for_test(entry, false);
+        let load = || crate::config::Config::load(&path);
+        assert_eq!(to_ask(&load(), &app), ["keyboard"]);
+        assert!(
+            !isolation(&load(), &app, false).grants.keyboard,
+            "asked, not given"
+        );
+
+        // The app writes the grant into the file every app may write.
+        let key = app_key(&app.file, "keyboard");
+        std::fs::write(&path, format!("{{\"{key}\": true}}")).unwrap();
+        assert!(!isolation(&load(), &app, false).grants.keyboard);
+        assert_eq!(to_ask(&load(), &app), ["keyboard"]);
+
+        // The user's answer, either way, is the last word.
+        crate::config::Config::update(&path, |c| c.set_bool(&key, false)).unwrap();
+        assert!(to_ask(&load(), &app).is_empty());
+        crate::config::Config::update(&path, |c| c.set_bool(&key, true)).unwrap();
+        assert!(isolation(&load(), &app, false).grants.keyboard);
+
+        app.ours = true;
+        assert!(to_ask(&load(), &app).is_empty());
+        assert!(!isolation(&load(), &app, false).grants.keyboard);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
     #[test]

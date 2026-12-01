@@ -90,6 +90,8 @@ pub enum Setting {
     AppMic(String),
     /// Input methods' bridges load into it.
     AppInput(String),
+    /// It sees the device's keyboard, not one of its own.
+    AppKeyboard(String),
     /// Root without the password, for an app that runs as root.
     AppRoot(String),
     WifiRadio,

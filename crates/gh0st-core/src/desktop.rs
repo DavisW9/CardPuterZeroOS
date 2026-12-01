@@ -38,7 +38,14 @@ pub struct DesktopEntry {
     /// SDK apps do. On the TV its window gets a screen of the window's own
     /// size at the user's scale; any other app gets the panel's 320x170.
     pub any_screen: bool,
+    /// `X-Gh0st-Permissions`: what the app says it needs, from
+    /// `PERMISSIONS`. A request, never a grant: what it asks for that is
+    /// off by default, the shell asks the user before its first run.
+    pub permissions: Vec<&'static str>,
 }
+
+/// What an app may declare in `X-Gh0st-Permissions`, by the grant's name.
+pub const PERMISSIONS: [&str; 4] = ["network", "camera", "mic", "keyboard"];
 
 /// At most this many `MimeType=` entries are kept.
 pub const MAX_MIME_TYPES: usize = 64;
@@ -146,6 +153,12 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
                     .filter(|m| m.contains('/') && m.len() <= 255 && !has_control(m))
                     .take(MAX_MIME_TYPES)
                     .map(String::from)
+                    .collect()
+            }
+            "X-Gh0st-Permissions" => {
+                e.permissions = PERMISSIONS
+                    .into_iter()
+                    .filter(|p| v.split(';').any(|w| w.trim() == *p))
                     .collect()
             }
             "NoDisplay" => e.no_display = truthy(&v),
@@ -386,6 +399,21 @@ mod tests {
         assert_eq!(e.icon, "share/images/claw_100.png");
         assert!(!e.terminal);
         assert!(e.sysplause, "Sysplause defaults to true");
+    }
+
+    #[test]
+    fn permissions_keep_only_the_names_we_know() {
+        let e = parse(
+            "[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-Permissions=keyboard; root;network;keyboard;\n",
+        )
+        .unwrap();
+        assert_eq!(e.permissions, ["network", "keyboard"]);
+        assert!(
+            parse("[Desktop Entry]\nName=A\nExec=/bin/a\n")
+                .unwrap()
+                .permissions
+                .is_empty()
+        );
     }
 
     #[test]

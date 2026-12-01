@@ -99,6 +99,21 @@ impl Sim {
         std::fs::write(self.dir.join(format!("{name}.plan")), plan.join("\n")).unwrap();
     }
 
+    /// As `app`, a stock one: installed beside M5's, not ours.
+    fn stock_app(&self, name: &str, extra: &str) {
+        self.app(name, name, "", extra, &["wait 20000".into()]);
+        std::fs::rename(
+            self.dir.join("ours").join(format!("{name}.desktop")),
+            self.dir.join("stock").join(format!("{name}.desktop")),
+        )
+        .unwrap();
+    }
+
+    fn secure(&self) -> String {
+        std::fs::read_to_string(self.dir.join("home/.config/gh0st/settings.json"))
+            .unwrap_or_default()
+    }
+
     /// Runs the shell over `keys`; returns the apps' log and the shell's.
     fn run(&self, keys: &str) -> (String, String) {
         self.run_v(keys, "4")
@@ -932,4 +947,39 @@ fn the_shell_types_into_an_app_that_takes_keys_and_into_no_other() {
     let (log, _) = s.run_v("wait 600\nenter\nwait 800\ntype a\nwait 600\n", "5");
     assert!(log.contains("rec got hello"), "{log}");
     assert!(!log.contains("got key"), "{log}");
+}
+
+#[test]
+fn a_declared_keyboard_is_asked_before_the_first_open_and_the_answer_kept() {
+    const OPEN: &str = "wait 600\nenter\nwait 1200\n";
+    let declares = "X-Gh0st-Permissions=keyboard;network\n";
+    // Unanswered: the app waits on the question.
+    let s = Sim::new("perm-wait");
+    s.stock_app("pad", declares);
+    let (log, shell) = s.run(OPEN);
+    assert!(!log.contains("pad argv"), "{log}\n{shell}");
+    // Once: it opens, and nothing is kept.
+    let s = Sim::new("perm-once");
+    s.stock_app("pad", declares);
+    let (log, _) = s.run(&format!("{OPEN}5\nwait 1200\n"));
+    assert!(log.contains("pad argv"), "{log}");
+    assert!(!s.secure().contains("keyboard"), "{}", s.secure());
+    // Always, and no: kept, so the next open asks nothing.
+    for (key, kept) in [("7", "true"), ("esc", "false")] {
+        let s = Sim::new(&format!("perm-{key}"));
+        s.stock_app("pad", declares);
+        let (log, _) = s.run(&format!("{OPEN}{key}\nwait 1200\n"));
+        assert!(log.contains("pad argv"), "{key}: {log}");
+        let secure = s.secure();
+        assert!(
+            secure.contains(&format!("\"keyboard\": {kept}")),
+            "{key}: {secure}"
+        );
+        assert!(!config(&s).contains("keyboard"), "never in the shared file");
+    }
+    // One that declares nothing opens at once.
+    let s = Sim::new("perm-none");
+    s.stock_app("pad", "");
+    let (log, _) = s.run(OPEN);
+    assert!(log.contains("pad argv"), "{log}");
 }

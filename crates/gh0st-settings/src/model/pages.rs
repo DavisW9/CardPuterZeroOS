@@ -156,6 +156,9 @@ pub struct AppRow {
     /// An input method is installed and this app can take its bridge: not
     /// ours, not exempt.
     pub input_methods: bool,
+    /// One of ours: it takes keys from the shell, so it has no switch for
+    /// the device's keyboard.
+    pub ours: bool,
     /// For an app that runs as root: whether it may without the password.
     /// None for others, and for one run in a terminal, which can't be.
     pub root: Option<bool>,
@@ -215,6 +218,14 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
                 Act::Set(Setting::AppMic(f())),
             ),
         ]);
+        if !a.ours {
+            rows.push(Item::new(
+                "eye",
+                "Direct keyboard",
+                Value::Toggle(iso.grants.keyboard),
+                Act::Set(Setting::AppKeyboard(f())),
+            ));
+        }
     }
     // In a sandbox or not: the bridge loads either way.
     if a.input_methods {
@@ -2413,14 +2424,29 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all = labels(&s);
-        assert!(all.ends_with(&["Isolation", "Network", "Camera", "Microphone"].map(String::from)));
+        assert!(
+            all.ends_with(
+                &[
+                    "Isolation",
+                    "Network",
+                    "Camera",
+                    "Microphone",
+                    "Direct keyboard"
+                ]
+                .map(String::from)
+            )
+        );
         s.apps[0].isolation.sandbox = false;
         assert!(labels(&s).ends_with(&["Isolation".to_string()]));
         // With an input method installed, its row shows in a sandbox or not.
         s.apps[0].input_methods = true;
         assert!(labels(&s).ends_with(&["Isolation", "Input methods"].map(String::from)));
         s.apps[0].isolation.sandbox = true;
+        assert!(labels(&s).ends_with(&["Direct keyboard", "Input methods"].map(String::from)));
+        // Ours take keys from the shell: no switch.
+        s.apps[0].ours = true;
         assert!(labels(&s).ends_with(&["Microphone", "Input methods"].map(String::from)));
+        s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
         s.apps[0].exempt = Some(Exempt::Root);

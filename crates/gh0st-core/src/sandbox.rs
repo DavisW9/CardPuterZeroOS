@@ -14,6 +14,8 @@
 //!   mic an app hears neither it nor what the device plays.
 //! - An input method's bridge (`bridges`) loads only into an app the user
 //!   lets it type into.
+//! - Input devices are the shell's to give (`uinput`): an app sees a
+//!   keyboard of its own unless the user grants it the device's.
 //!
 //! No `--die-with-parent`: the shell's SIGTERM would kill bwrap at once
 //! and bwrap the app, before the app's own handler could save.
@@ -24,8 +26,8 @@ use std::path::{Path, PathBuf};
 
 pub const BWRAP: &str = "/usr/bin/bwrap";
 
-/// What a sandboxed app may reach beyond its files. All but `input` by
-/// default.
+/// What a sandboxed app may reach beyond its files. All but `input` and
+/// `keyboard` by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grants {
     pub network: bool,
@@ -34,6 +36,10 @@ pub struct Grants {
     /// Input methods' bridges load into it: they read its keys and type
     /// into it. Off until the user turns it on.
     pub input: bool,
+    /// The device's input devices as they are, not a keyboard of its own:
+    /// it reads every key typed while it runs, into any app or the shell.
+    /// Off until the user turns it on.
+    pub keyboard: bool,
 }
 
 impl Default for Grants {
@@ -43,6 +49,7 @@ impl Default for Grants {
             camera: true,
             mic: true,
             input: false,
+            keyboard: false,
         }
     }
 }

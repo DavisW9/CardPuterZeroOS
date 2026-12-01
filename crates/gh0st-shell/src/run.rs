@@ -542,6 +542,13 @@ struct Shell {
     /// Where the prompt goes back to: the screen, and the app it parked.
     prompt_from: Screen,
     prompt_app: Option<String>,
+    /// An app waiting on its first-run question, and the files it opens:
+    /// it starts once the question is gone.
+    asking_launch: Option<(App, Vec<PathBuf>)>,
+    /// Its answer, once it is in: the app starts after the prompt leaves.
+    launch_next: Option<(App, Vec<PathBuf>)>,
+    /// A yes for this one open, by desktop file.
+    grant_once: Option<String>,
     /// The prompt password under `unix_chkpwd`, and that check's pid.
     prompt_input: Option<Vec<u8>>,
     prompt_pid: i32,
@@ -793,6 +800,9 @@ impl Shell {
             open_asked: false,
             prompt_from: Screen::Home,
             prompt_app: None,
+            asking_launch: None,
+            launch_next: None,
+            grant_once: None,
             prompt_input: None,
             prompt_pid: 0,
             mouse_ok,
@@ -1403,8 +1413,9 @@ impl Shell {
             }
             Which::Keyring => {
                 self.keyring_open = false;
-                self.prompts
-                    .retain(|o| matches!(o, Origin::Portal(..) | Origin::Sudo(_)));
+                self.prompts.retain(|o| {
+                    matches!(o, Origin::Portal(..) | Origin::Sudo(_) | Origin::Launch(_))
+                });
             }
         }
         if self.screen == Screen::Prompt && self.prompts.is_empty() {
@@ -1615,6 +1626,7 @@ impl Shell {
                 }
                 Origin::Portal(id, verb) => self.answer_portal(id, verb, Answer::Deny),
                 Origin::Sudo(id) => self.answer_sudo(id, None),
+                Origin::Launch(file) => self.answer_launch(&file, None),
                 _ => {}
             }
             self.prompts.done();
@@ -1622,6 +1634,51 @@ impl Shell {
         self.toast(why.to_string());
         if self.screen == Screen::Prompt {
             self.prompt_leave();
+        }
+    }
+
+    /// The user's word on what an app declared: always or never is kept,
+    /// once is for this open. No word (it couldn't be asked): it doesn't
+    /// open.
+    fn answer_launch(&mut self, file: &str, answer: Option<Answer>) {
+        let Some((app, files)) = self.asking_launch.take_if(|(a, _)| a.file == file) else {
+            return;
+        };
+        let keep = match answer {
+            None => return,
+            Some(Answer::Once) => {
+                self.grant_once = Some(app.file.clone());
+                None
+            }
+            Some(Answer::Always) => Some(true),
+            Some(Answer::Deny) => Some(false),
+        };
+        if let Some(on) = keep {
+            let key = apps::app_key(&app.file, "keyboard");
+            if let Err(e) = Config::update(&config::default_path(), |c| c.set_bool(&key, on)) {
+                eprintln!("gh0st shell: save {key}: {e}");
+                self.toast("Couldn't save the answer");
+                return;
+            }
+            if !on {
+                self.toast("Change it in Settings > Apps");
+            }
+        }
+        self.launch_next = Some((app, files));
+    }
+
+    /// Starts the app whose question was answered, once the prompt is
+    /// gone and every key is up.
+    fn launch_answered(&mut self) {
+        if self.screen == Screen::Prompt
+            || self.pending.is_some()
+            || !self.held.is_empty()
+            || self.locked()
+        {
+            return;
+        }
+        if let Some((app, files)) = self.launch_next.take() {
+            self.launch(&app, &files);
         }
     }
 
@@ -1665,6 +1722,7 @@ impl Shell {
                         self.services.tell(&ToDaemon::Answer { id, answer });
                     }
                     Origin::Portal(id, verb) => self.answer_portal(id, verb, answer),
+                    Origin::Launch(file) => self.answer_launch(&file, Some(answer)),
                     _ => {}
                 }
                 self.prompts.done();
@@ -1680,6 +1738,7 @@ impl Shell {
                     }
                     Origin::Portal(id, verb) => self.answer_portal(id, verb, Answer::Deny),
                     Origin::Sudo(id) => self.answer_sudo(id, None),
+                    Origin::Launch(file) => self.answer_launch(&file, Some(Answer::Deny)),
                     _ => {}
                 }
                 if let Some(mut old) = self.prompt_input.take() {
@@ -2323,6 +2382,7 @@ impl Shell {
             self.sweep(now);
             self.run_pending(now);
             self.maybe_prompt(now);
+            self.launch_answered();
             // A helper whose question went another way hears no.
             let prompts = &self.prompts;
             if let Some(a) = self.askpass.as_mut() {
@@ -5435,7 +5495,26 @@ impl Shell {
         // hand or by another program counts from this launch.
         let fresh = Config::load(&config::default_path());
         let root_mark = gh0st_core::store::needs_root(&stem);
-        let iso = apps::isolation(&fresh, app, root_mark);
+        let mut iso = apps::isolation(&fresh, app, root_mark);
+        // What it declares and the user hasn't answered: ask, and open it
+        // after. Outside a sandbox there is nothing to give.
+        let once = self.grant_once.take_if(|f| *f == app.file).is_some();
+        if iso.sandbox && !once && !apps::to_ask(&fresh, app).is_empty() {
+            let origin = Origin::Launch(app.file.clone());
+            if !self.prompts.has(&origin) {
+                self.asking_launch = Some((app.clone(), files.to_vec()));
+                self.prompts.push(Ask {
+                    origin,
+                    kind: Kind::Approve {
+                        app: app.entry.name.clone(),
+                        what: "read every key typed while it runs, in any app".into(),
+                    },
+                });
+                self.light_for_question();
+            }
+            return;
+        }
+        iso.grants.keyboard |= once;
         let runs_as_root = apps::exempt(app, root_mark) == Some(apps::Exempt::Root);
         // Allowed root: it starts through the trampoline, which root's
         // helper places in a cgroup of root's before the app runs.
@@ -5476,23 +5555,32 @@ impl Shell {
             // Its own keyboard, the only input device it sees: no app in a
             // sandbox reads or types into another's keys. Fail closed, as
             // for the sandbox: without one it would see the device's.
-            let (kb, node) = match app_keyboard() {
-                Ok(k) => k,
-                Err(e) => {
-                    eprintln!("gh0st shell: app keyboard: {e}");
-                    self.sound(Sound::Error);
-                    self.toast(format!("Couldn't open {}: no keyboard", app.entry.name));
-                    return;
+            // Granted the device's, it sees /dev/input as it is.
+            let input = if iso.grants.keyboard {
+                None
+            } else {
+                match app_keyboard() {
+                    Ok((kb, node)) => {
+                        keyboard = Some(kb);
+                        Some(gh0st_core::uinput::sandbox_input(&node))
+                    }
+                    Err(e) => {
+                        eprintln!("gh0st shell: app keyboard: {e}");
+                        self.sound(Sound::Error);
+                        self.toast(format!("Couldn't open {}: no keyboard", app.entry.name));
+                        return;
+                    }
                 }
             };
-            keyboard = Some(kb);
-            let input = gh0st_core::uinput::sandbox_input(&node);
-            let extra = sandbox::Extra {
-                empty: &input.empty,
-                dirs: &input.dirs,
-                devices: &input.devices,
-                symlinks: &input.symlinks,
-                ..sandbox::Extra::default()
+            let extra = match &input {
+                Some(input) => sandbox::Extra {
+                    empty: &input.empty,
+                    dirs: &input.dirs,
+                    devices: &input.devices,
+                    symlinks: &input.symlinks,
+                    ..sandbox::Extra::default()
+                },
+                None => sandbox::Extra::default(),
             };
             // Fail closed: an app the user expects isolated never starts
             // outside its sandbox.

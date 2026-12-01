@@ -212,6 +212,7 @@ pub fn grants_for(c: &gh0st_core::config::Config, id: &str) -> sandbox::Grants {
         camera: get("camera"),
         mic: get("mic"),
         input: false,
+        keyboard: false,
     }
 }
 
