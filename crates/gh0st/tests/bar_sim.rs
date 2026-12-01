@@ -461,6 +461,17 @@ fn the_bell_opens_the_notifications() {
         "wait 600\nclick {x} {y}\nwait 300\nclick 100 {ny}\nwait 800\n"
     ));
     assert!(log.contains("b argv"), "a click opens it: {log}\n{shell}");
+    // A finger leaves the panel by the bar's back arrow, or its title:
+    // Enter then opens A, home's first tile.
+    for bx in [3, t.m.pad + t.m.slot_icon + 2 * t.m.slot_gap + 10] {
+        std::fs::write(dir.join("b.hello"), "title=Hi\ntime=1\n").unwrap();
+        let _ = std::fs::remove_file(s.dir.join("log"));
+        let (log, shell) = s.run(&format!(
+            "wait 600\nclick {x} {y}\nwait 300\ntouch click {bx} {y}\nwait 300\nenter\nwait 800\n"
+        ));
+        assert!(log.contains("a argv"), "back at {bx}: {log}\n{shell}");
+        assert!(!log.contains("b argv"), "{log}");
+    }
 }
 
 /// Home with `n` apps, a00 up, each exiting at once.

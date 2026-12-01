@@ -250,7 +250,8 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
 - **On the bar**, a click does what a key would. Over an app, its icon goes
   home, as the Home key. On a page with a step to go back the icon is a
   back arrow: a click or a tap on it, or on the title after it, is the
-  app's Esc. A finger and a two-button mouse go back this way. On home and the switcher, the mark is home, an
+  app's Esc. A finger and a two-button mouse go back this way. The
+  notifications lead with the same arrow, which leaves them. On home and the switcher, the mark is home, an
   app's slot in the dock brings it up as its card would, and the bell opens
   the notifications. The clock, the battery, the network, tabs and titles
   do nothing.

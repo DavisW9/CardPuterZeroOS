@@ -4958,6 +4958,16 @@ impl Shell {
         let front = match self.screen {
             Screen::Home if self.power.is_none() => 0,
             Screen::Switcher => self.switcher.selected(),
+            // The notifications lead with a back arrow, as an app's page.
+            Screen::Notices => {
+                let mut status = status_of(&self.clock, self.battery, self.net, &[], None);
+                status.icon = widgets::BACK_ICON;
+                status.title = NOTICES_TITLE;
+                status.bluetooth = self.bluetooth;
+                status.notices = self.notices.len().min(u8::MAX as usize) as u8;
+                return find(widgets::status_spots(&self.t, &status))
+                    .filter(|s| *s == BarSpot::Slot(0));
+            }
             _ => return None,
         };
         let t = self.t;
@@ -5002,6 +5012,9 @@ impl Shell {
             return;
         }
         match s {
+            BarSpot::Slot(0) if self.screen == Screen::Notices => {
+                self.pointer_tap(code::ESC, rt::now_ms());
+            }
             BarSpot::Slot(0) => {
                 if self.screen == Screen::Switcher {
                     self.screen = Screen::Home;
@@ -6039,8 +6052,9 @@ impl Shell {
                 let status = Status {
                     dock: &[],
                     front: None,
-                    icon: "bell",
-                    title: "Notifications",
+                    // A page to go back from: the arrow is its Esc.
+                    icon: widgets::BACK_ICON,
+                    title: NOTICES_TITLE,
                     ..status
                 };
                 self.panel
@@ -6499,6 +6513,9 @@ fn paint_task_bar(c: &mut Canvas, theme: &Theme, t: &Task, device: &BarKey) {
 fn paint_bar(c: &mut Canvas, t: &Theme, k: &BarKey) {
     widgets::status_bar(c, t, &bar_status(k));
 }
+
+/// The notifications' title in the bar.
+const NOTICES_TITLE: &str = "Notifications";
 
 /// An app's top bar as the shell draws it.
 fn bar_status(k: &BarKey) -> Status<'_> {
