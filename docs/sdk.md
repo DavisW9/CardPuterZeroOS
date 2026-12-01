@@ -1021,6 +1021,90 @@ toast a tone.
 clipped, a row at a time: a camera frame or a video. It is the fast path;
 `canvas.image` blends and is for icons and pictures with alpha.
 
+### Your own widget
+
+A control the SDK lacks is a struct of your own with three methods, the
+shape `Slider` has: `draw` takes its rows of the flow with `ui.take`,
+draws in the theme's roles and marks its spots with `ui.hit`; `key` and
+`pointer` change it and say whether they did. The page holds it, forwards
+keys and pointer events to it, and gives each copy its own ids. Because
+it draws with the same canvas, theme and hit map as the SDK's parts, it
+scales with the screen, follows the palette and takes a mouse.
+`crates/gh0st-app/tests/own_widget.rs` is a full one, tested at three
+sizes with the lint on.
+
+```rust
+use gh0st_app::gfx::Rect;
+use gh0st_app::prelude::*;
+
+/// A number Left and Right step, or a press on its sign.
+struct Stepper {
+    value: i32,
+}
+
+impl Stepper {
+    fn draw(&self, ui: &mut Ui, id: u32) {
+        let t = *ui.theme();
+        let r = ui.take(t.m.row_h);
+        let (x, w) = ui.column();
+        let plus = Rect::new(x + w - r.h, r.y, r.h, r.h);
+        let base = r.y + (r.h + t.f.body.cap()) / 2;
+        let n = self.value.to_string();
+        t.f.body.draw(ui.canvas(), x, base, &n, t.c.accent);
+        ui.canvas().round_rect(plus, t.m.radius, t.c.border);
+        t.f.body_bold.draw(ui.canvas(), plus.x + 6, base, "+", t.c.fg);
+        ui.hit(plus, Target::Raw(id));
+    }
+
+    fn key(&mut self, key: Key) -> bool {
+        let by = match key {
+            Key::Left => -1,
+            Key::Right => 1,
+            _ => return false,
+        };
+        self.value += by;
+        true
+    }
+
+    fn pointer(&mut self, e: &Pointer, id: u32) -> bool {
+        let hit = e.kind == PointerKind::Press && e.target == Some(Target::Raw(id));
+        self.value += hit as i32;
+        hit
+    }
+}
+
+struct Copies {
+    count: Stepper,
+}
+
+impl Page for Copies {
+    fn title(&self) -> &str {
+        "Print"
+    }
+
+    fn key(&mut self, key: Key, _: &mut Cx) {
+        self.count.key(key);
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        self.count.pointer(e, 1)
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.heading("Copies");
+        self.count.draw(ui, 1);
+        ui.note("Left and Right change it.");
+    }
+}
+# let _ = Copies { count: Stepper { value: 1 } };
+```
+
+Test it as any page: `Driver::sized` at the sizes it must fit, `d.lint()`
+for text off its box or under the bars, `click` on the spots `d.hits()`
+lists. A widget every app wants belongs in the SDK: it moves into
+`gh0st-app` with its drawing in `gh0st_ui::widgets`, and the apps that
+drew their own copy use it.
+
 ### Text in cells
 
 A page of monospaced text, as Text and the terminal draw, sets it in
