@@ -5,7 +5,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod apps;
-pub mod askpass;
 pub mod backlight;
 pub mod battery;
 pub mod btmgmt;
@@ -32,7 +31,6 @@ pub mod pointer;
 pub mod procfs;
 pub mod recent;
 pub mod rfkill;
-pub mod rootapps;
 pub mod rt;
 pub mod sandbox;
 pub mod script;
@@ -43,6 +41,7 @@ pub mod store;
 pub mod sysconf;
 pub mod trash;
 pub mod uinput;
+pub mod unsandboxed;
 pub mod update;
 pub mod uri;
 pub mod usage;

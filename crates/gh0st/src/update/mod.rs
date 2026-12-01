@@ -57,6 +57,9 @@ pub(crate) fn on_sigterm() {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    // What it writes is root's alone, whatever mask it was started with.
+    // SAFETY: umask only sets this process's mask.
+    unsafe { libc::umask(0o022) };
     // SAFETY: geteuid has no failure mode.
     let root = unsafe { libc::geteuid() } == 0;
     if !root && std::env::var_os("GH0ST_UPDATE_STATE").is_none() {

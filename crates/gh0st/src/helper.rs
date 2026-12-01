@@ -23,15 +23,14 @@
 //!     gh0st-helper bt-classic on|off
 //!     gh0st-helper wifi-powersave on|off
 //!     gh0st-helper hotspot on|off
-//!     gh0st-helper hotspot name NAME
-//!     gh0st-helper hotspot password              the new password
-//!     gh0st-helper hotspot security wpa3|mixed
+//!     gh0st-helper hotspot name NAME             password
+//!     gh0st-helper hotspot password              password, then the new one
+//!     gh0st-helper hotspot security wpa3|mixed   password
 //!     gh0st-helper power off|reboot
 //!     gh0st-helper update-check
 //!     gh0st-helper update-install                password
 //!     gh0st-helper update-autoremove             password
-//!     gh0st-helper root-place STEM PID
-//!     gh0st-helper root-grant STEM on|off        password
+//!     gh0st-helper isolation STEM on|off         password
 //!     gh0st-helper update-stop
 //!     gh0st-helper update-auto on|off            password
 //!     gh0st-helper update-channel stable|edge    password
@@ -77,9 +76,9 @@
 use crate::auth::{self, Auth};
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::rfkill::{self, Radio};
-use gh0st_core::rootapps;
 use gh0st_core::store::{self, Job, Mirror, Request};
 use gh0st_core::sysconf::{self, CpuMode};
+use gh0st_core::unsandboxed;
 use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, FileExt, PermissionsExt};
@@ -171,10 +170,8 @@ pub enum Verb {
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
     StoreUpgrade(Mirror),
-    /// The shell's trampoline for a granted app, into its root cgroup.
-    RootPlace(String, u32),
-    /// Root without a password for an app, or not.
-    RootGrant(String, bool),
+    /// An app in its sandbox (on), or taken out of it.
+    Isolation(String, bool),
 }
 
 /// More apps than this in one install is not a person asking.
@@ -201,7 +198,11 @@ impl Verb {
             | Verb::Dns(_)
             | Verb::UpdateInstall
             | Verb::UpdateAutoremove
-            | Verb::RootGrant(..)
+            | Verb::Isolation(..)
+            // They set the key that reaches the device's SSH.
+            | Verb::HotspotName(_)
+            | Verb::HotspotPassword
+            | Verb::HotspotSecurity(_)
             | Verb::UpdateAuto(_)
             | Verb::UpdateChannel(_)
             | Verb::StoreInstall(..)
@@ -214,9 +215,6 @@ impl Verb {
             Verb::Rfkill(..)
             | Verb::WifiPowersave(_)
             | Verb::Hotspot(_)
-            | Verb::HotspotName(_)
-            | Verb::HotspotPassword
-            | Verb::HotspotSecurity(_)
             | Verb::UsbPower(_)
             // A keyboard that needs a cable and the side switch, typing
             // only what the app that holds it sends.
@@ -232,8 +230,6 @@ impl Verb {
             | Verb::UpdateCheck
             | Verb::UpdateStop
             | Verb::AptClean
-            // What it places can only run the app's own Exec.
-            | Verb::RootPlace(..)
             | Verb::StoreRefresh => false,
         }
     }
@@ -242,6 +238,24 @@ impl Verb {
     pub fn setup_only(&self) -> bool {
         matches!(self, Verb::UserCreate(_) | Verb::SetupFinish)
     }
+}
+
+/// Adds (`out`) or drops `stem` in root's list at `path` of apps out of
+/// their sandbox.
+pub(crate) fn set_unsandboxed(path: &Path, stem: &str, out: bool) -> Result<(), String> {
+    let dir = path.parent().ok_or("no folder")?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut list = unsandboxed::load(path);
+    list.retain(|s| s != stem);
+    if out {
+        list.push(stem.to_string());
+    }
+    gh0st_core::config::write_atomic(path, unsandboxed::text(&list).as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn parse(args: &[String]) -> Option<Verb> {
@@ -291,11 +305,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["update-check"] => Verb::UpdateCheck,
         ["update-install"] => Verb::UpdateInstall,
         ["update-autoremove"] => Verb::UpdateAutoremove,
-        ["root-place", s, pid] if rootapps::is_stem(s) => Verb::RootPlace(
-            s.to_string(),
-            number(pid, i32::MAX as u32).filter(|&p| p > 1)?,
-        ),
-        ["root-grant", s, o] if rootapps::is_stem(s) => Verb::RootGrant(s.to_string(), on(o)?),
+        ["isolation", s, o] if unsandboxed::is_stem(s) => Verb::Isolation(s.to_string(), on(o)?),
         ["update-stop"] => Verb::UpdateStop,
         ["update-auto", s] => Verb::UpdateAuto(on(s)?),
         ["update-channel", "stable"] => Verb::UpdateChannel(false),
@@ -1215,14 +1225,7 @@ fn act(v: Verb) -> Result<(), String> {
             "--no-block",
             "gh0st-update-install.service",
         ]),
-        Verb::RootPlace(stem, pid) => {
-            let caller = std::env::var("PKEXEC_UID")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .ok_or("no caller")?;
-            crate::root::place(&stem, pid, caller)
-        }
-        Verb::RootGrant(stem, on) => crate::root::grant(&stem, on),
+        Verb::Isolation(stem, on) => set_unsandboxed(Path::new(unsandboxed::LIST), &stem, !on),
         Verb::UpdateAutoremove => run(&[
             "systemctl",
             "start",
@@ -1344,6 +1347,10 @@ fn edge_sources(stable: &str) -> Option<String> {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    // pkexec keeps the caller's umask: a file this makes is root's to write
+    // alone, whatever the caller set.
+    // SAFETY: umask only sets this process's mask.
+    unsafe { libc::umask(0o022) };
     let Some(v) = parse(args) else {
         eprintln!(
             "usage: gh0st-helper logs off|ram|persistent | ssh on|off | gpu-mem 16..256 | \
@@ -1352,7 +1359,7 @@ pub fn main(args: &[String]) -> i32 {
              dhcp-hostname on|off | \
              ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | app-keyboard | bt-classic on|off | \
              wifi-powersave on|off | hotspot on|off | hotspot name NAME | hotspot password | \
-             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | root-place STEM PID | root-grant STEM on|off | \
+             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | isolation STEM on|off | \
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
@@ -1370,6 +1377,10 @@ pub fn main(args: &[String]) -> i32 {
     if v.gated() {
         match if v == Verb::VerifyPassword {
             auth::check_fresh()
+        } else if v == Verb::HotspotPassword {
+            // Two lines always, the user's then the new one: the new one
+            // is never read as the user's.
+            auth::check_given(Some(auth::read_password()))
         } else {
             auth::check()
         } {
@@ -1683,9 +1694,11 @@ mod tests {
             ("wifi-powersave on", false),
             ("hotspot on", false),
             ("hotspot off", false),
-            ("hotspot name zero", false),
-            ("hotspot password", false),
-            ("hotspot security wpa3", false),
+            ("hotspot name zero", true),
+            ("hotspot password", true),
+            ("hotspot security wpa3", true),
+            ("isolation zsynth off", true),
+            ("isolation zsynth on", true),
             ("power off", false),
             ("user-create alex", false),
             ("setup-finish", false),

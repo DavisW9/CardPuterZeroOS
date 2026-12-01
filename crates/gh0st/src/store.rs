@@ -35,6 +35,9 @@ const TAG: &str = "apps";
 type Failure = (Outcome, String);
 
 pub fn main(args: &[String]) -> i32 {
+    // What it writes is root's alone, whatever mask it was started with.
+    // SAFETY: umask only sets this process's mask.
+    unsafe { libc::umask(0o022) };
     // SAFETY: geteuid has no failure mode.
     let root = unsafe { libc::geteuid() } == 0;
     if !root && std::env::var_os("GH0ST_STORE_STATE").is_none() {
@@ -879,18 +882,15 @@ fn remove(pkg: &str) -> Result<(), Failure> {
     if code != Some(0) {
         return Err(apt_failure(&out));
     }
-    // Its root grant goes with it: an app installed later under the name
-    // asks again.
+    // Taken out of its sandbox, it goes back in: an app installed later
+    // under the name starts sandboxed.
     if let Some(a) = c.find(pkg)
         && !a.desktop.is_empty()
-        && gh0st_core::rootapps::granted(&a.desktop)
+        && gh0st_core::unsandboxed::listed(&a.desktop)
     {
-        if let Err(e) = crate::root::set(
-            std::path::Path::new(gh0st_core::rootapps::LIST),
-            &a.desktop,
-            false,
-        ) {
-            eprintln!("gh0st store: root grant: {e}");
+        let list = std::path::Path::new(gh0st_core::unsandboxed::LIST);
+        if let Err(e) = crate::helper::set_unsandboxed(list, &a.desktop, false) {
+            eprintln!("gh0st store: isolation: {e}");
         }
     }
     // The app is gone either way: a stale pin only holds Debian's back.

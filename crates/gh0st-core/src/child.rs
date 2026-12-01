@@ -218,6 +218,28 @@ fn group_has_running(pgid: i32) -> bool {
     crate::procfs::processes().any(|p| p.pgrp == pgid && !matches!(p.state, 'T' | 't' | 'Z' | 'X'))
 }
 
+/// Freezes (`on`) or thaws the cgroup at `cg`. A stop reaches only the
+/// group; a freeze reaches every process the app started, one that left
+/// the group (`setsid`) too. False if the kernel refused.
+pub fn freeze(cg: &std::path::Path, on: bool) -> bool {
+    std::fs::write(cg.join("cgroup.freeze"), if on { "1" } else { "0" }).is_ok()
+}
+
+/// Waits up to `ms` until the cgroup at `cg` reports itself frozen.
+pub fn frozen(cg: &std::path::Path, ms: u64) -> bool {
+    let end = crate::rt::now_ms() + ms;
+    loop {
+        let events = std::fs::read_to_string(cg.join("cgroup.events")).unwrap_or_default();
+        if events.lines().any(|l| l == "frozen 1") {
+            return true;
+        }
+        if crate::rt::now_ms() >= end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 pub fn cont(pgid: i32) {
     signal_group(pgid, libc::SIGCONT);
 }

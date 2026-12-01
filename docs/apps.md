@@ -40,9 +40,9 @@ launcher ships.
 - `TryExec` names a program that must exist. If it doesn't, the shell hides
   the entry.
 - An app with `Terminal=true` shows only when a terminal is installed.
-- Every app runs in a sandbox and a cgroup of its own, unless the user, its
-  `Exec` or the Store's `root` mark says otherwise. Its uid, groups,
-  devices and home stay; secrets and other apps don't (`isolation.md`).
+- Every app runs in a sandbox and a cgroup of its own, unless the user
+  takes it out with their password. Its uid, groups, devices and home
+  stay; secrets and other apps don't (`isolation.md`). No app gets root.
 
 ## Opening files
 
@@ -428,13 +428,10 @@ for it, as Fn+K parks it, and gets `pause` and `resume` on its link.
   it looks every 500 ms while such an app runs and the screen is lit: the
   one check that polls. An app on the link never needs it. While another app is in front it reads that app's keys and its
   drawing shows over it.
-- Apps run through `sudo` belong to root and cannot be paused; Fn+K says so
-  and leaves them in front. One keeps the screen on too: the shell can't stop
-  it drawing over the lock screen.
-- An app that runs as root gets `/usr/lib/gh0st/sudo` first on its PATH and
-  `SUDO_ASKPASS`: its sudo asks on the shell's screen, or needs no password
-  once the user allowed it (`isolation.md`, Root apps). One the user allowed
-  starts through `gh0st root-app`, with a clean environment.
+- A paused app is stopped as a process group and its cgroup is frozen, so
+  what it started on its own (`setsid`) stops too. One whose group won't
+  stop (a member stuck in the kernel) stays in front; Fn+K says so, and it
+  keeps the screen on, as the shell can't stop it drawing over the lock.
 
 ## The app menu
 

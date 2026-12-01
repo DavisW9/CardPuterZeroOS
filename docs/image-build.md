@@ -238,6 +238,9 @@ reflash. Don't resize those partitions on a computer: a `/home` that no
 longer mounts stops the boot in emergency mode, with nothing on the panel. machine-id and the random seed are made by systemd.
 SSH host keys are made the first time SSH starts, by an `ExecStartPre`
 drop-in: Debian's `sshd-keygen.service` only runs on systemd's first boot.
+gh0st-base's `sshd_config.d/50-gh0st.conf` makes an address that keeps
+failing to log in wait, up to an hour, and turns off root login and X11
+forwarding. The device's password may be short, and it is sudo's too.
 
 ## Checks
 

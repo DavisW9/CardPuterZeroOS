@@ -36,6 +36,8 @@ pub struct Task {
     pub name: String,
     pub icon: Icon,
     pub pgid: i32,
+    /// Its own cgroup, frozen while it is paused. None on a host.
+    pub cgroup: Option<std::path::PathBuf>,
     pub state: State,
     pub leader_done: bool,
     /// What the panel showed when it was paused. About 106 KB.
@@ -98,6 +100,13 @@ pub struct Task {
 }
 
 impl Task {
+    /// Lets its cgroup run again, if paused in it.
+    pub fn thaw(&self) {
+        if let Some(cg) = &self.cgroup {
+            child::freeze(cg, false);
+        }
+    }
+
     /// The shell types into it, so it reads no device keyboard: the shell
     /// holds that while it is in front.
     pub fn typed_into(&self) -> bool {
@@ -208,6 +217,8 @@ impl Tasks {
             if matches!(t.state, State::Closing { .. }) {
                 return;
             }
+            // A frozen app hears nothing until it thaws.
+            t.thaw();
             child::terminate(t.pgid);
             t.state = State::Closing {
                 since: now,
@@ -232,6 +243,7 @@ impl Tasks {
             // The leader of a paused app died; what is left is stopped and
             // would never exit on its own.
             if t.leader_done && t.state == State::Paused && child::group_alive(t.pgid) {
+                t.thaw();
                 child::terminate(t.pgid);
                 t.state = State::Closing {
                     since: now,
@@ -312,6 +324,7 @@ mod tests {
             name: id.into(),
             icon: Icon::Letter { tint: 0 },
             pgid,
+            cgroup: None,
             state: State::Paused,
             leader_done: false,
             pixels: None,

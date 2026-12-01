@@ -30,8 +30,6 @@ pub enum Origin {
     /// A portal request of `gh0st session`, by its id and what it asks:
     /// `account` or `wallpaper`, the verb of the answer.
     Portal(u64, &'static str),
-    /// An app's sudo, through `gh0st-askpass`, by the helper's id.
-    Sudo(u64),
     /// An app about to open declares what is off until the user says
     /// (`X-Gh0st-Permissions`), by its desktop file.
     Launch(String),
@@ -336,7 +334,6 @@ pub fn bar(origin: &Origin) -> (&'static str, &'static str) {
         Origin::Portal(_, "wallpaper") => ("images", "Wallpaper"),
         Origin::Portal(_, "shot") => ("camera", "Screenshot"),
         Origin::Portal(_, "color") => ("palette", "Pick a colour"),
-        Origin::Sudo(_) => ("shield", "Root"),
         Origin::Launch(_) => ("keyboard", "Permissions"),
         _ => ("key-round", "Keyring"),
     }
@@ -346,7 +343,6 @@ impl View<'_> {
     fn title(&self) -> &str {
         match (&self.ask.origin, &self.ask.kind) {
             (Origin::Stale, _) => "Update the keyring",
-            (Origin::Sudo(_), _) => "Allow root?",
             (Origin::Launch(_), _) => "Direct keyboard?",
             (_, Kind::Password { reason, .. }) if reason.contains(" wants to show ") => {
                 "Show a secret"
@@ -503,7 +499,6 @@ pub fn draw_marked(
     if field {
         let enter = match v.ask.origin {
             Origin::Stale => "update",
-            Origin::Sudo(_) => "allow",
             _ => "unlock",
         };
         let hints = [

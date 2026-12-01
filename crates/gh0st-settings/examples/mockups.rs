@@ -101,9 +101,8 @@ fn sample_state() -> State {
                 ..Default::default()
             },
         },
-        // RaspyJack runs as root, allowed without the password.
-        exempt: (file == "raspyjack.desktop").then_some(gh0st_core::apps::Exempt::Root),
-        root: (file == "raspyjack.desktop").then_some(true),
+        // The user took RaspyJack out of its sandbox.
+        exempt: (file == "raspyjack.desktop").then_some(gh0st_core::apps::Exempt::User),
         // An input method is installed: Music shows its switch.
         input_methods: file == "music.desktop",
         ours: matches!(

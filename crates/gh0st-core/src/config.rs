@@ -458,7 +458,9 @@ fn holder_stopped(f: &std::fs::File) -> bool {
 
 /// Writes through a temp file named for this process and this write, so two
 /// saving at once never write the same temp file, then fsync and rename.
-/// The file keeps its mode: a private one stays private. A symlink is
+/// The file keeps its mode: a private one stays private. Group and world
+/// write never carry over, and a new file is 0644: root writes through
+/// this, and a file others can write would be theirs to change. A symlink is
 /// replaced by a file, as GLib's `g_file_set_contents` does. Followed, a
 /// link in a folder a user can write would aim a root write anywhere.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -470,20 +472,19 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
     let mode = std::fs::metadata(path)
         .ok()
-        .map(|m| m.permissions().mode() & 0o777);
+        .map_or(0o644, |m| m.permissions().mode() & 0o755);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(mode.unwrap_or(0o666))
+        .mode(mode)
         .open(&tmp)?;
-    // The umask may have narrowed it: the old mode exactly, before any data.
-    let r = match mode {
-        Some(m) => f.set_permissions(std::fs::Permissions::from_mode(m)),
-        None => Ok(()),
-    }
-    .and_then(|_| f.write_all(data))
-    .and_then(|_| f.sync_all());
+    // Exactly, before any data: the umask may have narrowed it, or a
+    // caller's (pkexec keeps it) widened it.
+    let r = f
+        .set_permissions(std::fs::Permissions::from_mode(mode))
+        .and_then(|_| f.write_all(data))
+        .and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = r {
         let _ = std::fs::remove_file(&tmp);
@@ -977,6 +978,26 @@ mod tests {
         let map = parse(r#"{"s": "\ud800\u0041", "t": "\ud83d\ude00"}"#).unwrap();
         assert_eq!(map["s"], Value::Str("\u{fffd}A".into()));
         assert_eq!(map["t"], Value::Str("\u{1f600}".into()));
+    }
+
+    #[test]
+    fn a_written_file_is_never_others_to_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch("mode");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        // SAFETY: umask only sets this process's mask; tests that write
+        // files don't depend on it, as write_atomic sets modes itself.
+        let old = unsafe { libc::umask(0) };
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o644, "new: 0644, whatever the umask");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o644, "group and world write never carry over");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o600, "a private one stays private");
+        // SAFETY: as above.
+        unsafe { libc::umask(old) };
     }
 
     #[test]

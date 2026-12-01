@@ -9,7 +9,8 @@ use std::process::{Command, Stdio};
 const PKEXEC: &str = r#"#!/bin/sh
 echo "argv: $*" >> "$SIM_LOG"
 case "$2 $3" in
-  "hotspot password") printf 'stdin: %s\n' "$(/bin/cat)" >> "$SIM_LOG" ;;
+  "hotspot password")
+    { printf 'stdin:'; while IFS= read -r l; do printf ' %s' "$l"; done; echo; } >> "$SIM_LOG" ;;
 esac
 exit 0
 "#;
@@ -46,7 +47,9 @@ fn keys() -> String {
         // Password: a short one is refused before any helper runs.
         &down,
         "enter\nwait 200\ntype abc1234\nenter\nwait 400\n",
-        "enter\nwait 200\ntype goodpass99\nenter\nwait 600\n",
+        "enter\nwait 200\ntype goodpass99\nenter\nwait 200\n",
+        // The user's own password first: the key reaches the device's SSH.
+        "type mypw\nenter\nwait 600\n",
         // Security: the next choice.
         &down,
         &arrow("right"),
@@ -124,8 +127,9 @@ fn the_hotspot_page_drives_the_helper_and_keeps_the_password_off_argv() {
             .any(|l| l.starts_with("nmcli -s") && l.ends_with("connection show gh0st-hotspot")),
         "{log}"
     );
-    // The new password goes on stdin only; the short one never leaves.
-    assert!(log.contains("stdin: goodpass99"), "{log}");
+    // The user's password then the new one go on stdin only; the short
+    // one never leaves.
+    assert!(log.contains("stdin: mypw goodpass99\n"), "{log}");
     assert!(
         !log.lines()
             .any(|l| !l.starts_with("stdin:") && l.contains("goodpass99")),

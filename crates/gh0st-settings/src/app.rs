@@ -59,6 +59,9 @@ enum Ask {
     DateTime,
     HotspotName,
     HotspotPassword,
+    /// The user's password, for the new hotspot password held in
+    /// `hotspot_psk`.
+    HotspotAuth,
     /// The home folder for app `.0`.
     AppFolder(String),
     /// Name servers for every connection.
@@ -212,6 +215,8 @@ pub struct Settings {
     embed: Option<Embed>,
     /// The step is done once the helper or job now running succeeds.
     finish_pending: bool,
+    /// A new hotspot password waiting for the user's: wiped once sent.
+    hotspot_psk: Option<String>,
     /// Done or Skip was pressed while a change was still being made: go on
     /// once it is, as closing the step would stop it halfway.
     finish_when_idle: bool,
@@ -262,6 +267,7 @@ impl Settings {
             gpu_asked: false,
             embed: None,
             finish_pending: false,
+            hotspot_psk: None,
             finish_when_idle: false,
             net_again: false,
             radios: rfkill::set,
@@ -414,13 +420,9 @@ impl Settings {
             .unwrap_or_default();
         s.clock_24h = config.clock_24h();
         let pins = apps::load_pins();
-        let catalog = gh0st_core::store::Catalog::load();
-        let root = |a: &apps::App| {
-            catalog.as_ref().is_some_and(|c| {
-                c.by_desktop(a.id())
-                    .is_some_and(|e| e.flags.has(gh0st_core::store::Flags::ROOT))
-            })
-        };
+        let out =
+            gh0st_core::unsandboxed::load(std::path::Path::new(gh0st_core::unsandboxed::LIST));
+        let out = |a: &apps::App| out.iter().any(|s| s == a.id());
         let home = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_default();
@@ -430,12 +432,11 @@ impl Settings {
                 .into_iter()
                 .filter(|a| a.file != "settings.desktop" && !a.entry.no_display)
                 .map(|a| AppRow {
-                    root: (apps::exempt(&a, root(&a)) == Some(apps::Exempt::Root)
-                        && !a.entry.terminal)
-                        .then(|| gh0st_core::rootapps::granted(a.id())),
-                    isolation: apps::isolation(&config, &a, root(&a)),
-                    exempt: apps::exempt(&a, root(&a)),
-                    input_methods: bridges && !a.ours && apps::exempt(&a, root(&a)).is_none(),
+                    isolation: apps::isolation(&config, &a, out(&a)),
+                    exempt: apps::exempt(&a, out(&a)),
+                    input_methods: bridges
+                        && !a.ours
+                        && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
                     ours: a.ours,
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
@@ -706,14 +707,21 @@ impl Settings {
                     cx.toast("Runs on when you leave it; it may draw over the screen");
                 }
             }
+            // Root's list, behind the password: no program of the user can
+            // take an app out of its sandbox.
             Setting::AppIsolate(file) => {
                 let on = !self.app(file).is_some_and(|a| a.isolation.sandbox);
-                cx.settings().set_bool(&apps::app_key(file, "isolate"), on);
-                cx.toast(if on {
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                let done = if on {
                     "Isolated from the next time it opens"
                 } else {
                     "Off from the next time it opens: it can reach all your files"
-                });
+                };
+                self.helper(
+                    cx,
+                    &["isolation", &stem, if on { "on" } else { "off" }],
+                    done,
+                );
             }
             Setting::AppNetwork(file) | Setting::AppCamera(file) | Setting::AppMic(file) => {
                 let (leaf, now) = match (s, self.app(file).map(|a| a.isolation.grants)) {
@@ -723,20 +731,6 @@ impl Settings {
                 };
                 cx.settings().set_bool(&apps::app_key(file, leaf), !now);
                 cx.toast("Counts from the next time it opens");
-            }
-            Setting::AppRoot(file) => {
-                let on = !self.app(file).and_then(|a| a.root).unwrap_or(false);
-                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
-                let done = if on {
-                    "Root without a password from its next open"
-                } else {
-                    "It asks for your password from now"
-                };
-                self.helper(
-                    cx,
-                    &["root-grant", &stem, if on { "on" } else { "off" }],
-                    done,
-                );
             }
             Setting::AppInput(file) => {
                 let on = !self.app(file).is_some_and(|a| a.isolation.grants.input);
@@ -1520,12 +1514,25 @@ impl Settings {
             }
             Ask::HotspotPassword => match hotspot::password_problem(&text) {
                 Some(why) => self.reject(cx, why, Ask::HotspotPassword, ""),
-                // On stdin, as a password verb's would be: never in argv.
+                // The user's own first: the key reaches the device's SSH.
                 None => {
-                    let call = HelperCall::new(&["hotspot", "password"], "Password saved");
-                    self.helper_with_password(cx, call, &mut text);
+                    if let Some(mut old) = self.hotspot_psk.replace(std::mem::take(&mut text)) {
+                        wipe(&mut old);
+                    }
+                    self.ask(Dialog::Password { wrong: false }, Ask::HotspotAuth);
                 }
             },
+            // Both on stdin, the user's then the new one: never in argv.
+            Ask::HotspotAuth => {
+                let psk = self.hotspot_psk.take();
+                if let (Some(mut psk), false) = (psk, text.is_empty()) {
+                    let mut both = format!("{text}\n{psk}");
+                    wipe(&mut psk);
+                    wipe(&mut text);
+                    let call = HelperCall::new(&["hotspot", "password"], "Password saved");
+                    self.helper_with_password(cx, call, &mut both);
+                }
+            }
             Ask::DateTime => {
                 let epoch = pages::parse_date_time(&text)
                     .and_then(|(y, mon, d, h, min)| rt::local_epoch(y, mon, d, h, min));
@@ -2376,6 +2383,15 @@ impl Settings {
                             Some("update-channel") => {
                                 self.state.updates.channel = call.args[1].clone();
                             }
+                            Some("isolation") => {
+                                let on = call.args.get(2).map(String::as_str) == Some("on");
+                                let file = format!("{}.desktop", call.args[1]);
+                                if let Some(a) = self.state.apps.iter_mut().find(|a| a.file == file)
+                                {
+                                    a.isolation.sandbox = on;
+                                    a.exempt = (!on).then_some(apps::Exempt::User);
+                                }
+                            }
                             _ => {}
                         }
                         cx.toast(&call.done);
@@ -2385,6 +2401,10 @@ impl Settings {
                         if self.finish_pending {
                             self.finish(cx);
                         }
+                    }
+                    // The new one went with the wrong password: type both again.
+                    Outcome::Ask { .. } if call.args == ["hotspot", "password"] => {
+                        fail(cx, "Wrong password");
                     }
                     Outcome::Ask { wrong } => self.ask_password(cx, call.clone(), wrong),
                     Outcome::Locked(secs) => {

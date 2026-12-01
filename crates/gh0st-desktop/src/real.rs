@@ -91,7 +91,7 @@ struct Panel {
 }
 
 /// The device's apps that can show on the TV: all on home but the Desktop
-/// itself and those that run as root.
+/// itself.
 fn device_apps() -> Vec<apps::App> {
     let c = config::Config::load(&config::default_path());
     // A stock Exec may be relative to the app folder, whatever our cwd.
@@ -99,7 +99,7 @@ fn device_apps() -> Vec<apps::App> {
         |p: &Path| gh0st_core::desktop::is_executable(&Path::new(child::APP_CWD).join(p));
     apps::scan_with(&apps::Dirs::from_env(), &c, executable)
         .into_iter()
-        .filter(|a| a.file != "desktop.desktop" && !apps::runs_as_root(&a.entry.exec))
+        .filter(|a| a.file != "desktop.desktop")
         .collect()
 }
 
@@ -979,7 +979,7 @@ impl Tv for Real {
             .parent()
             .unwrap_or(Path::new("/run"))
             .to_path_buf();
-        let iso = apps::isolation(&c, &app, false);
+        let iso = apps::isolation(&c, &app, apps::taken_out(&app));
         let fb = pair.fb.to_string_lossy().into_owned();
         let event = pair.event.to_string_lossy().into_owned();
         // In its sandbox the pair stands where the device's own are; outside
