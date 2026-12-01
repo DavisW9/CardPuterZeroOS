@@ -198,8 +198,10 @@ every app: Esc held 3 s sends SIGTERM, and its strip in the top bar's place
 says so from 0.5 s. The SDK then calls `stop` on every page, top first, and
 exits. Esc on the first page has no page to go back to, so the SDK tells
 the shell (`close-hint`) and the strip shows at once. Without the shell,
-stock's launcher holds Esc the same 3 s. Close app in the menu and
-`cx.quit()` end the app too.
+stock's launcher holds Esc the same 3 s. A mouse's middle button held is
+the same hold. Close app, the menu's last row, is the same close as a
+command, for a mouse or a touch: it asks, then every page stops as on
+SIGTERM. `cx.quit()` ends the app from code.
 
 ## Keys
 

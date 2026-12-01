@@ -445,7 +445,8 @@ the same.
   scrolling. Group them under short headings.
 - Settings the user changes often go in the menu as toggles and choices.
   The rest stay on the app's settings page, opened from the menu.
-- The SDK adds Help and Close app last.
+- The SDK adds Help and Close app last. Close app is what Esc held does,
+  as a row: it asks first.
 
 **Help**
 - Help lists the chips on screen, what Esc and Enter do, every key of the
@@ -476,8 +477,10 @@ the same.
 - Exit normally. The shell returns when the whole process group is gone, so
   a background child keeps the app open.
 - Esc held 3 s closes the app in front, on any page: the shell sends
-  SIGTERM to the group, and SIGKILL 3 s later. It is the one way, for our
-  apps and stock ones alike, and stock's launcher keeps the same timing.
+  SIGTERM to the group, and SIGKILL 3 s later. It is the one gesture, for
+  our apps and stock ones alike, and stock's launcher keeps the same
+  timing. An SDK app's menu ends in Close app, the same close as a
+  command, for a mouse or a touch.
   Apps should exit cleanly on SIGTERM, and never close themselves on a
   held Esc.
 - From 0.5 s held, a strip in the top bar's place shows the app's icon,

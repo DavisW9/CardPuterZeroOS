@@ -303,6 +303,10 @@ Let go before 3 s and the strip goes; nothing else happens. A mouse's
 middle or back button held is the same hold, and its strip reads "Hold the
 button to close Notes".
 
+The menu's last row, Close app, is the same close as a command, for a
+mouse or a touch. It asks first, then the app stops as it does at SIGTERM.
+Stock apps have no such row: the held button closes them.
+
 An Esc on an app's first page has no page to go back to, so the app asks
 the shell to show the strip at once, with its line empty, for 2 s. The Esc
 of a deeper page goes back that one step, even held.
@@ -433,7 +437,8 @@ Asking first:
 ![The menu](design/21-menu.png)
 
 8 opens the app's menu over the page: its commands, grouped, with their keys
-in pills on the right. The SDK adds Help and Close app at the end. While the
+in pills on the right. The SDK adds Help and Close app at the end: the
+close Esc held gives, as a row to click. While the
 menu is open its chip on 8 is lit, and 8 closes it.
 
 ![The context menu](design/21b-context-menu.png)
