@@ -53,7 +53,7 @@ from ctypes import (
     c_uint64,
     c_void_p,
 )
-from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence, Union
+from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence, Union, overload
 
 __all__ = [
     "SDK", "run", "quit", "Page", "Ui", "Cx", "Bars", "Commands", "Key", "Step",
@@ -624,10 +624,8 @@ class Field(_Owned):
     ``typing`` returns True. ``masked``: dots, for a password."""
     _free = staticmethod(lambda h: _lib.gh0st_field_free(h))
 
-    def __init__(self, text: str = "", masked: bool = False) -> None:
+    def __init__(self, masked: bool = False) -> None:
         super().__init__(_lib.gh0st_field_new(masked))
-        if text:
-            self.text = text
 
     def key(self, key: Key) -> Edit:
         k = key._c()
@@ -637,9 +635,9 @@ class Field(_Owned):
     def text(self) -> str:
         return _text(_lib.gh0st_field_text(self._h))
 
-    @text.setter
-    def text(self, value: str) -> None:
-        _lib.gh0st_field_set(self._h, _s(value))
+    def set(self, text: str) -> None:
+        """Replaces the text."""
+        _lib.gh0st_field_set(self._h, _s(text))
 
 
 class Scroll(_Owned):
@@ -668,7 +666,8 @@ class Row:
     """One row of a list. Build it with a constructor, and pass options as
     keywords: ``Row.toggle("Sounds", on, icon="volume-2")``.
 
-    Options: ``icon`` (a Lucide name), ``note`` (a second line),
+    Options: ``value`` (a link's current value), ``icon`` (a Lucide
+    name), ``note`` (a second line),
     ``disabled`` (why it can't be used now), ``dim``, ``plain``, ``blank``,
     ``danger``, ``armed``, ``marked``.
     """
@@ -692,9 +691,10 @@ class Row:
         return cls(0, label, **kw)
 
     @classmethod
-    def link(cls, label: str, value: str = "", **kw: Any) -> "Row":
-        """Opens something: a chevron, and the current value if given."""
-        return cls(1, label, value, **kw)
+    def link(cls, label: str, **kw: Any) -> "Row":
+        """Opens something: a chevron, and the current value if given as
+        ``value``."""
+        return cls(1, label, **kw)
 
     @classmethod
     def info(cls, label: str, value: str, **kw: Any) -> "Row":
@@ -722,7 +722,7 @@ class Row:
         return cls(6, label, on=picked, **kw)
 
     @classmethod
-    def tag(cls, label: str, word: str, tone: Tone = Tone.INFO, **kw: Any) -> "Row":
+    def tag(cls, label: str, word: str, tone: Tone, **kw: Any) -> "Row":
         """A count or a word in a tone."""
         return cls(7, label, word, tone=tone, **kw)
 
@@ -739,19 +739,21 @@ class Row:
 
 class Item:
     """An app as home shows it, for :meth:`Ui.apps` and :meth:`Ui.tiles`.
-    With no ``icon``, ``letter`` (or the label's first) on a tint."""
-    __slots__ = ("label", "note", "icon", "letter", "tint", "count", "tag", "tag_tone")
+    With no ``icon``, ``letter`` (or the label's first) on a tint.
+    ``tag`` is a word and its tone: ``("Update", Tone.INFO)``."""
+    __slots__ = ("label", "note", "icon", "letter", "tint", "count", "tag")
 
-    def __init__(self, label: str, note: str = "", icon: str = "", letter: str = "",
-                 tint: int = 0, count: int = 0, tag: str = "",
-                 tag_tone: Tone = Tone.INFO) -> None:
+    def __init__(self, label: str, *, note: str = "", icon: str = "", letter: str = "",
+                 tint: int = 0, count: int = 0,
+                 tag: Optional[tuple[str, Tone]] = None) -> None:
         self.label, self.note, self.icon, self.letter = label, note, icon, letter
-        self.tint, self.count, self.tag, self.tag_tone = tint, count, tag, tag_tone
+        self.tint, self.count, self.tag = tint, count, tag
 
     def _c(self, keep: list) -> _Item:
+        word, tone = self.tag or ("", Tone.INFO)
         return _Item(ctypes.sizeof(_Item), _s(self.label, keep), _s(self.note, keep),
                      _s(self.icon, keep), ord(self.letter[0]) if self.letter else 0,
-                     self.tint, self.count, _s(self.tag, keep), int(self.tag_tone))
+                     self.tint, self.count, _s(word, keep), int(tone))
 
 
 class KeyHint(NamedTuple):
@@ -807,7 +809,7 @@ class Ui:
     def space(self, px: int) -> None:
         _lib.gh0st_ui_space(self._h, px)
 
-    def progress(self, label: str, percent: Optional[int] = None, phase: int = 0) -> None:
+    def progress(self, label: str, percent: Optional[int], phase: int = 0) -> None:
         """A labelled bar, 0 to 100; None moves a segment at ``phase``."""
         _lib.gh0st_ui_progress(self._h, _s(label), -1 if percent is None else percent,
                                phase & 0xFF)
@@ -818,9 +820,10 @@ class Ui:
         arr, n = _hints(keys, keep)
         _lib.gh0st_ui_keys(self._h, arr, n)
 
-    def notice(self, icon: str, text: str, note: str = "",
-               keys: Iterable[Union[KeyHint, tuple]] = (), tone: Optional[Tone] = None) -> None:
-        """An icon in a tone, a line, a note and the keys that act."""
+    def notice(self, icon: str, tone: Optional[Tone], text: str, note: str,
+               keys: Iterable[Union[KeyHint, tuple]] = ()) -> None:
+        """An icon in a tone (None: the usual one), a line, a note and the
+        keys that act."""
         keep: list = []
         arr, n = _hints(keys, keep)
         _lib.gh0st_ui_notice(self._h, _s(icon), -1 if tone is None else int(tone),
@@ -842,7 +845,7 @@ class Ui:
         arr = (_Item * max(1, len(items)))(*[i._c(keep) for i in items])
         _lib.gh0st_ui_tiles(self._h, grid._h, arr, len(items))
 
-    def field(self, field: Field, placeholder: str = "", focused: bool = True) -> None:
+    def field(self, field: Field, placeholder: str, focused: bool) -> None:
         _lib.gh0st_ui_field(self._h, field._h, _s(placeholder), focused)
 
     def scroll_text(self, scroll: Scroll, text: str) -> None:
@@ -928,15 +931,18 @@ class Bars:
         _lib.gh0st_bars_no_menu(self._h)
         return self
 
-    def chip(self, key: int, icon: str, word: str, look: Chip = Chip.NORMAL,
-             run: Union[int, CommandFn, None] = None) -> "Bars":
+    def chip(self, key: int, icon: str, word: str, look: Chip = Chip.NORMAL) -> "Bars":
         """A chip over key 4 to 7. Its key comes to ``Page.key`` as
-        ``key.soft``, or ``run`` runs: a command id or a function."""
-        if run is None:
-            _lib.gh0st_bars_chip(self._h, key, _s(icon), _s(word), int(look))
-        else:
-            cid = self._page._command_id(run)
-            _lib.gh0st_bars_chip_runs(self._h, key, _s(icon), _s(word), int(look), cid)
+        ``key.soft``."""
+        _lib.gh0st_bars_chip(self._h, key, _s(icon), _s(word), int(look))
+        return self
+
+    def chip_runs(self, key: int, icon: str, word: str, run: Union[int, CommandFn],
+                  look: Chip = Chip.NORMAL) -> "Bars":
+        """A chip that runs a command: an id for ``Page.command``, or a
+        function ``fn(cx, step)``."""
+        cid = self._page._command_id(run)
+        _lib.gh0st_bars_chip_runs(self._h, key, _s(icon), _s(word), int(look), cid)
         return self
 
     def hint(self, key: str, label: str) -> "Bars":
@@ -1023,7 +1029,7 @@ class Dialog:
         return cls(0, title, line, **opts)
 
     @classmethod
-    def text(cls, title: str, placeholder: str = "", **opts: Any) -> "Dialog":
+    def text(cls, title: str, placeholder: str, **opts: Any) -> "Dialog":
         """One line of text, up to 255 bytes."""
         return cls(1, title, opts.pop("line", ""), placeholder, **opts)
 
@@ -1082,11 +1088,17 @@ class Cx:
         """Draws again after ``ready``, which draws only when asked."""
         _lib.gh0st_cx_redraw(self._h)
 
-    def toast(self, text: str, tone: Optional[Tone] = None) -> None:
-        if tone is None:
-            _lib.gh0st_cx_toast(self._h, _s(text))
+    @overload
+    def toast(self, text: str, /) -> None: ...
+    @overload
+    def toast(self, tone: Tone, text: str, /) -> None: ...
+
+    def toast(self, a: Union[str, Tone], b: Optional[str] = None, /) -> None:
+        """A toast: ``toast(text)``, or ``toast(tone, text)`` in a tone."""
+        if b is None:
+            _lib.gh0st_cx_toast(self._h, _s(str(a)))
         else:
-            _lib.gh0st_cx_toast_tone(self._h, int(tone), _s(text))
+            _lib.gh0st_cx_toast_tone(self._h, int(a), _s(b))
 
     def notify(self, text: str) -> None:
         """A toast in the app, or the shell's over whatever is in front."""
@@ -1117,15 +1129,22 @@ class Cx:
     def sound(self, sound: Sound) -> None:
         _lib.gh0st_cx_sound(self._h, int(sound))
 
-    def ask(self, dialog: Dialog, then: Optional[Callable[["Cx", Answer], None]] = None,
-            id: int = 0) -> None:
-        """Opens a dialog. Its answer comes to ``then(cx, answer)``, or to
-        ``Page.answer`` with ``id``."""
-        if then is not None:
-            id = self._page._answer_id(then)
+    @overload
+    def ask(self, id: int, dialog: Dialog, /) -> None: ...
+    @overload
+    def ask(self, dialog: Dialog, then: Callable[["Cx", Answer], None], /) -> None: ...
+
+    def ask(self, a: Union[int, Dialog], b: Any, /) -> None:
+        """Opens a dialog. ``ask(id, dialog)``: its answer comes to
+        ``Page.answer`` with ``id``. ``ask(dialog, then)``: to
+        ``then(cx, answer)``."""
+        if isinstance(a, Dialog):
+            dialog, aid = a, self._page._answer_id(b)
+        else:
+            dialog, aid = b, int(a)
         keep: list = []
         d = dialog._c(keep)
-        _lib.gh0st_cx_ask(self._h, id, ctypes.byref(d))
+        _lib.gh0st_cx_ask(self._h, aid, ctypes.byref(d))
 
     @property
     def asking(self) -> bool:
@@ -1155,24 +1174,25 @@ class Cx:
         return _lib.gh0st_cx_to_next_minute(self._h)
 
     def spawn(self, argv: Sequence[str],
-              on_line: Optional[Callable[["Cx", str], None]] = None,
-              on_done: Optional[Callable[["Cx", Optional[int]], None]] = None,
-              input: Union[str, bytes, None] = None) -> int:
-        """Runs a program, no shell, in the loop. Its lines come to
-        ``on_line(cx, line)`` and its exit code to ``on_done(cx, code)``;
-        without them, to ``Page.job``. It gets SIGTERM when the page
-        closes. ``input`` goes to its stdin, which then closes."""
+              fn: Optional[Callable[["Cx", JobEvent], None]] = None) -> int:
+        """Runs a program, no shell, in the loop. Each line, then its end,
+        comes to ``fn(cx, event)``; without it, to ``Page.job``. It gets
+        SIGTERM when the page closes."""
         keep: list = []
         arr = (Str * max(1, len(argv)))(*[_s(a, keep) for a in argv])
-        if input is None:
-            job = _lib.gh0st_cx_spawn(self._h, arr, len(argv))
-        else:
-            b = _bytes(input)
-            job = _lib.gh0st_cx_spawn_with_input(self._h, arr, len(argv),
-                                                 ctypes.cast(c_char_p(b), c_void_p), len(b))
-        if job and (on_line or on_done):
-            self._page._jobs[job] = (on_line, on_done)
+        job = _lib.gh0st_cx_spawn(self._h, arr, len(argv))
+        if job and fn is not None:
+            self._page._jobs[job] = fn
         return job
+
+    def spawn_with_input(self, argv: Sequence[str], input: Union[str, bytes]) -> int:
+        """As :meth:`spawn` with no function, with ``input`` on its stdin,
+        which then closes."""
+        keep: list = []
+        arr = (Str * max(1, len(argv)))(*[_s(a, keep) for a in argv])
+        b = _bytes(input)
+        return _lib.gh0st_cx_spawn_with_input(self._h, arr, len(argv),
+                                              ctypes.cast(c_char_p(b), c_void_p), len(b))
 
     def watch(self, fd: int) -> int:
         """Joins an fd of the page's own to the loop: ``Page.ready`` when
@@ -1538,17 +1558,12 @@ def _job(u: int, c: int, job: int, e: Any) -> None:
     p = _page(u)
     ev = e[0]
     event = JobEvent(ev.kind, _text(ev.line), ev.code if ev.has_code else None)
-    fns = p._jobs.get(job)
-    if fns is None:
+    fn = p._jobs.get(job)
+    if fn is None:
         return p.job(job, event, Cx(c, p))
-    on_line, on_done = fns
-    if event.kind == JobEvent.LINE:
-        if on_line:
-            on_line(Cx(c, p), event.line)
-    elif event.kind == JobEvent.DONE:
+    if event.kind == JobEvent.DONE:
         del p._jobs[job]
-        if on_done:
-            on_done(Cx(c, p), event.code)
+    fn(Cx(c, p), event)
 
 
 @_guard()

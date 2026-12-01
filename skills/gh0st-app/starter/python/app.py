@@ -48,10 +48,11 @@ class Home(g.Page):
         self.name = cx.get_str(NAME) or self.name
         cx.keep_awake(self.awake)
         # Slow work runs as a job: the page never waits on it.
-        cx.spawn(["uname", "-r"], on_line=self.got_kernel)
+        cx.spawn(["uname", "-r"], self.got_kernel)
 
-    def got_kernel(self, cx: g.Cx, line: str) -> None:
-        self.kernel = line
+    def got_kernel(self, cx: g.Cx, e: g.JobEvent) -> None:
+        if e.kind == g.JobEvent.LINE:
+            self.kernel = e.line
 
     def rename(self, cx: g.Cx, step: g.Step) -> None:
         cx.ask(g.Dialog.text("Your name", "name", value=self.name, yes="save"), self.renamed)
@@ -80,7 +81,7 @@ class Home(g.Page):
     def draw(self, ui: g.Ui) -> None:
         ui.list(self.list, [
             g.Row.text("Say hello", icon="sparkles"),
-            g.Row.link("Your name", self.name, icon="user"),
+            g.Row.link("Your name", value=self.name, icon="user"),
             g.Row.toggle("Keep screen on", self.awake, icon="sun"),
             g.Row.info("Kernel", self.kernel, icon="cpu"),
         ])

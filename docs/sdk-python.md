@@ -10,6 +10,26 @@ compiler, no Pillow and nothing from pip.
 reaches it. `lifecycle.md` has the order the hooks come in. The package
 is `crates/gh0st-app-c/python/gh0st_app`, and it is typed.
 
+## The same calls as C++
+
+Each call takes the parameters `gh0st_app.hpp` gives it, in the same
+order, with the same defaults: `ui.notice(icon, tone, text, note)`,
+`ui.field(field, placeholder, focused)`, `Field(masked=False)`. Where C++
+has two forms of one name, Python takes both: `cx.toast(text)` and
+`cx.toast(tone, text)`, `cx.ask(id, dialog)` and `cx.ask(dialog, then)`.
+Python differs only where the language does:
+
+- What C++ sets with a chained call is a keyword: `Row.link("About",
+  value="1.0", icon="info")`, `Item("Notes", tag=("New", g.Tone.INFO))`,
+  `Dialog.text("Rename", "name", value=name)`, `c.action(fn, "Find",
+  keys="n")`.
+- A read with no arguments is a property: `field.text`, `list.selected`,
+  `cx.in_front`, `cx.data_dir`, `answer.yes`, `key.char`.
+- A command, a chip, a dialog, a timer or a job takes a function where
+  C++ takes one, and an id where C++ takes an id.
+- `run(page, app_id)` takes the app's id, since a script's program name
+  is `python3`.
+
 ## Hello
 
 ```python
@@ -95,6 +115,7 @@ def key(self, key: g.Key, cx: g.Cx) -> None:
 ```python
 def bars(self, b: g.Bars) -> None:
     b.chip(5, "minus", "Less").chip(6, "rotate-cw", "Reset", g.Chip.DANGER)
+    b.chip_runs(7, "plus", "More", self.more)
 
 def commands(self, c: g.Commands) -> None:
     c.group("View")
@@ -160,6 +181,8 @@ def renamed(self, cx: g.Cx, answer: g.Answer) -> None:
 
 `Dialog.confirm`, `text`, `password` and `device_password` ask; `value`,
 `line`, `yes`, `no`, `error`, `also`, `danger` and `hold` shape them.
+`cx.ask(RENAME, dialog)` sends the answer to `answer` with that id
+instead. `field.set(text)` fills a field; `field.text` reads it.
 
 ## Jobs and timers
 
@@ -167,15 +190,19 @@ Hooks run on the loop and must return at once. Slow work is a job:
 
 ```python
 def start(self, cx: g.Cx) -> None:
-    cx.spawn(["uname", "-r"], on_line=self.got, on_done=self.ended)
+    cx.spawn(["uname", "-r"], self.got)
     cx.after(cx.to_next_minute(), self.tick)
 
-def got(self, cx: g.Cx, line: str) -> None:
-    self.kernel = line
-
-def ended(self, cx: g.Cx, code: int | None) -> None:
-    ...
+def got(self, cx: g.Cx, e: g.JobEvent) -> None:
+    if e.kind == g.JobEvent.LINE:
+        self.kernel = e.line
+    elif e.kind == g.JobEvent.DONE and e.code != 0:
+        self.kernel = "unknown"
 ```
+
+Each line comes as `JobEvent.LINE`, then the end as `JobEvent.DONE`
+with the exit code, None when a signal ended it. `cx.spawn_with_input(argv,
+data)` writes `data` to the job's stdin; its events come to `job`.
 
 Closing a page ends its timers and sends SIGTERM to its jobs. The
 library reaps every child, so `subprocess` would never see its own end:

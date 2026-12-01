@@ -24,11 +24,12 @@ class Tour(g.Page):
         c.toggle(self.flip, "Night", self.night, keys="n")
 
     def start(self, cx: g.Cx) -> None:
-        cx.spawn(["echo", "from a job"], on_line=self.got)
+        cx.spawn(["echo", "from a job"], self.got)
         cx.after(100, self.tick)
 
-    def got(self, cx: g.Cx, line: str) -> None:
-        self.line = line
+    def got(self, cx: g.Cx, e: g.JobEvent) -> None:
+        if e.kind == g.JobEvent.LINE:
+            self.line = e.line
 
     def tick(self, cx: g.Cx) -> None:
         self.ticked = True
@@ -58,7 +59,7 @@ class Tour(g.Page):
     def draw(self, ui: g.Ui) -> None:
         ui.list(self.list, [
             g.Row.toggle("Night", self.night, icon="sun"),
-            g.Row.link("Rename", self.name),
+            g.Row.link("Rename", value=self.name),
             g.Row.info("Count", str(self.count)),
             g.Row.text(self.line),
             g.Row.text("Ticked" if self.ticked else "Waiting"),
