@@ -1,27 +1,35 @@
 //! `gh0st store job` and `gh0st store refresh`: the Store's engine.
 //! systemd runs it as root (`gh0st-store.service`), never the app. It
-//! fetches and checks the signed catalog, and installs, updates and removes
+//! builds the catalog from M5's registry, and installs, updates and removes
 //! apps with apt. It writes the files `gh0st_core::store` reads. The design
 //! is in docs/store.md.
 
 use crate::update::{self, Reporter, STOP, apt};
 use gh0st_core::notify::{self, Notice};
-use gh0st_core::store::{self, App, Catalog, Job, Mirror, Outcome, Pinned, Request, State};
+use gh0st_core::registry;
+use gh0st_core::store::{self, App, Catalog, Icons, Job, Mirror, Outcome, Pinned, Request, State};
 use gh0st_core::update::{Outcome as UpOutcome, Phase};
+use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
 /// Lists older than this are fetched again before an install.
 const LISTS_FRESH_SECS: u64 = 86_400;
-/// A catalog older than this is fetched again before an install.
+/// A catalog older than this is built again before an install.
 const CATALOG_FRESH_SECS: u64 = 86_400;
+/// A catalog this old is not installed from: one the device can't refresh
+/// can't hide updates for long.
+const CATALOG_VALID_SECS: u64 = 30 * 86_400;
 /// Room kept free past what an install needs.
 const SPARE_BYTES: u64 = 100_000_000;
-const CATALOG_MAX: &str = "4000000";
-const SIG_MAX: &str = "100000";
-/// About and icons are pinned by size; this only bounds a wrong file.
-const ART_MAX: &str = "16000000";
+/// M5's registry is about 1.2 MB.
+const REGISTRY_MAX: usize = gh0st_core::json::MAX_INPUT;
+/// M5's icons are 256 px PNGs of about 45 KB.
+const ICON_MAX: usize = 2_000_000;
+/// The pack's icons: a tile shows 36 px, a page 48.
+const ICON_PX: u32 = 48;
 /// How often the download percent is sampled.
 const SAMPLE_MS: u64 = 250;
 
@@ -100,7 +108,7 @@ fn run_job(req: Request) -> i32 {
     let r = match req.job {
         Job::Refresh => {
             let mut rep = Reporter::at(store::progress_path(), false);
-            refresh(&mut st, &mut rep)
+            refresh(&mut st, &mut rep, req.mirror)
         }
         Job::Install(pkgs) => install_job(&mut st, &pkgs, req.mirror),
         Job::Upgrade => upgrade(&mut st, req.mirror),
@@ -140,7 +148,7 @@ pub(crate) fn daily() {
     st.failed.clear();
     st.detail.clear();
     let mut rep = Reporter::at(store::progress_path(), false);
-    let r = refresh(&mut st, &mut rep);
+    let r = refresh(&mut st, &mut rep, Mirror::Auto);
     drop(rep);
     finish(&mut st, r);
 }
@@ -225,14 +233,13 @@ fn apt_failure(out: &str) -> Failure {
 
 // ------------------------------------------------------------ refresh
 
-/// Fetches the catalog and its signature, checks them, then whatever
-/// about and icons it names. All of it lands, or none: the catalog last.
-fn refresh(st: &mut State, rep: &mut Reporter) -> Result<(), Failure> {
+/// Builds the catalog, about and icons from M5's registry. All of it
+/// lands, or none: the catalog last.
+fn refresh(st: &mut State, rep: &mut Reporter, mirror: Mirror) -> Result<(), Failure> {
     // No route check first: curl says when it can't connect.
     if update::clock_behind() {
         return Err((Outcome::Clock, String::new()));
     }
-    let site = store::site().ok_or((Outcome::Failed, "No Gh0st OS source".into()))?;
     // Inside an install it stays that app's run, so the app shows it busy.
     let item = if rep.keep_item {
         rep.p.item.clone()
@@ -244,49 +251,231 @@ fn refresh(st: &mut State, rep: &mut Reporter) -> Result<(), Failure> {
     let tmp = dir.join(".new");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| (Outcome::Failed, e.to_string()))?;
-    let r = refresh_into(st, &site, &dir, &tmp);
+    let r = refresh_into(st, &dir, &tmp, mirror);
     let _ = std::fs::remove_dir_all(&tmp);
     r
 }
 
-fn refresh_into(st: &mut State, site: &str, dir: &Path, tmp: &Path) -> Result<(), Failure> {
-    let (cat, sig) = (tmp.join("catalog"), tmp.join("catalog.sig"));
-    curl(&format!("{site}/catalog"), &cat, CATALOG_MAX)?;
-    curl(&format!("{site}/catalog.sig"), &sig, SIG_MAX)?;
-    let old = Catalog::load();
-    let new =
-        store::verify(&cat, &sig, old.as_ref(), update::now()).map_err(|o| (o, String::new()))?;
-    let Some(c) = new.as_ref().or(old.as_ref()) else {
-        return Err((Outcome::Failed, "no catalog".into()));
-    };
-    let mut landed = Vec::new();
-    for (name, pin) in [("about", &c.about), ("icons", &c.icons)] {
-        if pin.matches(&dir.join(name)) {
-            continue;
+fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Result<(), Failure> {
+    let reg = fetch_registry(&store::registry_source(), &tmp.join("registry.json"), false)?;
+    // Only the China mirror's URLs come from it: without it, GitHub's serve.
+    let cn = match mirror {
+        Mirror::GitHub => None,
+        Mirror::Auto | Mirror::China => {
+            fetch_registry(&store::cn_registry_source(), &tmp.join("cn.json"), true)
+                .inspect_err(|(_, e)| eprintln!("gh0st store: China's list: {e}"))
+                .ok()
         }
-        let to = tmp.join(name);
-        curl(&format!("{site}/{name}-{}", pin.sha256), &to, ART_MAX)
-            .and_then(|()| pinned(pin, &to))
-            // A CDN edge between versions: the next refresh gets it.
-            .map_err(|(o, _)| (o, "The app list is changing. Try again soon".into()))?;
-        landed.push(name);
+    };
+    let l = registry::read(&reg, cn.as_deref()).map_err(|e| (Outcome::Failed, e))?;
+    drop((reg, cn));
+    for (p, why) in &l.dropped {
+        eprintln!("gh0st store: left out {p}: {why}");
     }
-    for name in landed {
-        rename(&tmp.join(name), &dir.join(name))?;
+    let old = Catalog::load();
+    // A broken source, not M5 taking most apps down: keep what works.
+    if l.apps.is_empty() {
+        return Err((Outcome::Failed, "M5's app list is empty".into()));
     }
-    if new.is_some() {
-        rename(&sig, &dir.join("catalog.sig"))?;
-        rename(&cat, &store::catalog_path())?;
+    if let Some(o) = &old
+        && l.apps.len() * 2 < o.apps.len()
+    {
+        return Err((
+            Outcome::Failed,
+            format!(
+                "M5's list has {} apps, down from {}",
+                l.apps.len(),
+                o.apps.len()
+            ),
+        ));
     }
-    st.refreshed = update::now();
+    let about = l.about_text().into_bytes();
+    let icons: Vec<AppIcon> = l
+        .icons
+        .iter()
+        .map(|(p, u)| {
+            let v = l
+                .apps
+                .iter()
+                .find(|a| &a.package == p)
+                .map(|a| a.version.clone());
+            (p.clone(), u.clone(), v.unwrap_or_default())
+        })
+        .collect();
+    let pack = icon_pack(&icons, &store::icon_cache(), tmp);
+    let now = update::now();
+    let c = Catalog {
+        date: now,
+        expires: now + CATALOG_VALID_SECS,
+        about: write_pinned(&tmp.join("about"), &about)?,
+        icons: write_pinned(&tmp.join("icons"), &pack)?,
+        apps: l.apps,
+    };
+    let text = c.text();
+    // One bad line fails the whole catalog for its reader: check it here.
+    match Catalog::parse(&text) {
+        Ok(back) if back.apps.len() == c.apps.len() => {}
+        Ok(_) => return Err((Outcome::Failed, "the app list lost apps".into())),
+        Err(e) => return Err((Outcome::Failed, format!("the app list: {e}"))),
+    }
+    std::fs::write(tmp.join("catalog"), &text).map_err(|e| (Outcome::Failed, e.to_string()))?;
+    for (name, pin) in [("about", &c.about), ("icons", &c.icons)] {
+        // Unchanged stays put, so the app has nothing to read again.
+        let same = old
+            .as_ref()
+            .is_some_and(|o| (if name == "about" { &o.about } else { &o.icons }) == pin);
+        if !(same && pin.matches(&dir.join(name))) {
+            rename(&tmp.join(name), &dir.join(name))?;
+        }
+    }
+    rename(&tmp.join("catalog"), &store::catalog_path())?;
+    // An older engine's, checked against a list this one no longer fetches.
+    let _ = std::fs::remove_file(dir.join("catalog.sig"));
+    st.refreshed = now;
     Ok(())
 }
 
-fn pinned(pin: &Pinned, path: &Path) -> Result<(), Failure> {
-    if pin.matches(path) {
-        Ok(())
-    } else {
-        Err((Outcome::Checksum, String::new()))
+/// The registry's bytes, from M5 over HTTPS or, as tests and host runs
+/// set it, a file. A `brief` fetch gives up soon: the China copy is
+/// optional, and a slow one would hold apt's lock for minutes.
+fn fetch_registry(src: &str, to: &Path, brief: bool) -> Result<Vec<u8>, Failure> {
+    if src.starts_with('/') {
+        return read_capped(Path::new(src), REGISTRY_MAX);
+    }
+    let (max_time, retry) = if brief { ("30", "0") } else { ("300", "2") };
+    curl(src, to, &REGISTRY_MAX.to_string(), max_time, retry)?;
+    read_capped(to, REGISTRY_MAX)
+}
+
+/// A file no bigger than `max`. curl's own cap counts the compressed bytes.
+fn read_capped(path: &Path, max: usize) -> Result<Vec<u8>, Failure> {
+    let f = std::fs::File::open(path)
+        .map_err(|e| (Outcome::Failed, format!("{}: {e}", path.display())))?;
+    let mut data = Vec::new();
+    f.take(max as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| (Outcome::Failed, format!("{}: {e}", path.display())))?;
+    if data.len() > max {
+        return Err((Outcome::Failed, format!("{} is too big", path.display())));
+    }
+    Ok(data)
+}
+
+fn write_pinned(path: &Path, data: &[u8]) -> Result<Pinned, Failure> {
+    std::fs::write(path, data).map_err(|e| (Outcome::Failed, e.to_string()))?;
+    let sha256 = store::file_sha256(path).ok_or((Outcome::Failed, "sha256sum failed".into()))?;
+    Ok(Pinned {
+        sha256,
+        size: data.len() as u64,
+    })
+}
+
+/// Package, icon URL and version.
+type AppIcon = (String, String, String);
+
+/// The icon cache's name for an app's icon. M5 keeps an app's icon URL
+/// across versions, so a new version is a new icon too.
+fn icon_name((package, url, version): &AppIcon) -> String {
+    format!(
+        "{package}.{}.png",
+        store::url_key(&format!("{url} {version}"))
+    )
+}
+
+/// The icon pack for `icons`. Only icons the cache lacks
+/// download, in one curl run, and each is shrunk to 48 px. Cache files no
+/// app names any more go. A bad icon is left out, never an error.
+fn icon_pack(icons: &[AppIcon], cache: &Path, tmp: &Path) -> Vec<u8> {
+    let _ = std::fs::create_dir_all(cache);
+    let want: HashSet<String> = icons.iter().map(icon_name).collect();
+    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        if !want.contains(&*e.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let missing: Vec<&AppIcon> = icons
+        .iter()
+        .filter(|i| !cache.join(icon_name(i)).exists())
+        .collect();
+    if !missing.is_empty() {
+        fetch_icons(&missing, cache, tmp);
+    }
+    let pngs: Vec<(&str, Vec<u8>)> = icons
+        .iter()
+        .filter_map(|i| {
+            let png = std::fs::read(cache.join(icon_name(i))).ok()?;
+            (!png.is_empty()).then_some((i.0.as_str(), png))
+        })
+        .collect();
+    let refs: Vec<(&str, &[u8])> = pngs.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+    Icons::build(&refs)
+}
+
+/// Downloads `icons` into the cache, shrunk. An icon whose own download
+/// failed is tried again next time; one that came but isn't a usable PNG
+/// is kept as an empty file, so it isn't fetched every day.
+fn fetch_icons(icons: &[&AppIcon], cache: &Path, tmp: &Path) {
+    let dl = tmp.join("icons.d");
+    if std::fs::create_dir_all(&dl).is_err() {
+        return;
+    }
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut cfg = String::new();
+    for (p, u, _) in icons {
+        cfg.push_str(&format!("url = {}\n", quote(u)));
+        cfg.push_str(&format!(
+            "output = {}\n",
+            quote(&dl.join(p).to_string_lossy())
+        ));
+    }
+    let cfg_path = tmp.join("icons.curl");
+    if std::fs::write(&cfg_path, cfg).is_err() {
+        return;
+    }
+    let out = Command::new("curl")
+        .args([
+            "-sSL",
+            "--fail",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+        ])
+        .args(["--parallel", "--parallel-max", "4"])
+        .args([
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "60",
+            "--retry",
+            "1",
+        ])
+        .args(["--max-filesize", &ICON_MAX.to_string()])
+        .args(["-w", "%{exitcode} %{filename_effective}\n", "-K"])
+        .arg(&cfg_path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(out) = out else {
+        return;
+    };
+    // Each transfer's own exit: a dropped one says nothing of its icon.
+    let done: HashSet<PathBuf> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix("0 "))
+        .map(PathBuf::from)
+        .collect();
+    for i in icons {
+        let file = dl.join(&i.0);
+        if !done.contains(&file) {
+            continue;
+        }
+        let small = read_capped(&file, ICON_MAX)
+            .ok()
+            .and_then(|b| gh0st_ui::image::shrink_png(&b, ICON_PX).ok())
+            .unwrap_or_default();
+        let _ = std::fs::write(cache.join(icon_name(i)), small);
+        let _ = std::fs::remove_file(&file);
     }
 }
 
@@ -295,7 +484,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), Failure> {
 }
 
 /// curl, HTTPS only, redirects too, into `to`.
-fn curl(url: &str, to: &Path, max: &str) -> Result<(), Failure> {
+fn curl(url: &str, to: &Path, max: &str, max_time: &str, retry: &str) -> Result<(), Failure> {
     let status = Command::new("curl")
         .args([
             "-fsSL",
@@ -309,9 +498,9 @@ fn curl(url: &str, to: &Path, max: &str) -> Result<(), Failure> {
             "--connect-timeout",
             "20",
             "--max-time",
-            "300",
+            max_time,
             "--retry",
-            "2",
+            retry,
         ])
         .args(["--max-filesize", max, "-o"])
         .arg(to)
@@ -338,14 +527,14 @@ fn curl_result(code: Option<i32>) -> Result<(), Failure> {
 
 /// The catalog an install may use: refreshed when a day old. A failed
 /// refresh is fine while the one on disk is still valid.
-fn catalog_for_install(st: &mut State) -> Result<Catalog, Failure> {
+fn catalog_for_install(st: &mut State, mirror: Mirror) -> Result<Catalog, Failure> {
     let now = update::now();
     let c = Catalog::load();
     if c.is_none() || now.saturating_sub(st.refreshed) > CATALOG_FRESH_SECS {
         let mut rep = Reporter::at(store::progress_path(), true);
         rep.keep_item = true;
         rep.p.item = st.packages.first().cloned().unwrap_or_default();
-        let r = refresh(st, &mut rep);
+        let r = refresh(st, &mut rep, mirror);
         drop(rep);
         let c = Catalog::load();
         if let Err(e) = r {
@@ -362,7 +551,7 @@ fn catalog_for_install(st: &mut State) -> Result<Catalog, Failure> {
 }
 
 fn install_job(st: &mut State, pkgs: &[String], mirror: Mirror) -> Result<(), Failure> {
-    let c = catalog_for_install(st)?;
+    let c = catalog_for_install(st, mirror)?;
     let mut apps = Vec::new();
     for want in pkgs {
         let (p, seen) = store::split_seen(want);
@@ -384,7 +573,7 @@ fn install_job(st: &mut State, pkgs: &[String], mirror: Mirror) -> Result<(), Fa
 }
 
 fn upgrade(st: &mut State, mirror: Mirror) -> Result<(), Failure> {
-    let c = catalog_for_install(st)?;
+    let c = catalog_for_install(st, mirror)?;
     let installed = store::installed_apps(&c);
     let apps: Vec<App> = store::updates(&c, &installed)
         .into_iter()
@@ -739,6 +928,12 @@ fn remove(pkg: &str) -> Result<(), Failure> {
     if !store::installed_apps(&c).contains_key(pkg) {
         return Ok(());
     }
+    // dpkg's file list goes with the package: read the stem first.
+    let stem = c
+        .find(pkg)
+        .map(|a| a.desktop.clone())
+        .filter(|d| !d.is_empty())
+        .or_else(|| store::desktop_of(pkg));
     let sim =
         update::run(&["apt-get", "-s", "-q", "remove", pkg]).map_err(|e| (Outcome::Failed, e))?;
     if let Some(other) = removes(&sim).into_iter().find(|n| n != pkg) {
@@ -767,12 +962,11 @@ fn remove(pkg: &str) -> Result<(), Failure> {
     }
     // Taken out of its sandbox, it goes back in: an app installed later
     // under the name starts sandboxed.
-    if let Some(a) = c.find(pkg)
-        && !a.desktop.is_empty()
-        && gh0st_core::unsandboxed::listed(&a.desktop)
+    if let Some(stem) = stem
+        && gh0st_core::unsandboxed::listed(&stem)
     {
         let list = std::path::Path::new(gh0st_core::unsandboxed::LIST);
-        if let Err(e) = crate::helper::set_unsandboxed(list, &a.desktop, false) {
+        if let Err(e) = crate::helper::set_unsandboxed(list, &stem, false) {
             eprintln!("gh0st store: isolation: {e}");
         }
     }

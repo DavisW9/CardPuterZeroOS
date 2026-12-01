@@ -58,8 +58,8 @@ are in `docs/hardware-facts.md`.
   what the update engine found and asks gh0st-helper to check or install.
   `examples/mockups.rs` renders its pages into `mockups/update-app`.
 - `crates/gh0st-store`: the Store, an SDK app with its own binary. It lists
-  CardputerZero apps from our signed mirror of M5's catalog and asks
-  gh0st-helper to install them. `examples/mockups.rs` renders its screens
+  CardputerZero apps from M5's catalog, which the engine reads straight
+  from M5 (`gh0st_core::registry`), and asks gh0st-helper to install them. `examples/mockups.rs` renders its screens
   into `mockups/store`.
 - `crates/gh0st-camera`: Camera, an SDK app with its own binary. It drives
   `gh0st-camd` (`camd/`, C++ against libcamera, built in the image
@@ -112,8 +112,8 @@ are in `docs/hardware-facts.md`.
 - `skills/gh0st-app`: the guide for third-party app developers, also a
   drop-in AI skill. Rules, the contract in short, packaging, a Python
   starter (`starter/`), and Quartermaster and RaspyJack reviewed.
-- `os/store/mirror.py`: CI's mirror of M5's registry, the Store's signed
-  catalog on our Pages (`os/build.sh store`).
+- `os/store/mirror.py`: CI's mirror of M5's registry, a signed catalog on
+  our Pages for older engines (`os/build.sh store`).
 - `assets/`: Inter, JetBrains Mono and Terminus (OFL; the Terminus BDFs are
   kept as published), Lucide icons (ISC), our mark, and the terminal's Nerd
   Font icons (a subset, `assets/fonts/nerd/README.md`).
@@ -126,8 +126,8 @@ are in `docs/hardware-facts.md`.
   our apt repo on GitHub Pages (`os/repo/publish.sh`).
 - `docs/testing.md`: the test layers, the design lint, and what a change
   must add.
-- `docs/store.md`: the Store, its signed catalog, what the signature does
-  not cover, the engine and the screens.
+- `docs/store.md`: the Store, how it reads M5's catalog, what is and isn't
+  checked, the engine and the screens.
 - `docs/setup.md`: first-boot setup, the steps and how it hands over to the
   shell.
 - `docs/camera.md`: the camera, its quality ceiling, the helper protocol

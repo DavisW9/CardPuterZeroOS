@@ -34,8 +34,8 @@ Group apps in folders. Show home as a grid, a list or a row.
 and how many notifications wait, but never what they say. Keys pressed in a
 pocket can't unlock it, because it takes Tab and then Enter.
 
-🛍️ **A better Store.** The same CardputerZero apps as M5's Store, from a
-signed mirror of its catalog. Browse by category, search, and install,
+🛍️ **A better Store.** The same CardputerZero apps as M5's Store, read
+straight from its catalog. Browse by category, search, and install,
 update or remove with real progress. It sends no account and no device ID.
 
 📷 **A new Camera.** Photos and video with zoom, exposure, a grid, a timer and

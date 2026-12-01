@@ -271,10 +271,11 @@ through the shell on the panel: that needs the engine deployed as root.
   from tmpfs, so its 1.3 MB of pages count as shared memory; 1.0 MB is
   anonymous.
 - **At rest: nothing.** 0 CPU ticks in 10 s, 0 wakeups in 5 s.
-- **What a refresh downloads**, from a dry run of CI's mirror: the
-  catalog, 76 KB (23 KB compressed); the descriptions, 266 KB, and the icon
-  pack, 551 KB, only when their hash changes. Opening the Store downloads
-  nothing.
+- **What a refresh downloads**: M5's registry, 1.2 MB for 290 apps (less
+  compressed). The first refresh also fetches every icon once, about 13 MB,
+  kept as 48 px PNGs; later ones fetch only new icons. On the device the
+  catalog is 127 KB, the descriptions 390 KB and the icon pack 760 KB.
+  Opening the Store downloads nothing.
 
 ## The stock system
 
