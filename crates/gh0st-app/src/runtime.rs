@@ -288,6 +288,8 @@ pub(crate) struct Runtime {
     bar: Bar,
     /// What the frame on screen drew where, for a pointer.
     hits: HitMap,
+    /// What `hits` was drawn for: [`Runtime::frame_key`] at that frame.
+    hits_key: (usize, u8, u32),
     /// What a pointer press landed on, and the key it holds down, if any:
     /// the release finishes it.
     pointer_down: Option<(Target, Option<u16>)>,
@@ -347,6 +349,7 @@ impl Runtime {
             covered: false,
             bar: Bar::new(),
             hits: HitMap::default(),
+            hits_key: (0, 0, 0),
             pointer_down: None,
             drag: None,
             palette,
@@ -846,6 +849,15 @@ impl Runtime {
         }
         if kind == PointerKind::Cancel {
             self.cancel_press(x, y, now);
+            return;
+        }
+        // Read in the same wake as what opened a page, the menu or a
+        // dialog, it was aimed at the frame before: a queued double click
+        // must not be the Enter of a dialog nobody saw. It clicks nothing.
+        if self.hits_key != self.frame_key() {
+            if kind == PointerKind::Release {
+                self.cancel_press(x, y, now);
+            }
             return;
         }
         // A drag that scrolled has had its cancel: the release ends it.
@@ -2109,9 +2121,25 @@ impl Runtime {
         }
     }
 
+    /// What stands in front: how many pages, and which cover over them.
+    /// A pointer event aimed at a frame with another answer here landed on
+    /// something the user never saw.
+    fn frame_key(&self) -> (usize, u8, u32) {
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        let (kind, id) = match &self.overlay {
+            _ if busy => (4, 0),
+            Overlay::None => (0, 0),
+            Overlay::Menu(_) => (1, 0),
+            Overlay::Help(_) => (2, 0),
+            Overlay::Dialog { id, .. } => (3, *id),
+        };
+        (self.stack.len(), kind, id)
+    }
+
     /// Draws the top page and, until the shell draws them, its bars.
     pub fn render(&mut self) {
         self.dirty = false;
+        self.hits_key = self.frame_key();
         let Some(page) = self.stack.last() else {
             return;
         };

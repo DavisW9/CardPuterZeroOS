@@ -537,6 +537,20 @@ impl Driver {
         self
     }
 
+    /// Several `pointer` messages read in one wake, as after a slow frame:
+    /// no frame is drawn between them.
+    pub fn shell_burst(&mut self, messages: &[&[&str]]) -> &mut Driver {
+        self.rt.render();
+        self.now += 30;
+        for words in messages {
+            let mut m = vec!["pointer".to_string()];
+            m.extend(words.iter().map(|w| w.to_string()));
+            self.rt.link_pointer(&m, self.now);
+        }
+        self.rt.tick(self.now);
+        self
+    }
+
     /// The shell went away.
     pub fn shell_gone(&mut self) -> &mut Driver {
         self.shell = None;

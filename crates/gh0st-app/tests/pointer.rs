@@ -1001,3 +1001,51 @@ fn the_shell_hears_whether_its_bar_leads_with_back() {
     d.shell_pointer(&["back", "10", "5"]);
     assert_eq!(d.depth(), 1);
 }
+
+/// Enter on a row asks before it wipes.
+struct Wiper {
+    list: List,
+    log: Log,
+}
+
+impl Page for Wiper {
+    fn title(&self) -> &str {
+        "Wiper"
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if let Some(Action::Open(_)) = self.list.key(key) {
+            cx.ask(1, Dialog::confirm("Wipe it?", "It can't be undone."));
+        }
+    }
+
+    fn answer(&mut self, _: u32, a: Answer, _: &mut Cx) {
+        self.log.borrow_mut().push(format!("{a:?}"));
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let rows: Vec<Row> = NAMES.iter().map(|n| Row::text(n)).collect();
+        ui.list(&self.list, &rows);
+    }
+}
+
+#[test]
+fn a_click_queued_behind_the_one_that_opened_a_dialog_answers_nothing() {
+    let log = Log::default();
+    let mut d = Driver::new(Wiper {
+        list: List::new(),
+        log: log.clone(),
+    });
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
+    let (x, y) = (x.to_string(), y.to_string());
+    let press: &[&str] = &["press", &x, &y];
+    let release: &[&str] = &["release", &x, &y];
+    // A double click read in one wake: the second was aimed at the row,
+    // on a frame from before the dialog. It must not be the dialog's Enter.
+    d.shell_burst(&[press, release, press, release]);
+    assert!(d.dialog().is_some(), "the dialog waits");
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    // Once it is drawn, a press off it cancels as before.
+    d.click(2, 30);
+    assert_eq!(*log.borrow(), ["No"]);
+}
