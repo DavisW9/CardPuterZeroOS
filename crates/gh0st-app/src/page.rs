@@ -188,6 +188,8 @@ pub trait Page {
         let _ = (locked, cx);
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// The shell refused [`Cx::unlock_device`]: a wrong password, or too
     /// many tries. `wait_ms` is how long before another try counts.
     fn unlock_refused(&mut self, wait_ms: u64, cx: &mut Cx) {
@@ -943,6 +945,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::KeepAwake(on));
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// The user is at this app away from the panel, as on the Desktop's
     /// TV: the device doesn't lock while this holds, in front or behind.
     /// The panel may still go dark. The shell honours it for our own apps
@@ -951,6 +955,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::InUse(on));
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// This app's own session reads every mouse, as the Desktop's sway
     /// does on the TV: the shell reads none and draws no cursor while it
     /// holds. Our own apps only; false gives the mouse back.
@@ -958,6 +964,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::TakesMouse(on));
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// Locks the device, as a long Tab does: the lock screen asks for the
     /// password, and every linked app hears `lock`. The shell honours it
     /// for our own apps only, as the Desktop's power menu on the TV.
@@ -965,6 +973,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::LockDevice);
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// Unlocks the device with `password`, typed somewhere past the panel
     /// (the Desktop's lock screen on the TV). The shell checks it as its
     /// own lock screen does, tries and waits included: right, every app

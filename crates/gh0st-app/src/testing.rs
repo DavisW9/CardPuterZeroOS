@@ -435,28 +435,36 @@ impl Driver {
         self
     }
 
-    /// The app asked the shell to keep the screen on.
-    /// What the app's `inuse` says now.
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// How many times the page asked the device to lock.
     pub fn lock_asks(&self) -> u32 {
         self.rt.lock_asks
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// How many times the page asked the device to unlock.
     pub fn unlock_asks(&self) -> u32 {
         self.rt.unlock_asks
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// The shell refusing an unlock, `wait_ms` before the next try counts.
     pub fn unlock_refused(&mut self, wait_ms: u64) -> &mut Driver {
         self.rt.unlock_refused(wait_ms, self.now);
         self
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// What the app's `inuse` says now.
     pub fn in_use(&self) -> bool {
         self.rt.in_use
     }
 
+    /// The app asked the shell to keep the screen on.
     pub fn awake(&self) -> bool {
         self.rt.awake
     }

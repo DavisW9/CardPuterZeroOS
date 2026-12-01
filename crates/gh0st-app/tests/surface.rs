@@ -1,7 +1,10 @@
 //! SDK v1's promise, item by item: each `gfx`, `rt` and `dbus` item, and
 //! each foreign type an SDK signature hands back, named through
 //! `gh0st_app`. Taking one away breaks this build. The functions never
-//! run: compiling them is the test.
+//! run: compiling them is the test. Items hidden from the docs (`embed`,
+//! `Settings::config`, the Desktop's `Cx::in_use`, `takes_mouse`,
+//! `lock_device`, `unlock_device`) are outside the promise, so none is
+//! named here.
 #![allow(dead_code, unused_variables, clippy::type_complexity)]
 
 use gh0st_app::dbus;

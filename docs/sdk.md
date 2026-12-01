@@ -961,9 +961,6 @@ in for it, and `Driver::shell_pointer` sends the link's message.
 `Driver::shell_burst` sends several with no frame between, as a slow frame
 leaves them.
 
-`cx.takes_mouse(true)` says the app's own session reads every mouse, as
-the Desktop's sway does: the shell then reads none. Our own apps only.
-
 ## Drawing
 
 Each `Ui` call stacks below the last, inside the page's area, with the OS
@@ -1397,15 +1394,6 @@ something past the panel hides it there: the Desktop locks its TV. A
 background app keeps running while the device is locked, so this is where
 it stops showing or taking input. `Driver::locked(on)` sends it in a test.
 
-An app the user works at away from the panel, as the Desktop's TV is,
-calls `cx.in_use(true)` while that goes on: the device doesn't lock, though
-the panel may go dark. `cx.in_use(false)` when the use stops starts the
-Lock after count again. The shell honours it for our own apps only.
-
-`cx.lock_device()` locks the device, as a long Tab does; while the panel
-is dark it locks without lighting it. Our own apps only: the Desktop's
-Lock on the TV. `Driver::lock_asks()` counts the asks in a test.
-
 ### Sounds
 
 Keys sound on their own while the user has System sounds on: a tick when
@@ -1751,11 +1739,14 @@ To add without breaking:
 - Structs an app builds stay open, fields and all: `AppItem`, `Image`,
   `canvas::Backdrop`, `RawKey` (a test builds one) and `KeyHint`.
 
-Two items are public and outside the promise, hidden from these docs.
+Some items are public and outside the promise, hidden from these docs.
 `Settings::config` hands our own apps the OS's config reader; read your
 keys with `get_str`, `get_int` and `get_bool`. `embed` is what the C
-library (`sdk-c.md`) needs, built from the same commit. Either may
-change at any time.
+library (`sdk-c.md`) needs, built from the same commit. The Desktop's
+calls to the shell (`Cx::in_use`, `takes_mouse`, `lock_device`,
+`unlock_device`, `Page::unlock_refused` and the `Driver` calls that
+test them) are Gh0st's own: the shell honours them only for its own
+apps. Any of these may change at any time.
 
 A deprecated item stays until SDK v2. `Page::resume`, now `uncovered`,
 is one.
