@@ -238,6 +238,8 @@ pub(crate) struct Runtime {
     /// The shell draws the top bar over the app: the app sends it what
     /// to show and keeps no clock or battery of its own.
     pub shell_bar: bool,
+    /// The shell takes `home`: the menu has a Home row.
+    shell_home: bool,
     /// The `bar` message sent last, so an unchanged bar sends nothing.
     bar_sent: Option<Vec<String>>,
     /// Files the app was started with, for [`Page::opened`] after start.
@@ -320,6 +322,7 @@ impl Runtime {
             link: None,
             shell_v: 0,
             shell_bar: false,
+            shell_home: false,
             bar_sent: None,
             files: Vec::new(),
             open_log: Vec::new(),
@@ -1221,6 +1224,7 @@ impl Runtime {
     /// The shell said hello: its version, and whether it draws the bar.
     pub fn hello(&mut self, m: &[String]) {
         self.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+        self.shell_home = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_HOME);
         let offered =
             self.shell_v >= 4 && m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_BAR);
         if offered != self.shell_bar {
@@ -1238,6 +1242,7 @@ impl Runtime {
     /// The shell is gone: the app draws its own bar from now on.
     pub fn shell_gone(&mut self, now: u64) {
         self.link = None;
+        self.shell_home = false;
         if std::mem::take(&mut self.shell_bar) {
             let h24 = self.h24();
             self.bar.refresh(h24, now);
@@ -1605,7 +1610,8 @@ impl Runtime {
     fn open_menu_at(&mut self, top: usize, at: Option<(i32, i32)>) {
         let select = self.menu_last.filter(|l| l.0 == top).map(|l| l.1);
         let cmds = self.commands_of(top);
-        let mut m = Menu::new(top, cmds, select, self.s.closable);
+        let home = self.shell_home && self.link.is_some();
+        let mut m = Menu::new(top, cmds, select, self.s.closable, home);
         m.anchor = at;
         self.overlay = Overlay::Menu(m);
         self.dirty = true;
@@ -1772,6 +1778,13 @@ impl Runtime {
                     Out::Quit => {
                         self.close_overlay();
                         self.quit_all();
+                    }
+                    // The shell pauses the app, as for the Home key.
+                    Out::Home => {
+                        self.close_overlay();
+                        if let Some(l) = &self.link {
+                            l.send(&["home"]);
+                        }
                     }
                     Out::Help => {
                         if let Overlay::Menu(m) =

@@ -2797,7 +2797,7 @@ impl Shell {
 
     /// The shell's `hello`: the bar only where the driver holds it, so
     /// elsewhere the app draws its own and nothing repaints; the pointer
-    /// where the shell reads one.
+    /// where the shell reads one; and that it takes `home`.
     fn hello(&self) -> Vec<String> {
         let mut m = vec!["hello".to_string(), link::VERSION.to_string()];
         if self.display.holds_overlays() && !self.bar_refused {
@@ -2806,6 +2806,7 @@ impl Shell {
         if self.mouse_ok {
             m.push(link::OFFERS_POINTER.into());
         }
+        m.push(link::OFFERS_HOME.into());
         m
     }
 
@@ -3421,6 +3422,7 @@ impl Shell {
         let mut sounds = Vec::new();
         let mut open_files: Vec<(Option<String>, PathBuf)> = Vec::new();
         let mut leave = false;
+        let mut home = false;
         let mut released = false;
         let mut lock = false;
         let mut unlock: Option<Vec<u8>> = None;
@@ -3458,6 +3460,7 @@ impl Shell {
                         open_files.extend(m.get(1).map(|p| (None, link::path_of(p))));
                     }
                     Some("leave") if front => leave = true,
+                    Some("home") if front => home = true,
                     Some("close-hint") if front && t.closable => close_hint = true,
                     Some("open-with") if front => {
                         if let (Some(app), Some(p)) = (m.get(1), m.get(2)) {
@@ -3514,6 +3517,10 @@ impl Shell {
         }
         if leave && self.pending.is_none() {
             self.pending = Some(Pending::Leave);
+        }
+        // The menu's Home row: as the Home key over the app.
+        if home && self.pending.is_none() {
+            self.pending = Some(Pending::Pause);
         }
         if close_hint {
             self.esc.hint(rt::now_ms());

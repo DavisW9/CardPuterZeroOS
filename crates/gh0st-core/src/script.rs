@@ -239,7 +239,8 @@ impl Script {
                     }
                 }
             }
-            "down" | "up" => match keys::code_for_name(rest.trim()) {
+            // Alone, they are the arrows.
+            "down" | "up" if !rest.is_empty() => match keys::code_for_name(rest.trim()) {
                 Some(k) => self.push(now, k, (verb == "down") as i32),
                 None => eprintln!("sim: unknown key {rest:?}"),
             },
@@ -317,6 +318,16 @@ mod tests {
         );
         assert_eq!(script("down esc\nup esc"), [(code::ESC, 1), (code::ESC, 0)]);
         assert_eq!(script("type Ab").len(), 6);
+        assert_eq!(
+            script("down\nup"),
+            [
+                (code::DOWN, 1),
+                (code::DOWN, 0),
+                (code::UP, 1),
+                (code::UP, 0)
+            ],
+            "alone, the arrows"
+        );
     }
 
     #[test]

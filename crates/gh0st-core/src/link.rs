@@ -24,6 +24,10 @@ pub const OFFERS_BAR: &str = "bar";
 /// app of version 5 hears what lands on its page as `pointer`.
 pub const OFFERS_POINTER: &str = "pointer";
 
+/// What the shell's `hello` adds when it takes `home` from the app in
+/// front: the app's menu then has a Home row, for a finger or a mouse.
+pub const OFFERS_HOME: &str = "home";
+
 /// `pointer <verb> <x> <y> [more]`: a pointer event on the app's page, in
 /// its screen pixels. The verbs are `press`, `release`, `move`, `wheel`
 /// (with its notches), `cancel`, `menu` (the right button) and `back` (the

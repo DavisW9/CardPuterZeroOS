@@ -441,7 +441,9 @@ Asking first:
 
 8 opens the app's menu over the page: its commands, grouped, with their keys
 in pills on the right. The SDK adds Help and Close app at the end: the
-close Esc held gives, as a row to click. While the
+close Esc held gives, as a row to click. Under the shell, Home sits
+between them: the Home key as a row, since the bar's icon is a back arrow
+past the first page. While the
 menu is open its chip on 8 is lit, and 8 closes it.
 
 ![The context menu](design/21b-context-menu.png)

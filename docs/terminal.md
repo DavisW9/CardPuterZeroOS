@@ -75,7 +75,7 @@ Delete. Not measured on the device yet.
 | | Find, Paste | `n` `p` |
 | Tabs | New tab, Tab `‹ 1 of 2 ›`, Close tab | `o` `Tab` `w` |
 | Settings | Top bar, More settings | `b`, `s` |
-| App | Help, Close app | none |
+| App | Help, Home (under the shell), Close app | none |
 
 Text size, Grid, Tab and Top bar change in place: Z and C step them,
 Enter steps forward, and the menu stays open. The other rows close it and

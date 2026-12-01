@@ -1,6 +1,6 @@
 //! The app menu and Help. Key 8 opens the menu in every app, Fn+H opens
 //! Help. The SDK builds both from the commands of the page in front, and
-//! adds Help and Close app to the menu. The rules are in docs/design.md.
+//! adds Help, Home and Close app to the menu. The rules are in docs/design.md.
 
 use crate::command::{Command, Commands, Hit, Kind, Step};
 use crate::hit::{HitMap, Target};
@@ -11,6 +11,7 @@ use std::cell::Cell;
 
 /// Ids of the rows the SDK adds. Pages keep their ids below these.
 pub(crate) const HELP: u32 = u32::MAX - 1;
+pub(crate) const HOME: u32 = u32::MAX - 2;
 pub(crate) const CLOSE_APP: u32 = u32::MAX;
 
 /// The list number the menu's rows carry as pointer targets: no page's.
@@ -31,6 +32,8 @@ pub(crate) enum Out {
         close: bool,
     },
     Help,
+    /// Ask the shell to go home, as the Home key does.
+    Home,
     Quit,
 }
 
@@ -44,6 +47,8 @@ pub(crate) struct Menu {
     pub owner: usize,
     /// Close app is offered.
     closable: bool,
+    /// Home is offered: the shell takes it.
+    home: bool,
     cmds: Commands,
     /// The menu's rows in display order, as indices into `cmds`.
     rows: Vec<usize>,
@@ -60,10 +65,18 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    pub fn new(owner: usize, cmds: Commands, select: Option<u32>, closable: bool) -> Menu {
+    /// `closable` adds Close app, `home` the Home row a shell takes.
+    pub fn new(
+        owner: usize,
+        cmds: Commands,
+        select: Option<u32>,
+        closable: bool,
+        home: bool,
+    ) -> Menu {
         let mut m = Menu {
             owner,
             closable,
+            home,
             cmds: Commands::new(),
             rows: Vec::new(),
             lines: Vec::new(),
@@ -87,6 +100,9 @@ impl Menu {
         let grouped = cmds.iter().any(|c| c.in_menu() && !c.group.is_empty());
         cmds.group(if grouped { "App" } else { "" });
         cmds.add(Command::action(HELP, "Help").opens());
+        if self.home {
+            cmds.add(Command::action(HOME, "Home"));
+        }
         if self.closable {
             cmds.add(Command::action(CLOSE_APP, "Close app").confirm());
         }
@@ -221,6 +237,7 @@ impl Menu {
                 self.armed = false;
                 match id {
                     HELP => Out::Help,
+                    HOME => Out::Home,
                     CLOSE_APP => Out::Quit,
                     _ => Out::Run {
                         id,
@@ -592,7 +609,7 @@ mod tests {
         cs.add(Command::choice(2, "Text size", "8x14").keys("r t"));
         cs.add(Command::toggle(3, "Top bar", true).keys("b"));
         cs.add(Command::action(4, "Scroll up").keys("f").keys_only());
-        Menu::new(0, cs, None, true)
+        Menu::new(0, cs, None, true, false)
     }
 
     #[test]
@@ -702,7 +719,7 @@ mod tests {
         let mut c = Canvas::new(t.m.width, t.m.height);
         let mut cs = Commands::new();
         cs.add(Command::choice(1, "Magnify grid", "132x43").keys("r t"));
-        let m = Menu::new(0, cs, None, true);
+        let m = Menu::new(0, cs, None, true, false);
         let panel = Rect::new(0, t.m.bar_h, t.m.width, t.m.height - t.m.bar_h - t.m.hint_h);
         m.draw(&mut c, &t, panel, &mut HitMap::default());
         let label = t.f.body_bold.measure("Magnify grid");

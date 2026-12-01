@@ -652,6 +652,21 @@ fn a_back_arrow_in_the_bar_is_the_apps_esc_and_its_icon_still_goes_home() {
     );
 }
 
+#[test]
+fn an_app_that_asks_for_home_is_paused_as_by_the_home_key() {
+    let s = Sim::new("askhome");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["wait 600".into(), "send home".into(), "wait 20000".into()],
+    );
+    let (log, shell) = s.run_v("wait 600\nenter\nwait 1800\n", "5");
+    assert!(log.contains("rec got hello 5 bar pointer home"), "{log}");
+    assert!(shell.contains("paused Voice"), "{log}\n{shell}");
+}
+
 /// What the strip said, in order, and "hidden" where it went.
 fn strips(shell: &str) -> Vec<&str> {
     shell

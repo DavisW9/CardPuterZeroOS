@@ -186,13 +186,14 @@ App to shell:
 | `open-file` path | Open a file in the app its type opens with, as `open` does. The path is absolute and the file exists. The shell toasts if none does |
 | `open-with` name path | Open a file in app `name`. The path is absolute and the file exists |
 | `leave` | Step back without closing: the app that opened this one comes back, or home, and this one runs on behind if it may (a player whose music plays on) |
+| `home` | Go home, as the Home key: the app is paused and the switcher opens on it. The menu's Home row sends it. Only the app in front, and only to a shell whose `hello` offered `home` |
 | `close-hint` | Esc reached the app's first page, where it has no page to go back to: the shell shows its strip at once, "Hold Esc to close" the app, for 2 s or while Esc is held. Only the app in front, and only one the user may close |
 
 Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `5` [`bar`] [`pointer`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer` |
+| `hello` `5` [`bar`] [`pointer`] [`home`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home` |
 | `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down), `cancel`, `menu` (the right button: open the page's menu there) or `back` (the middle or a side button: tap Esc). A press from a touchscreen ends in `touch`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
@@ -250,7 +251,8 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
 - **On the bar**, a click does what a key would. Over an app, its icon goes
   home, as the Home key. On a page with a step to go back the icon is a
   back arrow: a click or a tap on it, or on the title after it, is the
-  app's Esc. A finger and a two-button mouse go back this way. The
+  app's Esc. A finger and a two-button mouse go back this way, and go
+  home from there by the menu's Home row. The
   notifications lead with the same arrow, which leaves them. On home and the switcher, the mark is home, an
   app's slot in the dock brings it up as its card would, and the bell opens
   the notifications. The clock, the battery, the network, tabs and titles
@@ -447,7 +449,9 @@ the same.
 - Settings the user changes often go in the menu as toggles and choices.
   The rest stay on the app's settings page, opened from the menu.
 - The SDK adds Help and Close app last. Close app is what Esc held does,
-  as a row: it asks first.
+  as a row: it asks first. Under the shell, Home sits between them: it is
+  the Home key as a row, for a finger or a mouse on a page whose bar shows
+  the back arrow.
 
 **Help**
 - Help lists the chips on screen, what Esc and Enter do, every key of the

@@ -201,7 +201,8 @@ the shell (`close-hint`) and the strip shows at once. Without the shell,
 stock's launcher holds Esc the same 3 s. A mouse's middle button held is
 the same hold. Close app, the menu's last row, is the same close as a
 command, for a mouse or a touch: it asks, then every page stops as on
-SIGTERM. `cx.quit()` ends the app from code.
+SIGTERM. Under a shell that offers it, the menu has a Home row before
+Close app: the Home key as a row (`home`), and the shell pauses the app. `cx.quit()` ends the app from code.
 
 ## Keys
 
