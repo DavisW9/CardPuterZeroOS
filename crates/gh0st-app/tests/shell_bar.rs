@@ -58,11 +58,11 @@ fn the_app_tells_the_shell_its_bar_once_per_change() {
     let mut d = rec();
     d.listen().shell_hello(&["4", "bar"]);
     d.frame();
-    assert_eq!(bars(&mut d), ["bar 1 mic Voice   info 0 0"]);
+    assert_eq!(bars(&mut d), ["bar 1 mic Voice   info 0 0 0"]);
     d.frame();
     assert!(bars(&mut d).is_empty(), "the same bar again sends nothing");
     d.keys("enter").frame();
-    assert_eq!(bars(&mut d), ["bar 1 mic Voice  REC critical 0 0"]);
+    assert_eq!(bars(&mut d), ["bar 1 mic Voice  REC critical 0 0 0"]);
     d.keys("v").frame();
     assert_eq!(bars(&mut d), ["bar 0"], "a page without the bar says so");
 }

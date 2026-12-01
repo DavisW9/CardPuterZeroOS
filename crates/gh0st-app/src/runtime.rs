@@ -2142,6 +2142,10 @@ impl Runtime {
         let top = self.stack.len() - 1;
         let root = &self.stack[0];
         let shell_bar = self.shell_bar && self.link.is_some();
+        // Esc has a step to take: a page to leave, a step of the page's
+        // own, or the menu, Help or a dialog to close. A pointer then
+        // finds a way back on the screen.
+        let back = top > 0 || !matches!(self.overlay, Overlay::None) || page.can_back();
         if bars.top {
             let icon = match page.icon() {
                 "" => root.icon(),
@@ -2153,8 +2157,7 @@ impl Runtime {
                 None => "",
             };
             let (n, front) = page.tabs();
-            // A step to go back: the arrow leads, and a press on it is Esc.
-            let back = top > 0 || page.can_back();
+            // The arrow leads the bar, and a press on it is Esc.
             let icon = if back { widgets::BACK_ICON } else { icon };
             if shell_bar {
                 // The shell lays its bar over these rows.
@@ -2338,6 +2341,19 @@ impl Runtime {
                 }
                 if bars.menu {
                     chips[4] = menu(Look::Normal);
+                }
+                // With no top bar to lead with a back arrow, 4 shows it:
+                // 4 is Back wherever no chip of the page's has the key.
+                if back && !bars.top && chips[0].is_empty() {
+                    chips[0] = widgets::Chip {
+                        icon: widgets::BACK_ICON,
+                        word: "",
+                        look: if self.pressed.is_some_and(|p| p.1 == 4) {
+                            Look::Pressed
+                        } else {
+                            Look::Normal
+                        },
+                    };
                 }
                 // Keys wait while the busy card shows, so no chip offers one.
                 if self.busy.as_ref().is_some_and(|b| b.shown) {

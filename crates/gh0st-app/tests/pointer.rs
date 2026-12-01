@@ -920,6 +920,62 @@ fn the_bar_leads_with_back_past_the_first_page_and_a_press_on_it_is_esc() {
         !d.hits().iter().any(|(_, t)| esc(*t)),
         "and the icon is back"
     );
+    // The menu over the first page: the arrow closes it, as Esc does.
+    d.keys("8");
+    assert!(d.menu_open());
+    let (x, y) = spot(&mut d, esc);
+    d.click(x, y);
+    assert!(!d.menu_open());
+    assert_eq!(d.depth(), 1);
+}
+
+/// A page over the first with no top bar: a picture, with its chips.
+struct Picture;
+
+impl Page for Picture {
+    fn title(&self) -> &str {
+        "Picture"
+    }
+
+    fn bars(&self) -> Bars {
+        Bars::actions().over().chip(6, Chip::new("maximize", ""))
+    }
+
+    fn draw(&self, _: &mut Ui) {}
+}
+
+struct Album;
+
+impl Page for Album {
+    fn title(&self) -> &str {
+        "Album"
+    }
+
+    fn bars(&self) -> Bars {
+        Bars::actions().chip(6, Chip::new("maximize", ""))
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Enter {
+            cx.push(Picture);
+        }
+    }
+
+    fn draw(&self, _: &mut Ui) {}
+}
+
+#[test]
+fn a_page_with_no_top_bar_shows_back_over_4() {
+    let mut d = Driver::new(Album);
+    assert!(
+        !d.hits().iter().any(|(_, t)| *t == Target::Chip(4)),
+        "the first page has nowhere to go back to"
+    );
+    d.keys("enter");
+    assert_eq!(d.depth(), 2);
+    let (x, y) = spot(&mut d, |t| t == Target::Chip(4));
+    d.click(x, y);
+    assert_eq!(d.depth(), 1, "4 is Back, and its chip says so");
 }
 
 #[test]
