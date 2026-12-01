@@ -131,7 +131,8 @@ impl Driver {
 
     /// Presses keys, one script line each: `down`, `enter`, `esc`, `6`,
     /// `fn+z`, `type hello`, and points as the shell would: `move 10 20`,
-    /// `click 10 20`. The format is `gh0st_core::script`'s.
+    /// `click 10 20`. The format is the one `--sim` reads (`docs/sdk.md`,
+    /// Tests).
     pub fn keys(&mut self, script: &str) -> &mut Driver {
         for step in Script::from_text(script).drain_all() {
             match step {
@@ -224,7 +225,7 @@ impl Driver {
 
     /// Lets `ms` pass with no key and counts the times the loop would wake.
     /// An idle page wakes for the clock's minute and for nothing else
-    /// (CLAUDE.md, Performance first).
+    /// (`docs/sdk.md`, Rules).
     pub fn idle_wakes(&mut self, ms: u64) -> u32 {
         let end = self.now + ms;
         let mut wakes = 0;

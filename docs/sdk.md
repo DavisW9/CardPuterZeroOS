@@ -1057,7 +1057,7 @@ it selects the row or tile under the pointer.
 `testing::Driver` has `click`, `press`, `release`, `wheel`, `move_to` and
 `hits`, and `keys` takes a script's pointer lines (`move`, `click`,
 `press`, `release`, `wheel`, `rclick`, `mclick`, `back`, `touch ...`;
-`docs/testing.md`).
+Tests, below).
 
 ### Where it comes from
 
