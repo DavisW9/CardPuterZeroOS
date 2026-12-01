@@ -1274,7 +1274,7 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
         },
         Item::new(
             "shield",
-            "MAC address",
+            "MAC",
             Value::Choice(super::net::mac_label(&c.mac)),
             Act::Set(Setting::ConnMac),
         ),
@@ -1373,7 +1373,7 @@ pub fn privacy(s: &State) -> Vec<Item> {
         ),
         set(
             "copy",
-            "Keep copied text when locked",
+            "Keep copied text on lock",
             s.clipboard_keep,
             Setting::ClipboardKeep,
         ),
@@ -1544,7 +1544,7 @@ fn system(s: &State) -> Vec<Item> {
         ),
         Item::new(
             "clock",
-            "Date and time",
+            "Clock",
             Value::TextChevron(s.now.clone()),
             Act::Run(Command::SetTime),
         ),
@@ -2385,7 +2385,7 @@ mod tests {
             [
                 "Send device name",
                 "IPv6 privacy address",
-                "Keep copied text when locked",
+                "Keep copied text on lock",
                 "Remember recent files",
                 "Keep logs"
             ]
@@ -2500,6 +2500,43 @@ mod tests {
         );
     }
 
+    /// Not a letter of a row is cut on the panel: drawn in the list's
+    /// width it has the ink it has with room to spare. The widest values:
+    /// a typed MAC, a full date, a switch.
+    #[test]
+    fn the_longest_rows_fit_the_panel() {
+        use gh0st_app::gfx::widgets::{self, Row, Trailing};
+        use gh0st_app::gfx::{Canvas, Rect, theme::Theme};
+        let t = Theme::default();
+        let ink = |w: i32, row: &Row| {
+            let mut c = Canvas::new(w, t.m.row_h);
+            c.fill(c.bounds(), t.c.bg);
+            widgets::list_row(&mut c, &t, Rect::new(0, 0, w, t.m.row_h), row, false);
+            let mut n = 0;
+            for y in 0..t.m.row_h {
+                for x in 0..w {
+                    n += (c.get(x, y) != t.c.bg) as u32;
+                }
+            }
+            n
+        };
+        let (area, _) = widgets::rows_area(&t, t.m.row_h);
+        let w = area.w - t.m.scrollbar_w;
+        for (label, trailing) in [
+            ("MAC", Trailing::Choice("AA:BB:CC:DD:EE:FF")),
+            ("Clock", Trailing::ValueChevron("2026-11-21 14:32")),
+            ("Keep copied text on lock", Trailing::Toggle(true)),
+        ] {
+            let row = Row {
+                icon: Some("shield"),
+                tint: t.c.accent,
+                label,
+                trailing,
+            };
+            assert_eq!(ink(w, &row), ink(2 * w, &row), "{label} is cut");
+        }
+    }
+
     #[test]
     fn system_has_the_clock_and_the_lock() {
         let mut s = state();
@@ -2508,7 +2545,7 @@ mod tests {
         let p = build(&PageId::System, &s);
         let find = |l: &str| (0..p.len()).find_map(|i| p.item(i).filter(|it| it.label == l));
         assert_eq!(
-            find("Date and time").unwrap().value,
+            find("Clock").unwrap().value,
             Value::TextChevron("2026-11-21 14:32".into())
         );
         assert_eq!(
