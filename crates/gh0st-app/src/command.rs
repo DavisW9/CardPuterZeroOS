@@ -34,6 +34,13 @@ const OPENS: u8 = 8;
 const OFF: u8 = 16;
 const CLOSES: u8 = 32;
 
+/// Whether every word of a key spec names a key.
+pub(crate) fn keys_ok(spec: &str) -> bool {
+    spec.split(' ')
+        .filter(|t| !t.is_empty())
+        .all(|t| Chord::parse(t).is_some())
+}
+
 /// One thing the user can do: a menu row, its keys, a line on the Keys
 /// screen and maybe a hint.
 ///
@@ -112,12 +119,7 @@ impl Command {
     /// forward on the second. The Keys screen and hints show them as the
     /// device's keys: PgUp shows as Fn+L.
     pub fn keys(mut self, spec: &'static str) -> Command {
-        debug_assert!(
-            spec.split(' ')
-                .filter(|t| !t.is_empty())
-                .all(|t| Chord::parse(t).is_some()),
-            "bad key spec {spec:?}"
-        );
+        debug_assert!(keys_ok(spec), "bad key spec {spec:?}");
         self.keys = spec;
         self
     }

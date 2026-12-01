@@ -40,15 +40,21 @@ pub fn run(page: impl Page + 'static) -> ! {
 /// As [`run`], with [`Options`].
 pub fn run_with(page: impl Page + 'static, opts: Options) -> ! {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let (sim, files) = parse_args(&args);
-    let code = match main_loop(Box::new(page), sim, files, opts) {
+    std::process::exit(run_args(Box::new(page), opts, &args))
+}
+
+/// Runs the app with these arguments, the program's name left out, and
+/// returns its exit code instead of exiting: for the C library, whose
+/// caller may be Python with its own argv.
+pub(crate) fn run_args(page: Box<dyn Page>, opts: Options, args: &[std::ffi::OsString]) -> i32 {
+    let (sim, files) = parse_args(args);
+    match main_loop(page, sim, files, opts) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("gh0st app: {e}");
             1
         }
-    };
-    std::process::exit(code)
+    }
 }
 
 /// `--sim DIR`, and the files to open: what is left once `--sim DIR` is

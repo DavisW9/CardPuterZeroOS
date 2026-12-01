@@ -95,6 +95,46 @@ pub mod dbus {
     }
 }
 
+/// What `gh0st-app-c`, the C library in this repo, needs past the
+/// promised surface. Hidden and outside the promise: it moves with that
+/// library, which is built from the same commit.
+#[doc(hidden)]
+pub mod embed {
+    use crate::{Job, Options, Page, Timer, Watch};
+    use std::ffi::OsString;
+
+    /// Runs the app with `args`, the program's name left out, and returns
+    /// its exit code.
+    pub fn run(page: Box<dyn Page>, opts: Options, args: &[OsString]) -> i32 {
+        crate::run::run_args(page, opts, args)
+    }
+
+    /// Whether `Command::keys` takes `spec`: it asserts in debug builds.
+    pub fn keys_ok(spec: &str) -> bool {
+        crate::command::keys_ok(spec)
+    }
+
+    pub fn timer_id(t: Timer) -> u64 {
+        t.0
+    }
+
+    pub fn timer(id: u64) -> Timer {
+        Timer(id)
+    }
+
+    pub fn job_id(j: Job) -> u64 {
+        j.0
+    }
+
+    pub fn watch_id(w: Watch) -> u64 {
+        w.0
+    }
+
+    pub fn watch(id: u64) -> Watch {
+        Watch(id)
+    }
+}
+
 /// Everything a page needs: `use gh0st_app::prelude::*;`.
 pub mod prelude {
     pub use crate::{
