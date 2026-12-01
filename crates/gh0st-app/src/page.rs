@@ -91,6 +91,16 @@ pub trait Page {
         true
     }
 
+    /// Esc has a step to take here that keeps the page: a folder to go
+    /// up, a view to leave, a search to clear. The top bar then leads with
+    /// a back arrow that a click or a tap presses as Esc, so a finger or
+    /// a two-button mouse can go back. A page over the first one always
+    /// shows it. Say what [`back`](Page::back) would do: true where it
+    /// would return false.
+    fn can_back(&self) -> bool {
+        false
+    }
+
     /// On the first page, an Esc tapped, let go before the shell's strip
     /// shows, opens the app menu. Held, it is the shell's. For a page with
     /// no other way to the menu, as the terminal while typing.

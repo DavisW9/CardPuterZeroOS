@@ -1521,6 +1521,10 @@ impl Page for Camera {
         }
     }
 
+    fn can_back(&self) -> bool {
+        self.view != View::Finder
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         match self.view {
             View::Full => {

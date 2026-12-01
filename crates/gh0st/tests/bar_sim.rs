@@ -597,6 +597,50 @@ fn a_drag_scrolls_home_a_page_and_opens_nothing_and_a_short_one_still_clicks() {
     assert!(log.contains(&want), "{log}");
 }
 
+#[test]
+fn a_back_arrow_in_the_bar_is_the_apps_esc_and_its_icon_still_goes_home() {
+    let s = Sim::new("barback");
+    // Past its first page the app says so: the last field of `bar`.
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &[
+            "wait 300".into(),
+            "send bar\t1\tmic\tTakes\tVoice\t\tinfo\t0\t0\t1".into(),
+            "on pointer".into(),
+            "on pointer".into(),
+            "send bar\t1\tmic\tVoice\t\t\tinfo\t0\t0\t0".into(),
+            "wait 20000".into(),
+        ],
+    );
+    let t = theme();
+    let y = t.m.bar_h / 2;
+    // A finger on the arrow, then on the title after it: both go back.
+    // Then the first page's icon: home.
+    let title = t.m.pad + t.m.slot_icon + 2 * t.m.slot_gap + 10;
+    let keys = format!(
+        "wait 600\nenter\nwait 1000\ntouch click 3 {y}\nwait 200\n\
+         touch click {title} {y}\nwait 600\ntouch click 3 {y}\nwait 800\n"
+    );
+    let (log, shell) = s.run_v(&keys, "5");
+    let said = got(&log, "rec");
+    let backs = said
+        .iter()
+        .filter(|l| l.starts_with("pointer back"))
+        .count();
+    assert_eq!(backs, 2, "{said:?}\n{shell}");
+    assert!(
+        said.contains(&format!("pointer back {title} {y}").as_str()),
+        "{said:?}"
+    );
+    assert!(
+        shell.contains("paused Voice"),
+        "the icon went home: {shell}"
+    );
+}
+
 /// What the strip said, in order, and "hidden" where it went.
 fn strips(shell: &str) -> Vec<&str> {
     shell

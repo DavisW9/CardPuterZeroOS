@@ -1661,6 +1661,10 @@ impl Page for Term {
     /// Esc while typing: a tap opens the menu, with Send Esc and Close app
     /// in it (`esc_menu`), and a hold is the shell's, as in every app. The modes take
     /// Esc as a command and never get here.
+    fn can_back(&self) -> bool {
+        !self.yielded && !self.waiting && self.mode != Mode::Typing
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.yielded {
             // The program has the screen: Esc is its.

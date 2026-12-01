@@ -843,3 +843,105 @@ fn a_drag_scrolls_a_grid_of_pictures_and_opens_nothing() {
     assert!(at >= 2 * cols, "on screen: {at}");
     assert!(d.lint().is_empty());
 }
+
+/// A first page that opens a second on Enter, and can say it has a step
+/// of its own to go back.
+struct Deep {
+    inner: Rc<Cell<bool>>,
+}
+
+struct Leaf;
+
+impl Page for Leaf {
+    fn title(&self) -> &str {
+        "Leaf"
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.text("A page over the first.");
+    }
+}
+
+impl Page for Deep {
+    fn title(&self) -> &str {
+        "Deep"
+    }
+
+    fn icon(&self) -> &str {
+        "folder"
+    }
+
+    fn can_back(&self) -> bool {
+        self.inner.get()
+    }
+
+    fn back(&mut self, _: &mut Cx) -> bool {
+        !self.inner.replace(false)
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Enter {
+            cx.push(Leaf);
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.text("The first page.");
+    }
+}
+
+#[test]
+fn the_bar_leads_with_back_past_the_first_page_and_a_press_on_it_is_esc() {
+    // KEY_ESC is 1.
+    let esc = |t: Target| t == Target::Key(1);
+    let inner = Rc::new(Cell::new(false));
+    let mut d = Driver::new(Deep {
+        inner: inner.clone(),
+    });
+    assert!(
+        !d.hits().iter().any(|(_, t)| esc(*t)),
+        "the first page keeps its icon"
+    );
+    // A finger has no Esc: the arrow, or the title after it, goes back.
+    d.keys("enter");
+    assert_eq!(d.depth(), 2);
+    let (x, y) = spot(&mut d, esc);
+    assert!(y < d.frame().height() / 4, "it is in the top bar");
+    d.click(x, y);
+    assert_eq!(d.depth(), 1, "the arrow went back a page");
+    // A first page with a step of its own shows it too.
+    inner.set(true);
+    d.keys("down");
+    let (x, y) = spot(&mut d, esc);
+    d.click(x, y);
+    assert!(!inner.get(), "the page took its step back");
+    assert_eq!(d.depth(), 1);
+    assert!(
+        !d.hits().iter().any(|(_, t)| esc(*t)),
+        "and the icon is back"
+    );
+}
+
+#[test]
+fn the_shell_hears_whether_its_bar_leads_with_back() {
+    let mut d = Driver::new(Deep {
+        inner: Rc::new(Cell::new(false)),
+    });
+    d.listen().shell_hello(&["5", "bar", "pointer"]);
+    d.keys("down");
+    let bars = |d: &mut Driver| -> Vec<String> {
+        d.frame();
+        d.heard()
+            .into_iter()
+            .filter(|l| l.starts_with("bar "))
+            .collect()
+    };
+    let first = bars(&mut d);
+    assert!(first.last().is_some_and(|b| b.ends_with(" 0")), "{first:?}");
+    d.keys("enter");
+    let deep = bars(&mut d);
+    assert!(deep.last().is_some_and(|b| b.ends_with(" 1")), "{deep:?}");
+    // The shell's click on its arrow comes as `pointer back`.
+    d.shell_pointer(&["back", "10", "5"]);
+    assert_eq!(d.depth(), 1);
+}

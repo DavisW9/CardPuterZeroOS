@@ -849,6 +849,7 @@ built from these takes a pointer with no code of its own:
 |---|---|
 | Press on a row or a tile | Selects it, as Up and Down, or Left and Right, would |
 | Release on the same one | Opens it, as Enter |
+| Press on the top bar's back arrow, or the title after it | Esc. The arrow leads the bar on every page over the first, and on a first page whose `can_back` returns true |
 | Press on a chip | Presses its key; the release lets it go, so a hold chip wants a hold |
 | Press on a printed key (`ui.keys`, `ui.notice`, a header's, the hint bar's, the search bar's) | Runs its command, or presses the key its pill names until the release: `Enter`, `Bksp`, `5`, `s`, `Fn h`. Each pill of `f x` is its own |
 | Press on a menu row | Selects it; the release runs it, as Enter. A row that asks first takes a second click |

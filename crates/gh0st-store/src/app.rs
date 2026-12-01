@@ -1252,6 +1252,10 @@ impl Page for Store {
         self.view == View::List && self.search.active()
     }
 
+    fn can_back(&self) -> bool {
+        !matches!(self.view, View::Browse)
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         match std::mem::replace(&mut self.view, View::List) {
             View::Browse => {

@@ -2676,6 +2676,14 @@ impl Page for Files {
         self.retitle();
     }
 
+    fn can_back(&self) -> bool {
+        let s = self.side();
+        !matches!(self.view, View::Browse)
+            || s.search.active()
+            || !s.marks.is_empty()
+            || s.loc != Loc::Places
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         match &self.view {
             View::Browse => {}

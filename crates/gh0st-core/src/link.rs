@@ -100,6 +100,10 @@ pub struct Bar {
     /// Sessions numbered in the bar, and the one in front.
     pub tabs: u8,
     pub front_tab: u8,
+    /// The page has a step to go back: the bar leads with a back arrow,
+    /// and a press on it is `pointer back`. A peer from before it reads
+    /// none.
+    pub back: bool,
 }
 
 impl Bar {
@@ -119,6 +123,7 @@ impl Bar {
             clean(&b.tone),
             b.tabs.to_string(),
             b.front_tab.to_string(),
+            (b.back as u8).to_string(),
         ]
     }
 
@@ -141,6 +146,7 @@ impl Bar {
             tone: f(6),
             tabs: n(7),
             front_tab: n(8),
+            back: n(9) != 0,
         }))
     }
 }
@@ -397,11 +403,16 @@ mod tests {
             tone: "critical".into(),
             tabs: 2,
             front_tab: 1,
+            back: true,
         };
         let m = Bar::message(Some(&b));
         let back = Bar::parse(&m).flatten().unwrap();
         assert_eq!(back.title, "My files");
         assert_eq!((back.icon, back.tabs, back.front_tab), (b.icon, 2, 1));
+        assert!(back.back);
+        // A peer from before `back` sends one field fewer.
+        let old = Bar::parse(&m[..m.len() - 1]).flatten().unwrap();
+        assert!(!old.back && old.front_tab == 1);
         assert_eq!(Bar::parse(&Bar::message(None)), Some(None));
         assert_eq!(Bar::parse(&["toast".into()]), None);
     }

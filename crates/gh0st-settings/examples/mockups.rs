@@ -334,7 +334,12 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
     let status = Status {
         dock: &[],
         front: None,
-        icon: model::icon(&id),
+        // Past the first page the bar leads with back, as the SDK draws it.
+        icon: if id == PageId::Root {
+            model::icon(&id)
+        } else {
+            widgets::BACK_ICON
+        },
         title: &page.title,
         context: if id == PageId::Root { "" } else { "Settings" },
         tabs: &[],

@@ -791,6 +791,10 @@ impl Page for App {
         self.with_top(cx, |t, s, cx| t.key(s, key, cx));
     }
 
+    fn can_back(&self) -> bool {
+        self.stack.len() > 1
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         let Some(top) = self.stack.last_mut() else {
             return true;

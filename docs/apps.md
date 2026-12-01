@@ -172,7 +172,7 @@ App to shell:
 | Message | Meaning |
 |---|---|
 | `hello` `5` | The app speaks the link, at that version. Without it the shell treats the app as stock |
-| `bar` `1` icon title context status tone tabs front | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. The shell lays the bar over rows 0 to 17 while the app is in front |
+| `bar` `1` icon title context status tone tabs front [back] | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. `back` is `1` on a page with a step to go back: the bar then leads with a back arrow in the icon's place, and a press on it or on the title comes as `pointer back`. Left out, it is `0`. The shell lays the bar over rows 0 to 17 while the app is in front |
 | `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
 | `inuse` `1` or `0` | The user is at the app away from the panel (the Desktop's TV): the device doesn't lock while it holds, though the panel may go dark. Our own apps only; `0` starts the Lock after count again |
@@ -248,7 +248,9 @@ one. On M5's driver, and on stock M5 OS, there is no mouse.
 - **Any other app**, stock ones included, hears nothing, and the cursor
   hides over it.
 - **On the bar**, a click does what a key would. Over an app, its icon goes
-  home, as the Home key. On home and the switcher, the mark is home, an
+  home, as the Home key. On a page with a step to go back the icon is a
+  back arrow: a click or a tap on it, or on the title after it, is the
+  app's Esc. A finger and a two-button mouse go back this way. On home and the switcher, the mark is home, an
   app's slot in the dock brings it up as its card would, and the bell opens
   the notifications. The clock, the battery, the network, tabs and titles
   do nothing.

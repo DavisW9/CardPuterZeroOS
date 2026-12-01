@@ -2150,6 +2150,9 @@ impl Runtime {
                 None => "",
             };
             let (n, front) = page.tabs();
+            // A step to go back: the arrow leads, and a press on it is Esc.
+            let back = top > 0 || page.can_back();
+            let icon = if back { widgets::BACK_ICON } else { icon };
             if shell_bar {
                 // The shell lays its bar over these rows.
                 self.canvas
@@ -2163,6 +2166,7 @@ impl Runtime {
                     tone: tone.name().to_string(),
                     tabs: n.min(TABS.len()) as u8,
                     front_tab: front.min(u8::MAX as usize) as u8,
+                    back,
                 };
                 send_bar(&self.link, &mut self.bar_sent, Some(&bar));
             } else {
@@ -2182,6 +2186,11 @@ impl Runtime {
                     notices: 0,
                 };
                 widgets::status_bar(&mut self.canvas, &t, &s);
+                if back {
+                    for (r, _) in widgets::status_spots(&t, &s) {
+                        self.hits.add(r, Target::Key(keys_code::ESC));
+                    }
+                }
             }
         } else if shell_bar {
             send_bar(&self.link, &mut self.bar_sent, None);

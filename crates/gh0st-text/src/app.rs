@@ -2688,6 +2688,13 @@ impl Page for Editor {
         cx.redraw();
     }
 
+    fn can_back(&self) -> bool {
+        matches!(self.mode, Mode::Find | Mode::Goto)
+            || self.anchor.is_some()
+            || (self.model == KeyModel::Modal && self.mode == Mode::Edit)
+            || self.files.len() > 1
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         if matches!(self.mode, Mode::Find | Mode::Goto) {
             if let Some((_, t, _)) = self.finder.take() {

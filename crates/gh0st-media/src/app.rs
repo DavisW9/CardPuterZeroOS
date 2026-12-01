@@ -2007,6 +2007,10 @@ impl Page for Media {
         }
     }
 
+    fn can_back(&self) -> bool {
+        self.view != View::Start
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         match self.view {
             View::Start => true,

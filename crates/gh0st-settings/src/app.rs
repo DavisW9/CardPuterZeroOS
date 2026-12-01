@@ -2843,6 +2843,12 @@ impl Page for Settings {
 
     /// Esc goes up a page. On the first page it leaves the app, like any
     /// other.
+    fn can_back(&self) -> bool {
+        self.stack.len() > 1
+            || self.state.moving.is_some()
+            || (self.typing() && !self.search.query().is_empty())
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.embed.is_some() && self.stack.len() == 1 && self.changing() {
             cx.toast("One moment");

@@ -51,6 +51,13 @@ The shell and every SDK app take their metrics from the display
 lock screen centred in its rows. With no keys under it, the chips spread
 evenly and each names its key.
 
+The top bar leads with the app's icon on its first page: a click or a tap
+there goes home. On a page with a step to go back it leads with a back
+arrow instead, and a press on the arrow or the title is Esc. A finger has
+no Esc and no middle button, so this is its way back. The SDK shows it on
+every page over the first, and on a first page that says so
+(`Page::can_back`): a folder inside Files, a page inside Settings.
+
 The template spends 30 px on each bar and leaves 110 for content. We keep the
 bars thin and match it where it counts: the same keys do the same things.
 

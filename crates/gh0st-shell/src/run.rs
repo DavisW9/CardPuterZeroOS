@@ -4854,7 +4854,7 @@ impl Shell {
             Press::Key(code) => self.pointer_key(code, 0, now),
             Press::Bar(s) => {
                 if self.bar_spot(x, y) == Some(s) {
-                    self.bar_click(s);
+                    self.bar_click(s, x, y);
                 }
             }
             // On what was pressed, still selected: open it, as Enter.
@@ -4981,13 +4981,23 @@ impl Shell {
     }
 
     /// A click on the bar, where a key does the same. Over an app, its
-    /// icon goes home, as the Home key. On home and the switcher, the mark
+    /// icon goes home, as the Home key, and a back arrow is its Esc. On home and the switcher, the mark
     /// is home, an app's slot brings it up as its card would, and the bell
     /// opens the notifications.
-    fn bar_click(&mut self, s: BarSpot) {
+    fn bar_click(&mut self, s: BarSpot, x: i32, y: i32) {
         if self.app_front() {
-            if s == BarSpot::Slot(0) && self.pending.is_none() {
-                self.pending = Some(Pending::Pause);
+            if s != BarSpot::Slot(0) {
+                return;
+            }
+            // A back arrow is the app's Esc; its icon goes home.
+            let back = self.app_bar_key.as_ref().is_some_and(|k| k.bar.back);
+            match self.tasks.front() {
+                Some(t) if back => {
+                    let pgid = t.pgid;
+                    self.tell_pointer(pgid, PointerKind::Back, x, y);
+                }
+                _ if self.pending.is_none() => self.pending = Some(Pending::Pause),
+                _ => {}
             }
             return;
         }
@@ -6493,7 +6503,7 @@ fn bar_status(k: &BarKey) -> Status<'_> {
     let b = &k.bar;
     let tone = gh0st_ui::theme::Tone::from_name(&b.tone);
     let mut status = status_of(&k.clock, k.battery, k.net, &[], None);
-    status.icon = &b.icon;
+    status.icon = if b.back { widgets::BACK_ICON } else { &b.icon };
     status.title = &b.title;
     status.context = &b.context;
     status.tabs = &TABS[..(b.tabs as usize).min(TABS.len())];

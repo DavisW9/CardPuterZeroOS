@@ -85,6 +85,10 @@ pub struct Status<'a> {
     pub notices: u8,
 }
 
+/// The bar's lead on a page with a step to go back: an arrow where the
+/// app's icon sits. A press on it, or on the title after it, is Esc.
+pub const BACK_ICON: &str = "arrow-left";
+
 /// The shell's mark, where pt35 has its skull.
 pub const LOGO: &str = "gh0st-components";
 
@@ -296,7 +300,13 @@ fn draw_status(
     if home {
         front_mark(c, t, t.m.pad - side, t.m.slot_w);
     }
-    spot(t.m.pad - side, t.m.slot_w, BarSpot::Slot(0));
+    // The mark's spot runs to the screen's edge, for a finger. A back
+    // arrow's takes the title too, below.
+    let lead_end = t.m.pad + logo + t.m.slot_gap / 2;
+    let back = s.icon == BACK_ICON && s.dock.is_empty();
+    if !back {
+        spot(0, lead_end, BarSpot::Slot(0));
+    }
     // Ink to ink, the mark and every icon are the same distance apart.
     let mut sx = t.m.pad + logo + t.m.slot_gap + side;
 
@@ -335,6 +345,9 @@ fn draw_status(
         sx += step;
     }
     if s.title.is_empty() {
+        if back {
+            spot(0, lead_end, BarSpot::Slot(0));
+        }
         return true;
     }
     let x = sx + t.m.slot_gap;
@@ -344,6 +357,9 @@ fn draw_status(
         return false;
     }
     let title = Rect::new(x, inner.y, tw.min(room), inner.h);
+    if back {
+        spot(0, title.right().max(lead_end), BarSpot::Slot(0));
+    }
     let after = text_in(c, t.f.small_bold, title, s.title, t.c.fg);
     if !s.context.is_empty() {
         let cx = after + 6;
