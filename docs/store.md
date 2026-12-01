@@ -275,7 +275,7 @@ China mirror, an unlisted app and a system package refused, a removal.
 `crates/gh0st-store`, binary `gh0st-store`. `examples/mockups.rs` renders
 every screen into `mockups/store`.
 
-**Home.** Tiles, as home's grid: Updates with its count, Installed, All
+**Home.** Tiles, as home's grid: Updates with its count, My apps, All
 apps, then a tile per category with its own icon. The menu's "Categories
 as" turns them into a list with app counts (`gh0st.store.layout`). Enter
 opens one. Find (6 or s, as on the home screen) searches every app by name,

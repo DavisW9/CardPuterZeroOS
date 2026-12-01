@@ -68,8 +68,9 @@ pub fn pills(f: Flags) -> Vec<(&'static str, Tone)> {
 /// The most letters a tile's name shows whole, in its 73 px.
 pub const TILE_LETTERS: usize = 8;
 
-/// What the Installed tile is called: "Installed" would lose its end.
-pub const INSTALLED_TILE: &str = "My apps";
+/// What the list of installed apps is called, on its tile, its row and
+/// in the top bar: "Installed" would lose its end on a tile.
+pub const MY_APPS: &str = "My apps";
 
 /// A category's Lucide icon and its short name for a tile, of at most
 /// [`TILE_LETTERS`].
@@ -216,7 +217,7 @@ mod tests {
             let short = category(n).1;
             assert!(short.len() <= TILE_LETTERS, "{short}");
         }
-        assert!(INSTALLED_TILE.len() <= TILE_LETTERS);
+        assert!(MY_APPS.len() <= TILE_LETTERS);
     }
 
     #[test]

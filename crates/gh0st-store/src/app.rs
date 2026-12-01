@@ -62,7 +62,7 @@ impl Filter {
         match self {
             Filter::All => "All apps",
             Filter::Updates => "Updates",
-            Filter::Installed => "Installed",
+            Filter::Installed => words::MY_APPS,
             // The short name: the top bar drops a context that doesn't fit
             // beside the battery.
             Filter::Category(c) => words::category(c).1,
@@ -962,11 +962,7 @@ impl Store {
                         Visual::System {
                             icon: "circle-check",
                         },
-                        if grid {
-                            words::INSTALLED_TILE
-                        } else {
-                            "Installed"
-                        },
+                        words::MY_APPS,
                     ),
                     Filter::All => (
                         Visual::System {
