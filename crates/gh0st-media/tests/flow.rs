@@ -19,11 +19,9 @@ fn home(name: &str) -> PathBuf {
 #[test]
 fn a_file_given_opens_on_the_whole_screen() {
     let h = home("given");
-    let mut d = Driver::new(Media::with(
-        Source::Fake,
-        h.clone(),
-        Some(h.join("Pictures/b.png")),
-    ));
+    // The panel: a 4:3 screen has no black beside a 4:3 photo.
+    let page = Media::with(Source::Fake, h.clone(), Some(h.join("Pictures/b.png")));
+    let mut d = Driver::sized(page, 320, 170);
     d.pump(300);
     // A whole-screen picture covers the top bar's rows: a 4:3 photo is
     // as tall as the screen, black either side.

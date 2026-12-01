@@ -214,7 +214,8 @@ fn wrapping(p: &Path, wrap: bool) -> Driver {
         wrap: Some(wrap),
         ..Options::default()
     };
-    let mut d = Driver::new(Editor::open(Some(p), opts));
+    // The panel: where a line wraps follows the screen's width.
+    let mut d = Driver::sized(Editor::open(Some(p), opts), 320, 170);
     d.wait(100);
     d
 }

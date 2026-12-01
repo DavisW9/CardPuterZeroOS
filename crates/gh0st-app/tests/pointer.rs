@@ -480,17 +480,27 @@ fn the_right_button_opens_the_menu_where_it_is_on_what_it_is_on() {
         (x..x + 8).contains(&first.x) && (y..y + 8).contains(&first.y),
         "its top left at the cursor: {first:?} for {x},{y}"
     );
-    assert!(first.w < 320 - 2 * 6, "as wide as its rows, not the panel");
+    // On whatever screen GH0ST_SIZE gives.
+    let (w, h) = gh0st_app::gfx::display::sim_size();
+    let m = gh0st_app::gfx::Theme::sized(gh0st_app::gfx::theme::MINT, w, h).m;
+    assert!(
+        first.w < m.width - 2 * 6,
+        "as wide as its rows, not the screen"
+    );
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     // The middle button is Esc: it closes.
     d.keys(&format!("mclick {x} {y}"));
     assert!(!d.menu_open());
     // At the foot and the right edge it opens up and to the left, on screen.
-    d.keys("rclick 315 130");
+    let (cx, cy) = (m.width - 5, m.height - m.hint_h - 6);
+    d.keys(&format!("rclick {cx} {cy}"));
     let rows = menu_rows(&mut d);
     let last = rows.last().copied().unwrap_or_default();
-    assert!(rows[0].x < 315 && last.right() <= 320, "{rows:?}");
-    assert!(last.bottom() <= 170 - 34, "above the action bar: {rows:?}");
+    assert!(rows[0].x < cx && last.right() <= m.width, "{rows:?}");
+    assert!(
+        last.bottom() <= m.height - m.hint_h,
+        "above the action bar: {rows:?}"
+    );
     // A press off it closes it; on the box's own edge, nothing happens.
     d.click(2, 30);
     assert!(!d.menu_open());
@@ -776,10 +786,12 @@ fn a_drag_scrolls_a_grid_of_pictures_and_opens_nothing() {
     let log = Log::default();
     let mut grid = gh0st_app::Tiles::fitting(&gh0st_app::gfx::theme::CARDPUTER);
     grid.set_len(40);
-    let mut d = Driver::new(Shots {
+    // The panel, as the grid is fitted to it.
+    let page = Shots {
         grid,
         log: log.clone(),
-    });
+    };
+    let mut d = Driver::sized(page, 320, 170);
     let cells = |d: &mut Driver| -> Vec<(Rect, usize)> {
         d.hits()
             .iter()

@@ -51,12 +51,14 @@ impl Page for Folder {
 fn folder() -> (Driver, Rc<Cell<usize>>) {
     let at = Rc::new(Cell::new(0));
     let names: Vec<String> = (1..=30).map(|i| format!("track {i:02}.flac")).collect();
-    let d = Driver::new(Folder {
+    // The panel: these tests count its rows.
+    let page = Folder {
         list: List::stopping(),
         marked: vec![false; names.len()],
         names,
         at: at.clone(),
-    });
+    };
+    let d = Driver::sized(page, 320, 170);
     (d, at)
 }
 
