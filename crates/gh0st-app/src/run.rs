@@ -320,10 +320,11 @@ fn main_loop(
             rt_.portal_ready(now);
         }
         #[cfg(target_os = "linux")]
-        if let (Some(i), Some(w)) = (net_at, net.as_ref()) {
-            if rt::readable(&fds[i]) && w.drain() {
-                rt_.network_changed(now);
-            }
+        if let (Some(i), Some(w)) = (net_at, net.as_ref())
+            && rt::readable(&fds[i])
+            && w.drain()
+        {
+            rt_.network_changed(now);
         }
         raw.clear();
         steps.clear();

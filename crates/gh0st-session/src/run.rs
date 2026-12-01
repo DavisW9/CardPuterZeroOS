@@ -233,19 +233,21 @@ impl Session {
                 self.bluetooth.ready();
             }
             #[cfg(target_os = "linux")]
-            if let (Some(i), Some(w)) = (rules_at, self.rules_watch.as_ref()) {
-                if fds[i].revents != 0 && w.drain() {
-                    self.power.changed();
-                }
+            if let (Some(i), Some(w)) = (rules_at, self.rules_watch.as_ref())
+                && fds[i].revents != 0
+                && w.drain()
+            {
+                self.power.changed();
             }
             if job_at.is_some_and(|i| fds[i].revents != 0) {
                 self.portal.job_done();
             }
             #[cfg(target_os = "linux")]
-            if let (Some(i), Some(w)) = (watch_at, self.config_watch.as_mut()) {
-                if fds[i].revents != 0 && w.drain() {
-                    self.settings.changed();
-                }
+            if let (Some(i), Some(w)) = (watch_at, self.config_watch.as_mut())
+                && fds[i].revents != 0
+                && w.drain()
+            {
+                self.settings.changed();
             }
             if fds[0].revents != 0 {
                 let r = if backed {
