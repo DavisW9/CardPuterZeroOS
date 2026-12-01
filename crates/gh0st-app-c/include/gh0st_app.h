@@ -268,7 +268,7 @@ void gh0st_bars_no_menu(gh0st_bars *b);
 void gh0st_bars_chip(gh0st_bars *b, uint8_t key, gh0st_str icon, gh0st_str word, uint32_t flags);
 /* A chip that runs command `id` instead. */
 void gh0st_bars_chip_runs(gh0st_bars *b, uint8_t key, gh0st_str icon, gh0st_str word,
-                          uint32_t flags, uint32_t id);
+                          uint32_t id, uint32_t flags);
 /* A key hint shown while the page types: ("Enter", "save"). */
 void gh0st_bars_hint(gh0st_bars *b, gh0st_str key, gh0st_str label);
 

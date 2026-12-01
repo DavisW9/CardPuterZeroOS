@@ -568,7 +568,7 @@ public:
     // A chip that runs command `id`.
     Bars &chip_runs(uint8_t key, std::string_view icon, std::string_view word, uint32_t id,
                     uint32_t flags = 0) {
-        gh0st_bars_chip_runs(b_, key, str(icon), str(word), flags, id);
+        gh0st_bars_chip_runs(b_, key, str(icon), str(word), id, flags);
         return *this;
     }
     // A key hint shown while the page types.

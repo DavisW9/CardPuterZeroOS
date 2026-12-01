@@ -144,8 +144,8 @@ pub unsafe extern "C" fn gh0st_bars_chip_runs(
     key: u8,
     icon: Str,
     word: Str,
-    flags: u32,
     id: u32,
+    flags: u32,
 ) {
     put_chip(b, key, icon, word, flags, Some(id));
 }

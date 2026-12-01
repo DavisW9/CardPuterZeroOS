@@ -942,7 +942,7 @@ class Bars:
         """A chip that runs a command: an id for ``Page.command``, or a
         function ``fn(cx, step)``."""
         cid = self._page._command_id(run)
-        _lib.gh0st_bars_chip_runs(self._h, key, _s(icon), _s(word), int(look), cid)
+        _lib.gh0st_bars_chip_runs(self._h, key, _s(icon), _s(word), cid, int(look))
         return self
 
     def hint(self, key: str, label: str) -> "Bars":
