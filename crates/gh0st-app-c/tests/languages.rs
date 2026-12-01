@@ -215,7 +215,10 @@ fn build_library() -> PathBuf {
         .arg(crate_dir().join("Cargo.toml"))
         .arg("--target-dir")
         .arg(target_dir)
-        .args(["--profile", if profile == "debug" { "dev" } else { profile }]);
+        .args([
+            "--profile",
+            if profile == "debug" { "dev" } else { profile },
+        ]);
     if let Some(triple) = profile_dir.parent().filter(|p| *p != target_dir) {
         cargo
             .arg("--target")

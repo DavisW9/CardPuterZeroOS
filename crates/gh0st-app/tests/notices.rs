@@ -23,7 +23,11 @@ fn every_linked_crate_has_a_notice() {
         .current_dir(repo())
         .output()
         .expect("run cargo tree");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let notices = read(&repo().join("crates/gh0st-app/NOTICES.txt"));
     let tree = String::from_utf8(out.stdout).expect("utf-8");
     let missing: Vec<&str> = tree
@@ -33,7 +37,10 @@ fn every_linked_crate_has_a_notice() {
         .filter_map(|l| l.split_whitespace().next())
         .filter(|name| !notices.contains(&format!("- {name} (")))
         .collect();
-    assert!(missing.is_empty(), "add to crates/gh0st-app/NOTICES.txt: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "add to crates/gh0st-app/NOTICES.txt: {missing:?}"
+    );
 }
 
 #[test]
