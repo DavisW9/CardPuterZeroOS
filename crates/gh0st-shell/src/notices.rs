@@ -69,6 +69,30 @@ impl Panel {
         self.selected = (self.selected as i32 + d).clamp(0, n - 1) as usize;
     }
 
+    /// The notice whose row is under `(x, y)`, as the last frame drew it.
+    pub fn row_at(&self, t: &Theme, x: i32, y: i32) -> Option<usize> {
+        let b = widgets::body(t);
+        let per = Self::rows_on_screen(t);
+        let h = row_h(t);
+        let y0 = b.y + (b.h - per as i32 * h) / 2;
+        if x < t.m.margin || x >= b.w - t.m.margin || y < y0 {
+            return None;
+        }
+        let i = self.top + ((y - y0) / h) as usize;
+        (i < self.top + per && i < self.rows.len()).then_some(i)
+    }
+
+    /// The cursor's notice, counted from the newest.
+    pub fn index(&self) -> usize {
+        self.selected
+    }
+
+    /// Puts the cursor on notice `i`, as a click does.
+    pub fn select(&mut self, i: usize) {
+        self.hold.cancel();
+        self.selected = i.min(self.rows.len().saturating_sub(1));
+    }
+
     /// The first notice on screen.
     pub fn top(&self) -> usize {
         self.top
@@ -259,6 +283,22 @@ mod tests {
         assert_eq!(p.selected().unwrap().notice.tag, "x");
         p.set(Vec::new());
         assert!(p.selected().is_none());
+    }
+
+    #[test]
+    fn a_point_finds_its_row_and_none_past_the_last() {
+        let t = Theme::default();
+        let mut p = Panel::default();
+        p.set(vec![row("x"), row("y")]);
+        let b = widgets::body(&t);
+        let per = Panel::rows_on_screen(&t) as i32;
+        let y0 = b.y + (b.h - per * row_h(&t)) / 2;
+        assert_eq!(p.row_at(&t, 100, y0 + 2), Some(0));
+        assert_eq!(p.row_at(&t, 100, y0 + row_h(&t) + 2), Some(1));
+        assert_eq!(p.row_at(&t, 100, y0 + 2 * row_h(&t) + 2), None);
+        assert_eq!(p.row_at(&t, 100, t.m.bar_h - 1), None, "not the bar");
+        p.select(1);
+        assert_eq!(p.selected().unwrap().notice.tag, "y");
     }
 
     #[test]

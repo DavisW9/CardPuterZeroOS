@@ -4628,7 +4628,10 @@ impl Shell {
                 return;
             }
             s.scrolling = true;
-            if matches!(self.press, Some(Press::Item(_) | Press::Card(_))) {
+            if matches!(
+                self.press,
+                Some(Press::Item(_) | Press::Card(_) | Press::Notice(_))
+            ) {
                 self.press = Some(Press::Nothing);
             }
         }
@@ -4759,6 +4762,17 @@ impl Shell {
                 }
                 None => Press::Nothing,
             },
+            Screen::Notices => match self.panel.row_at(&self.t, x, y) {
+                Some(i) => {
+                    if self.panel.index() != i {
+                        self.panel.select(i);
+                        self.sound(Sound::Move);
+                        self.dirty = true;
+                    }
+                    Press::Notice(i)
+                }
+                None => Press::Nothing,
+            },
             _ => Press::Nothing,
         }
     }
@@ -4831,6 +4845,13 @@ impl Shell {
             Press::Card(i) => {
                 let on = self.screen == Screen::Switcher && !self.app_front();
                 if on && self.switcher.card_at(x, y) == Some(i) && self.switcher.selected() == i {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
+            // Enter opens the notice's app and clears it.
+            Press::Notice(i) => {
+                let on = self.screen == Screen::Notices && !self.app_front();
+                if on && self.panel.row_at(&self.t, x, y) == Some(i) && self.panel.index() == i {
                     self.pointer_tap(code::ENTER, now);
                 }
             }

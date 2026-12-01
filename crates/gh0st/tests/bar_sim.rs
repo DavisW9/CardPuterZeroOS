@@ -449,6 +449,16 @@ fn the_bell_opens_the_notifications() {
     ));
     assert!(log.contains("b argv"), "{log}\n{shell}");
     assert!(!log.contains("a argv"), "{log}");
+    // A click on the notice opens it too, with no key.
+    std::fs::write(dir.join("b.hello"), "title=Hi\ntime=1\n").unwrap();
+    let _ = std::fs::remove_file(s.dir.join("log"));
+    let body = widgets::body(&t);
+    let per = body.h / t.m.app_row_h;
+    let ny = body.y + (body.h - per * t.m.app_row_h) / 2 + t.m.app_row_h / 2;
+    let (log, shell) = s.run(&format!(
+        "wait 600\nclick {x} {y}\nwait 300\nclick 100 {ny}\nwait 800\n"
+    ));
+    assert!(log.contains("b argv"), "a click opens it: {log}\n{shell}");
 }
 
 /// Home with `n` apps, a00 up, each exiting at once.

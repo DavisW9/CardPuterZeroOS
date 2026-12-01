@@ -26,6 +26,8 @@ pub enum Press {
     Item(usize),
     /// The switcher's card, as `Item`.
     Card(usize),
+    /// A notification's row, as `Item`.
+    Notice(usize),
     /// A row of home's menu, selected by the press: the release on it runs
     /// it, as Enter.
     MenuRow(usize),
