@@ -4503,10 +4503,13 @@ impl Shell {
         }
         self.hold_from(&e);
         // A mouse with no cursor can't be aimed: only a touch works then.
-        if e.cursor && !self.cursor.works {
+        // A press from before the driver refused the cursor still ends,
+        // with no click: left held, it would swallow every press after.
+        let unaimed = e.cursor && !self.cursor.works;
+        if unaimed && e.kind != PointerKind::Release {
             return;
         }
-        if e.kind == PointerKind::Cancel {
+        if e.kind == PointerKind::Cancel || unaimed {
             self.send_drag();
             self.swipe = None;
             if let Some(p) = self.press.take() {
