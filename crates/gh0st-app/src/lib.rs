@@ -9,6 +9,7 @@ mod dialog;
 mod field;
 mod form;
 pub mod frames;
+pub mod gfx;
 pub mod helper;
 mod hit;
 mod key;
@@ -25,14 +26,8 @@ pub mod sidecar;
 mod slider;
 mod steps;
 pub mod system;
-mod tiles;
-/// Notices in the shell's notifications: the file format and folders, for
-/// posting with more than [`Cx::post`] gives (a count, a tone, another app
-/// to open).
-pub use gh0st_core::notify;
-/// Time, the clock and poll, as the SDK's loop uses them.
-pub use gh0st_core::rt;
 pub mod testing;
+mod tiles;
 mod ui;
 pub mod watch;
 
@@ -41,6 +36,8 @@ pub use command::{Command, Commands, Hit, Step};
 pub use dialog::{Answer, Dialog};
 pub use field::{Edit, TextField};
 pub use form::Form;
+/// Where a raw key moves the selection, from [`RawKey::nav`].
+pub use gh0st_core::keys::Nav;
 /// A key event as [`Page::raw`] gets it.
 pub use gh0st_core::keys::{Key as RawKey, State as KeyState};
 /// System sounds, for [`Cx::sound`].
@@ -59,12 +56,44 @@ pub use steps::Steps;
 pub use tiles::Tiles;
 pub use ui::{Header, KeyHint, Size, Ui};
 
-/// The D-Bus codec, for an app that serves or calls on the session bus
-/// (MPRIS, a portal client).
-pub use gh0st_dbus as dbus;
-/// Pixels, for pages that draw their own: the canvas, colours, rects, the
-/// theme, fonts and icons.
-pub use gh0st_ui as gfx;
+/// The SDK's major version: 1 for SDK v1. A v1.x release only adds, so an
+/// app built on v1 builds and runs on every later v1 (`docs/sdk.md`,
+/// Versions). The SDK tells the shell in its `hello`.
+pub const SDK: u32 = 1;
+
+/// Time as the SDK's loop keeps it.
+pub mod rt {
+    /// Milliseconds on the monotonic clock: what timers count in.
+    pub use gh0st_core::rt::now_ms;
+    /// Local time: seconds since 1970 as a [`Local`] date and time.
+    pub use gh0st_core::rt::{Local, local_at};
+}
+
+/// D-Bus, for an app that serves or calls on the session bus: an MPRIS
+/// player, a portal client. One connection that joins the page's loop
+/// through [`Cx::watch`], with no thread.
+pub mod dbus {
+    pub use gh0st_dbus::address::Addr;
+    pub use gh0st_dbus::message::{ALLOW_INTERACTIVE, NO_AUTO_START, NO_REPLY};
+    pub use gh0st_dbus::{Conn, Error, Kind, MAX_MESSAGE, Message, Result, Ty, Value};
+
+    /// The bus itself and the interfaces every object has.
+    pub mod bus {
+        pub use gh0st_dbus::bus::{
+            INTROSPECTABLE, NAME, PATH, PEER, PROPERTIES, PROPERTIES_XML, add_match, changed,
+            introspect, own, peer,
+        };
+
+        /// The standard error names.
+        pub mod err {
+            pub use gh0st_dbus::bus::err::{
+                ACCESS_DENIED, FAILED, INVALID_ARGS, LIMITS, NAME_HAS_NO_OWNER, NOT_SUPPORTED,
+                READ_ONLY, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT,
+                UNKNOWN_PROPERTY,
+            };
+        }
+    }
+}
 
 /// Everything a page needs: `use gh0st_app::prelude::*;`.
 pub mod prelude {

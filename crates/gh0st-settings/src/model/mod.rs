@@ -7,10 +7,10 @@ pub mod net;
 pub mod output;
 pub mod pages;
 
-use gh0st_app::gfx::geom::Rect;
-use gh0st_app::gfx::theme::Theme;
-use gh0st_app::gfx::widgets;
 use gh0st_app::{Chip, Key, List, Scroll, Tone, Ui};
+use gh0st_ui::geom::Rect;
+use gh0st_ui::theme::Theme;
+use gh0st_ui::widgets;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageId {

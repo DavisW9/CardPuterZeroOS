@@ -4,6 +4,9 @@
 // Release builds abort on a panic, and here a panic takes the screen with it.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+/// Gh0st OS's version, as the workspace sets it. The SDK keeps its own.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod apps;
 pub mod backlight;
 pub mod battery;

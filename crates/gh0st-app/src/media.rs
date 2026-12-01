@@ -353,11 +353,11 @@ impl<'a> Viewer<'a> {
 
 /// A file's time as a picture's details give it: 22 Nov 2026, 10:15.
 pub fn date(secs: i64) -> String {
-    let l = crate::rt::local_at(secs);
+    let l = gh0st_core::rt::local_at(secs);
     format!(
         "{} {} {}, {:02}:{:02}",
         l.day,
-        crate::rt::month_short(l.month),
+        gh0st_core::rt::month_short(l.month),
         l.year,
         l.hour,
         l.minute

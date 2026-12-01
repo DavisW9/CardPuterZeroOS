@@ -2,8 +2,8 @@
 //! screen is open, and says yes to pairing only here, after the user has
 //! seen the code.
 
-use gh0st_app::gfx::widgets;
 use gh0st_app::prelude::*;
+use gh0st_ui::widgets;
 
 use crate::app::{Nav, Screen, Shared, address_of};
 use crate::host::System;

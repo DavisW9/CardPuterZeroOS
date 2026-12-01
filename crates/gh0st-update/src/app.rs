@@ -5,12 +5,12 @@
 
 use crate::packages::Packages;
 use crate::words;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::widgets::{self, Row as WRow, Trailing};
 use gh0st_app::helper::{Finished, Helper};
 use gh0st_app::prelude::*;
 use gh0st_app::system;
 use gh0st_core::update::{self, Group, MIN_BATTERY, Outcome, Phase, Progress, Restart, State};
+use gh0st_ui::Rect;
+use gh0st_ui::widgets::{self, Row as WRow, Trailing};
 
 const APP_ICON: &str = "refresh-cw";
 /// Dialog ids.
@@ -499,7 +499,7 @@ impl Page for Updates {
         }
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.reload();
         self.sync_segment(cx);
     }

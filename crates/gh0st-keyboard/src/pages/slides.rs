@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use gh0st_app::gfx::widgets;
 use gh0st_app::prelude::*;
+use gh0st_ui::widgets;
 
 use crate::app::Shared;
 use crate::hid::usage::{key, mods};

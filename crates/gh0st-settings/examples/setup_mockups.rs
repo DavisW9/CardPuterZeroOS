@@ -5,19 +5,19 @@
 //!
 //!     cargo run -p gh0st-settings --example setup_mockups
 
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::snapshot::write_png;
-use gh0st_app::gfx::theme::{self, Theme};
-use gh0st_app::gfx::widgets::{
-    self, Battery, Chip, Field, Hint, Look, Net, Row, Status, Trailing, soft, text_in,
-};
-use gh0st_app::gfx::{Canvas, Rect};
 use gh0st_app::testing::{self, Driver};
 use gh0st_app::{Options, Page, Steps};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
 use gh0st_settings::model::{self, Dialog, PageId, Place};
 use gh0st_settings::setup::{self, finish, tour};
+use gh0st_ui::font::Font;
+use gh0st_ui::snapshot::write_png;
+use gh0st_ui::theme::{self, Theme};
+use gh0st_ui::widgets::{
+    self, Battery, Chip, Field, Hint, Look, Net, Row, Status, Trailing, soft, text_in,
+};
+use gh0st_ui::{Canvas, Rect};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -559,16 +559,16 @@ fn every_step_keeps_the_design_rules() {
     for palette in theme::PALETTES.iter().chain(theme::EARNED) {
         let t = sized(*palette);
         for &(name, _, draw) in SCREENS {
-            gh0st_app::gfx::lint::start();
+            gh0st_ui::lint::start();
             draw(&t);
-            let f = gh0st_app::gfx::lint::take();
+            let f = gh0st_ui::lint::take();
             found.extend(
                 f.into_iter()
                     .map(|f| format!("{name} {}: {f}", palette.name)),
             );
         }
     }
-    gh0st_app::gfx::lint::stop();
+    gh0st_ui::lint::stop();
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -654,6 +654,6 @@ const SCREENS: &[Screen] = &[
 
 /// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
 fn sized(p: theme::Palette) -> Theme {
-    let (w, h) = gh0st_app::gfx::display::sim_size();
+    let (w, h) = gh0st_ui::display::sim_size();
     Theme::sized(p, w, h)
 }

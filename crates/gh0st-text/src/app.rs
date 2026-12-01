@@ -16,14 +16,14 @@ use crate::recent::Recent;
 use crate::view::{self, Glyph};
 use crate::warm;
 use crate::watch::{Change, FileWatch};
-use gh0st_app::gfx::cells::CellGrid;
-use gh0st_app::gfx::color::mix;
-use gh0st_app::gfx::theme;
-use gh0st_app::gfx::widgets;
-use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{Pick, PickSpec, RawKey};
 use gh0st_core::keys::{Nav, State, code};
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::color::mix;
+use gh0st_ui::theme;
+use gh0st_ui::widgets;
+use gh0st_ui::{Rect, Theme};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -3137,7 +3137,7 @@ impl Page for Editor {
                 let mut si = 0;
                 let mut run_x = 0;
                 let mut run_color = 0;
-                let flush = |c: &mut gh0st_app::gfx::Canvas, run: &mut String, x: i32, color| {
+                let flush = |c: &mut gh0st_ui::Canvas, run: &mut String, x: i32, color| {
                     if !run.is_empty() {
                         look.font.draw(c, x, y + look.base, run, color);
                         run.clear();

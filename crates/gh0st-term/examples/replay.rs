@@ -30,9 +30,9 @@ fn main() {
     }
     // With a second argument, draws the screen there as a PNG.
     if let Some(png) = std::env::args().nth(2) {
-        use gh0st_app::gfx::cells::CellGrid;
-        use gh0st_app::gfx::{Canvas, Rect, Theme};
         use gh0st_term::render::{self, Band, Colors, Span};
+        use gh0st_ui::cells::CellGrid;
+        use gh0st_ui::{Canvas, Rect, Theme};
         let th = Theme::default();
         let look = CellGrid::sized(0);
         let mut c = Canvas::new(320, 12 * 12);
@@ -66,6 +66,6 @@ fn main() {
             y: 0,
         };
         render::images(&mut c, area, &look, th.c.bg, &band, &t.grid().images);
-        gh0st_app::gfx::snapshot::write_png(&c, std::path::Path::new(&png), 3).unwrap();
+        gh0st_ui::snapshot::write_png(&c, std::path::Path::new(&png), 3).unwrap();
     }
 }

@@ -817,9 +817,9 @@ impl Runtime {
         self.stack.pop();
         match self.stack.len() {
             0 => self.quit = true,
-            n => self.call(n - 1, now, |p, cx| p.resume(cx)),
+            n => self.call(n - 1, now, |p, cx| p.uncovered(cx)),
         }
-        // Heard by the parent's resume, and by no page after it.
+        // Heard by the parent's uncovered, and by no page after it.
         self.s.done = false;
         self.dirty = true;
         true

@@ -492,11 +492,11 @@ pub fn wallpaper_label(v: &str) -> &'static str {
 /// The wallpapers a step goes through: the built-ins, the user's own once
 /// one is kept, then none.
 pub fn wallpapers(own: bool) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = gh0st_app::gfx::wallpaper::BUILTINS.to_vec();
+    let mut v: Vec<&'static str> = gh0st_ui::wallpaper::BUILTINS.to_vec();
     if own {
-        v.push(gh0st_app::gfx::wallpaper::OWN);
+        v.push(gh0st_ui::wallpaper::OWN);
     }
-    v.push(gh0st_app::gfx::wallpaper::OFF);
+    v.push(gh0st_ui::wallpaper::OFF);
     v
 }
 
@@ -2515,8 +2515,8 @@ mod tests {
     /// a typed MAC, a full date, a switch.
     #[test]
     fn the_longest_rows_fit_the_panel() {
-        use gh0st_app::gfx::widgets::{self, Row, Trailing};
-        use gh0st_app::gfx::{Canvas, Rect, theme::Theme};
+        use gh0st_ui::widgets::{self, Row, Trailing};
+        use gh0st_ui::{Canvas, Rect, theme::Theme};
         let t = Theme::default();
         let ink = |w: i32, row: &Row| {
             let mut c = Canvas::new(w, t.m.row_h);

@@ -1,11 +1,11 @@
 //! A pointer on Media, and the grid on a bigger screen.
 
 use gh0st_app::Target;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::theme::MINT;
 use gh0st_app::testing::Driver;
 use gh0st_media::app::Media;
 use gh0st_media::helper::Source;
+use gh0st_ui::Rect;
+use gh0st_ui::theme::MINT;
 use std::path::PathBuf;
 
 /// A home whose Pictures holds `n` pictures, the first the newest.

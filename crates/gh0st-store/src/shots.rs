@@ -2,8 +2,8 @@
 //! the about file's SHA-256 when it has one, and kept in a small cache in
 //! ~/.cache. M5 pins none: those must be the screen's size.
 
-use gh0st_app::gfx::image::png_size;
 use gh0st_core::store;
+use gh0st_ui::image::png_size;
 use std::path::{Path, PathBuf};
 
 /// A screenshot is the panel's size.

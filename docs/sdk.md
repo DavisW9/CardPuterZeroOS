@@ -9,7 +9,8 @@ What every screen looks like, and what every key does, is in `design.md`.
 The SDK draws all of it, so an app follows it by using the SDK.
 
 Settings (`crates/gh0st-settings`) is built on this SDK, plus `gh0st-core`
-for the app list, pins and the backlight. Read it for a full app. Apps in other languages use the contract in `apps.md` directly.
+for the app list, pins and the backlight, and `gh0st-ui` for the OS's own
+widgets. Read it for a full app. Apps in other languages use the contract in `apps.md` directly.
 
 The SDK draws the OS bars inside the app. Under Gh0st, on its panel driver,
 the shell draws the top bar over the app instead, from what the page says
@@ -177,11 +178,16 @@ A page needs `title` and `draw`. The other methods have defaults:
 | `back` | Esc or 4 is pressed. Return false to stay, say after leaving a mode |
 | `typing` | Before each key. Return true while a text field has focus |
 | `start` | The page opens |
-| `resume` | The page above it closed |
+| `uncovered` | The page above it closed |
 | `timer` | A timer from `cx.after` or `cx.every` fires |
 | `job` | A process from `cx.spawn` prints a line or exits |
 | `stop` | The page closes or the app quits. Save state here |
 | `covered` | Help, the menu, a dialog or the busy card comes over the page |
+| `front` | The app comes to the front, or goes behind another |
+
+`lifecycle.md` draws the order: a page from `start` to `stop`, and the
+app from launch to SIGTERM. `uncovered` was `resume` before SDK v1. A page
+that still overrides `resume` hears it, through `uncovered`'s default.
 
 After every event the SDK calls `draw` and compares the frame with the last
 one. Only rows that changed go over SPI. A page never asks for a redraw and
@@ -989,7 +995,23 @@ Text wraps with `gh0st_app::gfx::text::wrap`, the same wrap `ui.text` uses.
 
 For anything else, draw pixels yourself. `ui.area()` is the page's rect in
 screen coordinates, `ui.column()` where text starts and how wide it wraps, `ui.canvas()` is clipped to it, and `ui.theme()` has the
-palette and fonts. `gh0st_app::gfx` has the canvas, colours, fonts and icons:
+palette and fonts. `gh0st_app::gfx` has what a page draws with:
+
+| Module | Has |
+|---|---|
+| `gfx` | `Canvas`, `Color`, `Rect`, `Theme`, `Font` and `Image`, the ones a page names most |
+| `canvas` | `Canvas`: fills, rounded rects, circles, masks, `blit565` and `image` |
+| `color` | `rgb`, `hex`, `parse_hex`, `to_rgb8`, `mix`, `blend`, `luminance`, `contrast` |
+| `geom` | `Rect` |
+| `font`, `text` | A face's `measure`, `draw` and `draw_elided`; `text::wrap` and `wrap_max` |
+| `icon` | `icon(name, size)` and `draw`, by Lucide name, in an `IconSize` |
+| `image` | `Image::from_png` and `load_png`, scaled once |
+| `theme` | `Theme`, `Palette`, `Metrics`, `Fonts`, `Tone`, `Syntax`, `PALETTES` and `CARDPUTER` |
+| `cells` | `CellGrid`, below |
+| `widgets` | `AppItem` and `Visual` for `ui.apps`, `Look` for a chip, `caret` and `scrollbar` |
+
+That is all of it. The OS's own programs draw with more of `gh0st-ui`, the
+crate underneath, which makes no promise to apps.
 
 ```rust
 use gh0st_app::gfx::Rect;
@@ -1345,8 +1367,9 @@ impl Page for Recorder {
 }
 ```
 
-[`notify`] is the file format underneath, for a count, a tone, or another
-app for Enter to open. `cx.open(name)` asks the shell for another app, by
+`cx.post_with` takes a `Post` for more: a count on the tile, a tone,
+another app for Enter to open, chips and a file (below, Opening files).
+`cx.open(name)` asks the shell for another app, by
 its desktop file stem or its program: this app pauses and comes back when
 that one closes.
 
@@ -1512,11 +1535,11 @@ in its place. If the session leaves before it answers, the answer is
 None. In tests, `Driver::picks` lists what was asked and
 `Driver::answer_pick` answers.
 
-`cx.post_with(tag, title, body, Post { actions, default, file })` posts a
-notice with up to three chips, the action Enter runs, and a file Enter
-opens. A picked chip comes to `Page::notice_action(tag, id)`, even while
-the app runs behind: a player's Pause and Next work without it coming to
-the front.
+`cx.post_with(tag, title, body, Post { actions, default, file,
+..Post::default() })` posts a notice with up to three chips, the action
+Enter runs, and a file Enter opens. A picked chip comes to
+`Page::notice_action(tag, id)`, even while the app runs behind: a
+player's Pause and Next work without it coming to the front.
 
 `gh0st_app::watch::DirWatch` watches a folder with inotify: hand its `fd()`
 to `cx.watch` and read `changes()` in `ready`. A file's own changes show up
@@ -1618,7 +1641,13 @@ First-boot setup must be finished. `run_with` takes `Options`:
 ```rust,no_run
 use gh0st_app::{Options, Steps, run_with};
 
-run_with(Steps::new("Setup"), Options { closable: false });
+run_with(
+    Steps::new("Setup"),
+    Options {
+        closable: false,
+        ..Options::default()
+    },
+);
 ```
 
 The shell is never asked to show its close strip, the menu has no Close

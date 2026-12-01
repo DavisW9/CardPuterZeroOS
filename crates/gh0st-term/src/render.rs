@@ -7,11 +7,11 @@ use crate::boxes;
 use crate::vt::CursorShape;
 use crate::vt::cell::{Cell, Clusters, Color, attr};
 use crate::vt::sixel::Image;
-use gh0st_app::gfx::cells::CellGrid;
-use gh0st_app::gfx::color::mix;
-use gh0st_app::gfx::theme;
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::color::mix;
+use gh0st_ui::theme;
 
-use gh0st_app::gfx::{Canvas, Rect, Theme};
+use gh0st_ui::{Canvas, Rect, Theme};
 
 /// The 16 ANSI colours and the defaults, resolved from the theme.
 #[derive(Clone, Copy)]

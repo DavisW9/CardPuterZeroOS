@@ -2,9 +2,9 @@
 //! `setup-finish` hands the device to them and starts the shell.
 
 use super::{HELPER, Shared, failure};
-use gh0st_app::gfx::widgets;
 use gh0st_app::prelude::*;
 use gh0st_core::sysconf;
+use gh0st_ui::widgets;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {

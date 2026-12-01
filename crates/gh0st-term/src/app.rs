@@ -12,11 +12,11 @@ use crate::view::{Point, Pos, Src, View};
 use crate::vt::cell::{Cell, Clusters};
 use crate::vt::history::flag::PROMPT;
 use crate::vt::{CursorShape, Terminal, Vt, event};
-use gh0st_app::gfx::cells::CellGrid;
-use gh0st_app::gfx::widgets;
-use gh0st_app::gfx::{Rect, Theme, theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::widgets;
+use gh0st_ui::{Rect, Theme, theme};
 use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
@@ -1635,7 +1635,7 @@ impl Page for Term {
         let t = *cx.theme();
         self.area = self.typing_bars().content(&t);
         self.hint_h = t.m.hint_h;
-        if let Ok(p) = Panel::open(&gh0st_app::gfx::fb::find()) {
+        if let Ok(p) = Panel::open(&gh0st_ui::fb::find()) {
             let w = cx.watch(p.fd());
             self.panel = Some((p, w));
         }
@@ -1646,7 +1646,7 @@ impl Page for Term {
     }
 
     /// Back from the settings page: take what changed.
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.load(cx);
         let budget = self.history / self.tabs.len().max(1);
         for tab in &mut self.tabs {

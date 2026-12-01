@@ -8,6 +8,7 @@ use crate::theme::{TERM_TERMINUS, TermFace};
 
 /// A face and the cell it sets in.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct CellGrid {
     pub font: Font,
     /// None: a bold is struck from the regular glyph.

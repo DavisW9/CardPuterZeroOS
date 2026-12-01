@@ -10,16 +10,16 @@ use crate::files::{self, Kind, Shot};
 use crate::helper::{Helper, Source};
 use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
 use gh0st_app::Slider;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{
-    CONTROL_PLATE, FINDER_GRID, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE, SHUTTER_FLASH,
-};
-use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
 use gh0st_app::media::{
     self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer, clock, plate, plate_text,
     plate_text_right,
 };
 use gh0st_app::prelude::*;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::theme::{
+    CONTROL_PLATE, FINDER_GRID, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE, SHUTTER_FLASH,
+};
+use gh0st_ui::{Canvas, Color, Rect, Theme, widgets};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -255,7 +255,7 @@ impl Camera {
 
     /// A camera over `source`, saving into `dir`: for tests and mockups.
     pub fn with(source: Source, dir: PathBuf) -> Camera {
-        let panel = gh0st_app::gfx::Theme::default().m;
+        let panel = gh0st_ui::Theme::default().m;
         Camera {
             source,
             dir,
@@ -1892,7 +1892,7 @@ mod tests {
 
     #[test]
     fn a_4_3_screen_keeps_its_rails_and_video_stays_on_screen() {
-        use gh0st_app::gfx::theme::CARDPUTER;
+        use gh0st_ui::theme::CARDPUTER;
         assert_eq!(preview_size(&CARDPUTER, false), (226, 170));
         assert_eq!(preview_size(&CARDPUTER, true), (302, 170));
         let m = Metrics::for_display(320, 240);

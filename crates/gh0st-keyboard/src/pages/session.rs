@@ -3,12 +3,12 @@
 //! and Mouse take every key raw; Esc still goes back, and Fn+Esc sends
 //! Esc to the host, as in the terminal.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets::{self, Pill};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
 use gh0st_core::keys::code;
+use gh0st_ui::Rect;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::widgets::{self, Pill};
 
 use crate::app::{Nav, SHOW_TYPED, Screen, Shared, Target};
 use crate::engine::{Echo, Named};
@@ -219,8 +219,8 @@ enum PickKey {
 /// The echo line: characters as text, combinations and named keys as
 /// pills, laid out from the newest back until the well is full.
 fn draw_echo(
-    c: &mut gh0st_app::gfx::Canvas,
-    t: &gh0st_app::gfx::theme::Theme,
+    c: &mut gh0st_ui::Canvas,
+    t: &gh0st_ui::theme::Theme,
     r: Rect,
     echo: &[Echo],
     system: crate::host::System,
@@ -279,7 +279,7 @@ fn draw_echo(
     }
     let mid = r.y + r.h / 2;
     let mut x = r.x;
-    let text_y = |f: gh0st_app::gfx::font::Font| mid + f.cap() / 2;
+    let text_y = |f: gh0st_ui::font::Font| mid + f.cap() / 2;
     if !cut.is_empty() {
         x = t.f.body.draw(c, x, text_y(t.f.body), &cut, t.c.fg);
     }

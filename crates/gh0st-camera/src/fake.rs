@@ -5,8 +5,8 @@
 use crate::helper::{PREVIEW_SLOTS, THUMB_SLOT};
 use crate::proto::{Cmd, Event, Mode, Playing, State};
 use gh0st_app::frames::Ring;
-use gh0st_app::rt;
 use gh0st_app::sidecar::Link;
+use gh0st_core::rt;
 
 /// A preview frame every 40 ms, as the real helper paces them.
 const FRAME_MS: u64 = 40;
@@ -351,7 +351,7 @@ impl Fake {
     fn frame(&mut self) {
         let video = matches!(self.mode, Mode::Video(_));
         // As the helper: its previews are the panel's size.
-        let (w, h) = crate::app::preview_size(&gh0st_app::gfx::Theme::default().m, video);
+        let (w, h) = crate::app::preview_size(&gh0st_ui::Theme::default().m, video);
         let (w, h) = (w as u16, h as u16);
         let seq = self.next_seq();
         self.slot = (self.slot + 1) % PREVIEW_SLOTS;

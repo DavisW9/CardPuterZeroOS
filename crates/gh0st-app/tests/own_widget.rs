@@ -165,7 +165,7 @@ fn check(w: i32, h: i32) {
     );
     // The marks stay in the page, under the top bar.
     let m = gh0st_app::gfx::Theme::sized(
-        gh0st_app::gfx::theme::MINT,
+        gh0st_app::gfx::theme::PALETTES[0],
         d.frame().bounds().w,
         d.frame().bounds().h,
     )

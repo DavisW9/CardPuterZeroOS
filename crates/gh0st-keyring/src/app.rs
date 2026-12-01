@@ -122,7 +122,7 @@ impl Page for Home {
         self.watch = self.kr.borrow().fd().map(|fd| cx.watch(fd));
     }
 
-    fn resume(&mut self, _: &mut Cx) {
+    fn uncovered(&mut self, _: &mut Cx) {
         self.reload();
     }
 
@@ -265,7 +265,7 @@ impl Page for Items {
         self.reload();
     }
 
-    fn resume(&mut self, _: &mut Cx) {
+    fn uncovered(&mut self, _: &mut Cx) {
         self.reload();
     }
 

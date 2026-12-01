@@ -1,12 +1,12 @@
 //! Mouse mode: the arrow keys move the pointer, faster the longer they
 //! are held. A timer runs only while a move key is down.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets::{self, Pill};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
 use gh0st_core::keys::code;
+use gh0st_ui::Rect;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::widgets::{self, Pill};
 
 use crate::app::Shared;
 use crate::hid::report::Mouse as Report;

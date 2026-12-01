@@ -1,10 +1,10 @@
 //! Media mode: play, tracks, volume, and a phone camera's shutter (its
 //! volume-up key). Every key is a command, so Help lists them.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets;
 use gh0st_app::prelude::*;
+use gh0st_ui::Rect;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::widgets;
 
 use crate::app::Shared;
 use crate::hid::usage::consumer;

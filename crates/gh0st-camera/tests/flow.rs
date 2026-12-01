@@ -358,7 +358,7 @@ fn the_cpp_helper_speaks_the_same_wire() {
     // Mono, seventh of the looks: the preview turns grey, and a photo takes it.
     let grey = |drv: &mut Driver| {
         drv.frame().row(85)[110..210].iter().all(|&c| {
-            let [r, g, b] = gh0st_app::gfx::color::to_rgb8(c);
+            let [r, g, b] = gh0st_ui::color::to_rgb8(c);
             r.abs_diff(g) <= 12 && g.abs_diff(b) <= 12
         })
     };
@@ -475,7 +475,7 @@ fn video_has_no_look() {
 }
 
 /// What the frame marked as tiles of the gallery, with their places.
-fn cells(drv: &mut Driver) -> Vec<(gh0st_app::gfx::Rect, usize)> {
+fn cells(drv: &mut Driver) -> Vec<(gh0st_ui::Rect, usize)> {
     drv.hits()
         .into_iter()
         .filter_map(|(r, t)| match t {
@@ -534,7 +534,7 @@ fn a_press_on_either_half_of_a_shot_steps_and_on_the_bar_seeks() {
         .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
         .map(|h| h.0)
         .expect("the bar takes a pointer");
-    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let accent = gh0st_ui::theme::MINT.accent;
     let (x, y) = (bar.x + bar.w * 3 / 4, bar.y + bar.h / 2);
     assert_ne!(drv.frame().get(x, y), accent);
     drv.click(bar.x + bar.w * 4 / 5, y).pump(100);
@@ -552,7 +552,7 @@ fn the_light_slider_follows_a_drag() {
         .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
         .map(|h| h.0)
         .expect("the light's slider takes a pointer");
-    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let accent = gh0st_ui::theme::MINT.accent;
     let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
     drv.press(r.x + r.w / 2, y).pump(100);
     assert_ne!(drv.frame().get(end, y), accent);
@@ -577,7 +577,7 @@ fn a_press_on_the_light_slider_sets_the_light() {
         .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
         .map(|h| h.0)
         .expect("the light's slider takes a pointer");
-    let accent = gh0st_app::gfx::theme::MINT.accent;
+    let accent = gh0st_ui::theme::MINT.accent;
     let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
     assert_ne!(
         drv.frame().get(end, y),

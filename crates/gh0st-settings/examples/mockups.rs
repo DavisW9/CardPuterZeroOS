@@ -3,10 +3,6 @@
 //!
 //!     cargo run -p gh0st-settings --example mockups
 
-use gh0st_app::gfx::Canvas;
-use gh0st_app::gfx::snapshot::write_png;
-use gh0st_app::gfx::theme::{self, Theme};
-use gh0st_app::gfx::widgets::{self, Battery, Chip, Hint, Look, Net, Status};
 use gh0st_app::testing;
 use gh0st_core::apps::Layout;
 use gh0st_core::hotspot::Security;
@@ -15,6 +11,10 @@ use gh0st_settings::model::pages::{
     self, AppRow, Conn, Device, Hotspot, Iface, Logs, Network, State,
 };
 use gh0st_settings::model::{self, Body, Choice, Dialog, PageId, Place};
+use gh0st_ui::Canvas;
+use gh0st_ui::snapshot::write_png;
+use gh0st_ui::theme::{self, Theme};
+use gh0st_ui::widgets::{self, Battery, Chip, Hint, Look, Net, Status};
 use std::path::PathBuf;
 
 /// Default apps as on a device with Text, Media, Files and one Store editor.
@@ -130,7 +130,7 @@ fn sample_state() -> State {
         palette: "Mint",
         palettes: theme::PALETTES
             .iter()
-            .map(|p| (p.name, gh0st_app::gfx::color::luminance(p.bg) > 0.5))
+            .map(|p| (p.name, gh0st_ui::color::luminance(p.bg) > 0.5))
             .collect(),
         wallpaper: "aurora".into(),
         own_picture: true,
@@ -723,12 +723,12 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
 /// design lint (gh0st_ui::lint).
 #[test]
 fn every_page_keeps_the_design_rules() {
-    gh0st_app::gfx::lint::start();
+    gh0st_ui::lint::start();
     for palette in theme::PALETTES {
         scenes(*palette, true);
     }
-    let found = gh0st_app::gfx::lint::take();
-    gh0st_app::gfx::lint::stop();
+    let found = gh0st_ui::lint::take();
+    gh0st_ui::lint::stop();
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -764,6 +764,6 @@ fn updates_state() -> gh0st_core::update::State {
 
 /// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
 fn sized(p: theme::Palette) -> Theme {
-    let (w, h) = gh0st_app::gfx::display::sim_size();
+    let (w, h) = gh0st_ui::display::sim_size();
     Theme::sized(p, w, h)
 }

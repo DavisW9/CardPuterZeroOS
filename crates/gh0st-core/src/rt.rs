@@ -191,6 +191,7 @@ pub fn local_ymdhm() -> (i32, u32, u32, u32, u32) {
 
 /// A moment in local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Local {
     pub year: i32,
     /// Day of the year, 0 to 365: with `year`, which day it is.

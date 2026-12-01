@@ -7,6 +7,7 @@ use crate::key::Key;
 use crate::ui::Ui;
 use gh0st_core::config::{self, Config};
 use gh0st_core::keys::Key as RawKey;
+use gh0st_core::notify;
 use gh0st_ui::Theme;
 use gh0st_ui::theme::Tone;
 use std::os::fd::RawFd;
@@ -133,7 +134,19 @@ pub trait Page {
         let _ = cx;
     }
 
-    /// The page is on top again after the page above it closed.
+    /// The page is on top again: the page above it closed. Help, the
+    /// menu, a dialog or the busy card closing is not this: those end
+    /// without a call. The default calls [`resume`](Page::resume), so a
+    /// page written before SDK v1 still hears it.
+    fn uncovered(&mut self, cx: &mut Cx) {
+        #[allow(deprecated)]
+        self.resume(cx);
+    }
+
+    /// The old name of [`uncovered`](Page::uncovered). The SDK calls it
+    /// only through `uncovered`'s default, so a page that overrides
+    /// `uncovered` never hears it. Kept until SDK v2.
+    #[deprecated(note = "override `uncovered` instead")]
     fn resume(&mut self, cx: &mut Cx) {
         let _ = cx;
     }
@@ -283,7 +296,8 @@ pub trait Page {
     }
 }
 
-/// What [`Cx::post_with`] adds to a notice.
+/// What [`Cx::post_with`] adds to a notice. Build it with
+/// `..Post::default()`: a v1.x release may add fields.
 #[derive(Clone, Debug, Default)]
 pub struct Post {
     /// `(id, label)`: lowercase ids, short labels. At most three show.
@@ -292,6 +306,24 @@ pub struct Post {
     pub default: Option<&'static str>,
     /// A file Enter opens in its app.
     pub file: Option<PathBuf>,
+    /// A number on the app's tile, such as how many updates wait. 0 shows
+    /// none.
+    pub count: u32,
+    /// How the notice reads: Info unless it says otherwise.
+    pub tone: Tone,
+    /// Another app Enter opens, by its desktop file stem or its program.
+    /// None opens this one.
+    pub open: Option<String>,
+}
+
+/// The SDK's tone as the notice file says it.
+pub(crate) fn notice_tone(t: Tone) -> notify::Tone {
+    match t {
+        Tone::Info => notify::Tone::Info,
+        Tone::Ok => notify::Tone::Ok,
+        Tone::Warning => notify::Tone::Warning,
+        Tone::Critical => notify::Tone::Critical,
+    }
 }
 
 /// A question from [`Cx::pick`], to match its answer.
@@ -408,8 +440,10 @@ impl Settings {
         }
     }
 
-    /// The whole file, for the typed readers of shared keys such as
-    /// [`Config::clock_24h`].
+    /// The whole file, for the typed readers of the OS's own keys, as our
+    /// own apps use them. Outside SDK v1's promise: it may change in any
+    /// release. Read your keys with the getters below.
+    #[doc(hidden)]
     pub fn config(&self) -> &Config {
         &self.config
     }
@@ -465,7 +499,7 @@ pub(crate) struct Shared {
     /// back. See [`Cx::hold_screen`].
     pub held: bool,
     /// The page that just closed called [`Cx::done`]: its parent hears it
-    /// in [`Page::resume`], as [`Steps`](crate::Steps) does.
+    /// in [`Page::uncovered`], as [`Steps`](crate::Steps) does.
     pub done: bool,
     /// False for an app the user can't close (first-boot setup): no close
     /// strip asked of the shell, no Close app, and its last page stays. SIGTERM and
@@ -499,7 +533,7 @@ impl Shared {
             done: false,
             closable: true,
             asking: false,
-            notices: crate::notify::user_dir(),
+            notices: notify::user_dir(),
             clip: crate::clipboard::Clip::default(),
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
@@ -804,33 +838,22 @@ impl Cx<'_> {
 
     /// Posts a notice that stays until the user clears it or this app
     /// replaces it: a toast now, a row in the shell's notifications, a
-    /// count on this app's tile. Posting `tag` again replaces it. See
-    /// [`notify`](crate::notify).
+    /// count on this app's tile. Posting `tag` again replaces it.
     pub fn post(&mut self, tag: &str, title: &str, body: &str) {
-        let n = crate::notify::Notice {
-            app: self.s.app_id.clone(),
-            tag: tag.into(),
-            title: title.into(),
-            body: body.into(),
-            time: crate::notify::now_secs(),
-            ..Default::default()
-        };
-        if let Err(e) = crate::notify::post(&self.s.notices, &n) {
-            eprintln!("gh0st app: notice {tag}: {e}");
-        }
+        self.post_with(tag, title, body, Post::default());
     }
 
-    /// As [`post`](Cx::post), with actions the notifications panel shows
-    /// as chips (at most three, each `(id, label)`), the one Enter runs, and
-    /// a file Enter opens in its app. Actions come to
-    /// [`Page::notice_action`].
+    /// As [`post`](Cx::post), with what [`Post`] adds: chips the
+    /// notifications panel shows (at most three, each `(id, label)`), the
+    /// one Enter runs, a file or another app Enter opens, a count for the
+    /// tile and a tone. Actions come to [`Page::notice_action`].
     pub fn post_with(&mut self, tag: &str, title: &str, body: &str, extra: Post) {
-        let n = crate::notify::Notice {
+        let n = notify::Notice {
             app: self.s.app_id.clone(),
             tag: tag.into(),
             title: title.into(),
             body: body.into(),
-            time: crate::notify::now_secs(),
+            time: notify::now_secs(),
             actions: extra
                 .actions
                 .into_iter()
@@ -838,9 +861,12 @@ impl Cx<'_> {
                 .collect(),
             default: extra.default.unwrap_or_default().to_string(),
             file: extra.file,
+            count: extra.count,
+            tone: notice_tone(extra.tone),
+            open: extra.open.unwrap_or_default(),
             ..Default::default()
         };
-        if let Err(e) = crate::notify::post(&self.s.notices, &n) {
+        if let Err(e) = notify::post(&self.s.notices, &n) {
             eprintln!("gh0st app: notice {tag}: {e}");
         }
     }
@@ -893,7 +919,7 @@ impl Cx<'_> {
 
     /// Takes back notice `tag`, posted by [`post`](Cx::post).
     pub fn unpost(&mut self, tag: &str) {
-        let _ = crate::notify::remove(&self.s.notices, &self.s.app_id, tag);
+        let _ = notify::remove(&self.s.notices, &self.s.app_id, tag);
     }
 
     /// Asks the shell for a system sound, for an event the SDK can't see:

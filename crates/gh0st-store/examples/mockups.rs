@@ -7,11 +7,11 @@
 //! as CI makes them) and `<package>.shot0.png` screenshots. Without it the
 //! apps show letter badges and the screenshot is a plain stand-in.
 
-use gh0st_app::gfx::{Canvas, Rect, Theme};
 use gh0st_app::testing::Driver;
 use gh0st_core::store::{About, App, Catalog, Flags, Icons, Outcome, Pinned, State};
 use gh0st_core::update::{Phase, Progress};
 use gh0st_store::app::Store;
+use gh0st_ui::{Canvas, Rect, Theme};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -254,7 +254,7 @@ fn main() {
 fn every_scene_keeps_the_design_rules() {
     let mut found = Vec::new();
     each_scene(|name, d| {
-        for p in gh0st_app::gfx::theme::PALETTES {
+        for p in gh0st_ui::theme::PALETTES {
             d.palette(p.name);
             found.extend(
                 d.lint()
@@ -507,7 +507,7 @@ fn write_catalog(state: &Path, art: Option<&Path>, cache: &Path) {
             c.fill(all, t.c.surface);
             let band = Rect::new(0, all.h / 3, all.w, all.h / 3);
             c.fill(band, t.c.accent);
-            gh0st_app::gfx::snapshot::write_png(&c, &to, 1).unwrap();
+            gh0st_ui::snapshot::write_png(&c, &to, 1).unwrap();
         }
     }
     let pngs: Vec<(String, Vec<u8>)> = art

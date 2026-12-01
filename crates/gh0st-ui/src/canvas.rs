@@ -37,6 +37,7 @@ pub struct Backdrop {
 }
 
 /// A `w` x `h` 4-bit coverage mask starting at nibble `off` of `bits`.
+#[non_exhaustive]
 pub struct Mask4<'a> {
     pub w: i32,
     pub h: i32,

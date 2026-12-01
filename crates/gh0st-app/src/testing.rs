@@ -42,6 +42,25 @@ pub fn draw<R>(c: &mut Canvas, t: &Theme, area: Rect, f: impl FnOnce(&mut Ui) ->
     out
 }
 
+/// A notice the app has up, from [`Driver::notices`]: what
+/// [`Cx::post_with`](crate::Cx::post_with) wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Notice {
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+    pub tone: crate::Tone,
+    pub count: u32,
+    /// The app Enter opens; empty for this one.
+    pub open: String,
+    pub file: Option<std::path::PathBuf>,
+    /// `(id, label)`, in order.
+    pub actions: Vec<(String, String)>,
+    /// The action Enter runs; empty for none.
+    pub default: String,
+}
+
 pub struct Driver {
     rt: Runtime,
     now: u64,
@@ -303,7 +322,7 @@ impl Driver {
         self
     }
 
-    /// Memory is short (see [`Page::low_memory`](crate::Page::low_memory)).
+    /// Memory is short (see [`Page::low_memory`]).
     /// The test's own home folder: where its recent list is kept.
     pub fn home(&self) -> &std::path::Path {
         &self.rt.s.home
@@ -332,7 +351,7 @@ impl Driver {
     }
 
     /// A link or an address changed (see
-    /// [`Page::network_changed`](crate::Page::network_changed)).
+    /// [`Page::network_changed`]).
     pub fn network_changed(&mut self) -> &mut Driver {
         self.rt.network_changed(self.now);
         self
@@ -350,8 +369,26 @@ impl Driver {
     }
 
     /// The notices the app has up now, as the shell would read them.
-    pub fn notices(&self) -> Vec<crate::notify::Notice> {
-        crate::notify::read_dir(&self.rt.s.notices, false)
+    pub fn notices(&self) -> Vec<Notice> {
+        gh0st_core::notify::read_dir(&self.rt.s.notices, false)
+            .into_iter()
+            .map(|n| Notice {
+                tone: match n.tone {
+                    gh0st_core::notify::Tone::Info => crate::Tone::Info,
+                    gh0st_core::notify::Tone::Ok => crate::Tone::Ok,
+                    gh0st_core::notify::Tone::Warning => crate::Tone::Warning,
+                    gh0st_core::notify::Tone::Critical => crate::Tone::Critical,
+                },
+                tag: n.tag,
+                title: n.title,
+                body: n.body,
+                count: n.count,
+                open: n.open,
+                file: n.file,
+                actions: n.actions,
+                default: n.default,
+            })
+            .collect()
     }
 
     /// The notifications panel ran action `id` of notice `tag`.

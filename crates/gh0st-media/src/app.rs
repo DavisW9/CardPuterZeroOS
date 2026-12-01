@@ -15,13 +15,13 @@ use crate::helper::{Helper, Source};
 use crate::mpris;
 use crate::proto::{Cmd, Event, Fail, Flags, Info, Kind, PlayState, Tags};
 use crate::resume::Resume;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::Metrics;
-use gh0st_app::gfx::{Rect, widgets};
 use gh0st_app::media::{self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer};
 use gh0st_app::prelude::*;
 use gh0st_app::watch::{Changes, DirWatch};
 use gh0st_app::{Pick, PickSpec, Post};
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::theme::Metrics;
+use gh0st_ui::{Rect, widgets};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -230,7 +230,7 @@ impl Media {
     /// The app over `source`, its places under `home`: for tests and
     /// mockups.
     pub fn with(source: Source, home: PathBuf, file: Option<PathBuf>) -> Media {
-        let m = &gh0st_app::gfx::Theme::default().m;
+        let m = &gh0st_ui::Theme::default().m;
         Media {
             m: *m,
             source,

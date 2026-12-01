@@ -7,14 +7,14 @@
 use crate::pics::Pics;
 use crate::{shots, words};
 use gh0st_app::cycle;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::image::Image;
-use gh0st_app::gfx::widgets::{self, AppItem, Visual};
 use gh0st_app::helper::{Finished, Helper};
 use gh0st_app::prelude::*;
 use gh0st_core::config::key;
 use gh0st_core::store::{self, About, App, Catalog, Icons, Mirror, Outcome, State};
 use gh0st_core::update::{self, Phase, Progress};
+use gh0st_ui::Rect;
+use gh0st_ui::image::Image;
+use gh0st_ui::widgets::{self, AppItem, Visual};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1097,7 +1097,7 @@ impl Page for Store {
         }
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.load_catalog();
         self.load_engine();
         self.sync_segment(cx);
@@ -1530,8 +1530,8 @@ impl Store {
 }
 
 /// The face the Store's text draws in.
-fn text_font() -> gh0st_app::gfx::font::Font {
-    gh0st_app::gfx::theme::Theme::default().f.small
+fn text_font() -> gh0st_ui::font::Font {
+    gh0st_ui::theme::Theme::default().f.small
 }
 
 /// Text the device can't draw would show as boxes: a title falls back to

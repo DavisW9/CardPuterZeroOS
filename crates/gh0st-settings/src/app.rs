@@ -12,7 +12,6 @@ use crate::model::{
     Value,
 };
 use crate::model::{bt, net, output};
-use gh0st_app::gfx::theme;
 use gh0st_app::prelude::*;
 use gh0st_app::{codes, cycle, system};
 use gh0st_core::apps::{self, Dirs, Layout};
@@ -21,6 +20,7 @@ use gh0st_core::config::{self, Config, key};
 use gh0st_core::hotspot;
 use gh0st_core::sysconf::{self, CpuMode, GpuMem};
 use gh0st_core::{desktop, rfkill, rt};
+use gh0st_ui::theme;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -399,7 +399,7 @@ impl Settings {
         {
             palettes(cx)
                 .iter()
-                .map(|p| (p.name, gh0st_app::gfx::color::luminance(p.bg) > 0.5))
+                .map(|p| (p.name, gh0st_ui::color::luminance(p.bg) > 0.5))
                 .collect()
         } else {
             Vec::new()
@@ -2281,7 +2281,7 @@ impl Settings {
             NetJob::Wallpaper => {
                 if ok {
                     cx.settings()
-                        .set_str(key::WALLPAPER, gh0st_app::gfx::wallpaper::OWN);
+                        .set_str(key::WALLPAPER, gh0st_ui::wallpaper::OWN);
                     cx.toast("Wallpaper set");
                 } else {
                     cx.toast("Couldn't read that picture");

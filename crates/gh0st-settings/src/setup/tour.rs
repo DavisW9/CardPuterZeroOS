@@ -4,10 +4,10 @@
 //! the reward, the Phantom palette.
 
 use super::Shared;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::widgets;
 use gh0st_app::prelude::*;
+use gh0st_ui::Rect;
+use gh0st_ui::font::Font;
+use gh0st_ui::widgets;
 
 /// Shown first while builds are a test release. False drops the screen.
 pub const PRERELEASE: bool = false;

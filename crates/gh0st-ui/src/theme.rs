@@ -5,6 +5,7 @@ use crate::color::{Color, hex, mix};
 use crate::font::{self, Font};
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Palette {
     pub name: &'static str,
     pub bg: Color,
@@ -178,6 +179,7 @@ impl Tone {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Metrics {
     pub width: i32,
     pub height: i32,
@@ -381,6 +383,7 @@ pub struct Metrics {
 
 /// Setup's training: its text, and the pieces of its games.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Lesson {
     /// The leading of its small text and of its body text.
     pub small_h: i32,
@@ -417,6 +420,7 @@ pub struct Lesson {
 }
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Fonts {
     /// Caption and Label: Terminus, a bitmap face, crisp at this size.
     pub small: Font,
@@ -435,6 +439,7 @@ pub struct Fonts {
 }
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Theme {
     pub c: Palette,
     pub m: Metrics,
@@ -1525,6 +1530,7 @@ pub const TEXT_GUTTER_GAP: i32 = 4;
 /// sized two cells wide. Without a bold the terminal draws bold by striking
 /// the glyph twice.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct TermFace {
     pub regular: Font,
     pub bold: Option<Font>,

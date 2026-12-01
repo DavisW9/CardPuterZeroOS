@@ -10,7 +10,7 @@ pub mod sixel;
 mod tests;
 
 use cell::{Cell, Clusters, Color, Pen, attr};
-use gh0st_app::gfx::theme::TERM_IMAGE_CELL;
+use gh0st_ui::theme::TERM_IMAGE_CELL;
 use grid::Grid;
 use history::History;
 use unicode_width::UnicodeWidthChar;

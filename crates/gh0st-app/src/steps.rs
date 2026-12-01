@@ -185,7 +185,7 @@ impl Page for Steps {
         self.open(self.at as isize, true, cx);
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         let at = self.at as isize;
         if cx.s.done {
             self.open(at + 1, true, cx);
