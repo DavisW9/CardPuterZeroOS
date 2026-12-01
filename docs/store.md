@@ -60,7 +60,8 @@ The Store lists every app in M5's catalog. CI leaves out only an entry it
 can't read: see Left out, below. It does not judge what an app does.
 
 - **An app whose dependencies can't be met is listed.** Its install fails
-  with apt's own reason, and nothing changes.
+  before anything changes, and the Store says it needs a package Gh0st OS
+  lacks. apt's own words are in the engine's `state` (`detail`).
 - **A name is only a name.** An app named like a Debian package, such as
   `loki`, is listed as a plain app. Debian's package of that name may
   replace it at an upgrade, when Debian's version is newer. A Debian
