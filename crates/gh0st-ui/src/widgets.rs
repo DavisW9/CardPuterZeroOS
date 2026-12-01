@@ -1765,7 +1765,14 @@ pub fn text_field(
     let inner = Rect::new(r.x + 8, r.y, r.w - 16, r.h);
     let f = t.f.body;
     let end = if text.is_empty() {
-        text_in(c, f, inner, placeholder, t.c.muted);
+        // The caret stands before the placeholder, not on its first letter.
+        let lead = if cursor {
+            2 * t.m.caret_gap + t.m.caret_w + 1
+        } else {
+            0
+        };
+        let words = Rect::new(inner.x + lead, inner.y, inner.w - lead, inner.h);
+        text_in(c, f, words, placeholder, t.c.muted);
         inner.x
     } else if masked {
         // As many dots as fit: a long password doesn't run off the field.
@@ -2434,6 +2441,26 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_caret_stands_clear_of_a_placeholder() {
+        let t = Theme::new(theme::MINT);
+        let mut c = Canvas::new(t.m.width, t.m.height);
+        let r = Rect::new(10, 10, 200, 24);
+        c.fill(c.bounds(), t.c.bg);
+        text_field(&mut c, &t, r, "", false, true, "Your password");
+        // The first column holding the placeholder's ink.
+        let ink = (r.x + 3..r.right() - 3)
+            .find(|&x| {
+                (r.y + 2..r.bottom() - 2).any(|y| ![t.c.bg, t.c.accent].contains(&c.get(x, y)))
+            })
+            .unwrap();
+        let caret_end = r.x + 8 + t.m.caret_gap + t.m.caret_w;
+        assert!(
+            ink > caret_end,
+            "ink at {ink}, the caret ends at {caret_end}"
+        );
+    }
 
     #[test]
     fn the_find_bar_s_caret_keeps_the_text_s_height_in_a_taller_bar() {
