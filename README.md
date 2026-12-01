@@ -112,13 +112,14 @@ The sources for each number are in [docs/hardware-facts.md](docs/hardware-facts.
 ## ⚡ Flash it
 
 You need a CardputerZero, a genuine microSD card of 8 GB or more, and
-[Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2.0.2 or later.
+[Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2.0.2 or later,or [Rufus](https://rufus.ie/).
+
 Flashing erases the card.
 
 1. ⬇️ From the [v0.5.2 release](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.5.2),
    download `gh0st-release-DATE.img.xz`.
 2. 🍓 In Imager, pick **Raspberry Pi Zero 2 W** as the device, then
-   **Use custom** as the OS, and choose the `.img.xz`. Don't unpack it.
+   **Use custom** as the OS, In Rufus Choose Large FAT32 and choose the `.img.xz`. Don't unpack it.
 3. 💳 Pick the microSD card as the storage. Check its size, because Imager
    erases what you pick.
 4. 🚫 When Imager offers OS customisation, answer **No**. Setup on the device
