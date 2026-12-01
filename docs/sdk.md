@@ -858,15 +858,15 @@ built from these takes a pointer with no code of its own:
 | Press on a menu row | Selects it; the release runs it, as Enter. A row that asks first takes a second click |
 | Press on a dialog's key pill | Presses its key: Enter says yes, Esc no. A held answer still wants its chip held |
 | Press off the menu, Help or a dialog | Goes back, as Esc: a dialog cancels, never says yes. A press on a dialog's own ground does nothing |
-| The right button | The page's menu, as key 8 opens it, on the row or tile under it. Over the menu it closes it, as 8 does. Over a dialog or the busy card, nothing |
+| The right button | The page's menu, as key 8 opens it, on the row or tile under it. Over the menu it closes it, as 8 does. Over a dialog or the busy card, nothing. On a page that types every key, where 8 types, it is the way to the menu |
 | The middle button, or a side button for back | Esc, a tap. Held 3 s, the shell closes the app, as Esc held: the page hears only the tap |
-| The wheel | Up or Down, a notch a step |
+| The wheel | Up or Down, a notch a step, stopping at a list's or a menu's ends. Turned under a press on a row, the release opens nothing |
 | A drag from a row or a tile, mouse or finger | Scrolls the list or grid with the pointer, a whole row each time it passes a row's height. The press clicks nothing |
 | A drag over the menu or Help | Steps it as the wheel does, a line for each one passed, so a finger can scroll them. The press clicks nothing |
 | Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
 | The menu, Help or a dialog comes over a held press | The same cancel: the release will land on the cover, so the page drops its drag now |
-| A press or a release read before the frame it changed is drawn | Nothing. A second click queued behind the one that opened a page, a folder, the menu or a dialog was aimed at the frame before: it is never that dialog's Enter or a row of the new folder. Wheel notches read together stop at the list's end |
+| A press or a release read before the frame it changed is drawn | Nothing. A second click queued behind one that opened a page, a folder, the menu or a dialog, moved the selection or scrolled was aimed at the frame before: it is never that dialog's Enter or a row of the new folder, and a right click opens no menu on the wrong row. Its release goes nowhere either. Wheel notches read together stop at the list's end |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to

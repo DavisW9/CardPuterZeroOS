@@ -1061,6 +1061,28 @@ struct Folders {
     list: List,
     depth: usize,
     log: Log,
+    /// Opening pushes a page instead, which logs what it hears.
+    push: bool,
+}
+
+/// A page that logs every pointer event it hears.
+struct Heard {
+    log: Log,
+}
+
+impl Page for Heard {
+    fn title(&self) -> &str {
+        "Leaf"
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        self.log.borrow_mut().push(format!("leaf {:?}", e.kind));
+        false
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.text("Leaf");
+    }
 }
 
 impl Page for Folders {
@@ -1068,14 +1090,27 @@ impl Page for Folders {
         "Folders"
     }
 
-    fn key(&mut self, key: Key, _: &mut Cx) {
+    fn key(&mut self, key: Key, cx: &mut Cx) {
         if let Some(Action::Open(i)) = self.list.key(key) {
             self.log
                 .borrow_mut()
                 .push(format!("open {}/{i}", self.depth));
+            if self.push {
+                cx.push(Heard {
+                    log: self.log.clone(),
+                });
+                return;
+            }
             self.depth += 1;
             self.list.select(0);
         }
+    }
+
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if e.kind == PointerKind::Release {
+            self.log.borrow_mut().push("release".into());
+        }
+        false
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -1089,7 +1124,96 @@ fn folders(log: &Log) -> Driver {
         list: List::new(),
         depth: 0,
         log: log.clone(),
+        push: false,
     })
+}
+
+/// What the burst words for a pointer event at row `i` are.
+fn at_row(d: &mut Driver, i: usize) -> (String, String) {
+    let (x, y) = spot(d, |t| matches!(t, Target::Row { i: j, .. } if j == i));
+    (x.to_string(), y.to_string())
+}
+
+fn opens(log: &Log) -> Vec<String> {
+    log.borrow()
+        .iter()
+        .filter(|l| l.starts_with("open"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_dropped_press_s_release_goes_nowhere_even_past_a_wheel() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x, y) = at_row(&mut d, 2);
+    d.shell_burst(&[
+        &["press", &x, &y],
+        &["release", &x, &y],
+        &["press", &x, &y],
+        &["wheel", &x, &y, "1"],
+        &["release", &x, &y],
+    ]);
+    assert_eq!(*log.borrow(), ["release", "open 0/2"]);
+}
+
+#[test]
+fn a_press_dropped_as_a_page_opened_has_its_release_dropped_in_a_later_wake() {
+    let log = Log::default();
+    let mut d = Driver::new(Folders {
+        list: List::new(),
+        depth: 0,
+        log: log.clone(),
+        push: true,
+    });
+    let (x, y) = at_row(&mut d, 2);
+    d.shell_burst(&[&["press", &x, &y], &["release", &x, &y], &["press", &x, &y]]);
+    // The new page is drawn, then the second click's release comes.
+    d.shell_burst(&[&["release", &x, &y]]);
+    assert_eq!(
+        *log.borrow(),
+        ["release", "open 0/2"],
+        "the leaf heard nothing"
+    );
+}
+
+#[test]
+fn a_right_click_queued_behind_a_click_opens_no_menu_on_the_wrong_row() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x, y) = at_row(&mut d, 2);
+    d.shell_burst(&[&["press", &x, &y], &["release", &x, &y], &["menu", &x, &y]]);
+    assert!(!d.menu_open());
+    // On the new frame it opens as ever.
+    d.keys(&format!("rclick {x} {y}"));
+    assert!(d.menu_open());
+}
+
+#[test]
+fn a_press_queued_behind_one_that_moved_the_selection_clicks_nothing() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x1, y1) = at_row(&mut d, 1);
+    let (x3, y3) = at_row(&mut d, 3);
+    d.shell_burst(&[
+        &["press", &x1, &y1],
+        &["cancel", &x1, &y1],
+        &["press", &x3, &y3],
+        &["release", &x3, &y3],
+    ]);
+    assert!(opens(&log).is_empty(), "{:?}", log.borrow());
+    // A click in one burst still opens what it is on.
+    d.shell_burst(&[&["press", &x3, &y3], &["release", &x3, &y3]]);
+    assert_eq!(opens(&log), ["open 0/3"]);
+}
+
+#[test]
+fn a_wheel_under_a_held_press_takes_the_click_away() {
+    let log = Log::default();
+    let mut d = folders(&log);
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 1, .. }));
+    d.press(x, y).wheel(x, y, 2).release(x, y);
+    assert!(opens(&log).is_empty(), "{:?}", log.borrow());
 }
 
 #[test]
@@ -1103,11 +1227,11 @@ fn a_click_queued_behind_one_that_opened_a_folder_opens_nothing_more() {
     // The second click of a double click, read in the wake of the first,
     // was aimed at the folder before: the new rows were never seen.
     d.shell_burst(&[press, release, press, release]);
-    assert_eq!(*log.borrow(), ["open 0/2"]);
+    assert_eq!(opens(&log), ["open 0/2"]);
     // Clicks on the new frame work as ever.
     let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 1, .. }));
     d.click(x, y);
-    assert_eq!(*log.borrow(), ["open 0/2", "open 1/1"]);
+    assert_eq!(opens(&log), ["open 0/2", "open 1/1"]);
 }
 
 #[test]
@@ -1120,7 +1244,7 @@ fn wheel_notches_read_in_one_wake_stop_at_the_list_s_end() {
     // Each burst was aimed at the frame where the first row was selected.
     d.shell_burst(&[notch, notch, notch]);
     d.keys("enter");
-    assert_eq!(*log.borrow(), [format!("open 0/{}", NAMES.len() - 1)]);
+    assert_eq!(opens(&log), [format!("open 0/{}", NAMES.len() - 1)]);
 }
 
 #[test]

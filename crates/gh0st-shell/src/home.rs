@@ -61,7 +61,8 @@ pub struct MenuPlace {
     keys_w: i32,
 }
 
-/// Home's menu laid out over the body: six rows fill it exactly.
+/// Home's menu laid out over the body, from its top. On the panel six
+/// rows fill it; a taller screen leaves room under them.
 pub fn menu_place(t: &Theme, rows: &[MenuRow]) -> MenuPlace {
     let body = widgets::body(t);
     let keys_w = rows

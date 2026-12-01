@@ -198,10 +198,12 @@ struct Busy {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Since {
     Nothing,
-    /// A row or a tile was opened.
-    Click,
-    /// The wheel moved a list's selection by this many rows.
-    Wheel(isize),
+    /// The selection moved by this many rows: the frame's `at` is that far
+    /// behind.
+    Moved(isize),
+    /// A row or a tile was opened, or a drag scrolled the list: the rows
+    /// on screen may not be the frame's.
+    Changed,
 }
 
 /// A press held: what it landed on, and what moving it does.
@@ -864,32 +866,38 @@ impl Runtime {
             return;
         }
         if kind == PointerKind::Cancel {
+            self.press_dropped = false;
             self.cancel_press(x, y, now);
+            return;
+        }
+        // A press dropped below: its release goes nowhere either.
+        if kind == PointerKind::Release && self.press_dropped {
+            self.press_dropped = false;
             return;
         }
         // Read in the same wake as what opened a page, the menu or a
         // dialog, it was aimed at the frame before: a queued double click
         // must not be the Enter of a dialog nobody saw. It clicks nothing.
         if self.hits_key != self.frame_key() {
-            if kind == PointerKind::Release {
-                self.cancel_press(x, y, now);
+            match kind {
+                PointerKind::Press => self.press_dropped = true,
+                PointerKind::Release => self.cancel_press(x, y, now),
+                _ => {}
             }
             return;
         }
-        // The same inside one page: a click opened a row, so the rows on
-        // screen may be new (a folder), and the frame's selection moved.
-        // A press aimed at it clicks nothing; a wheel after a click too.
-        match (kind, self.since) {
-            (PointerKind::Press, Since::Nothing) => self.press_dropped = false,
-            (PointerKind::Press, _) | (PointerKind::Wheel(_), Since::Click) => {
-                self.press_dropped = kind == PointerKind::Press;
-                return;
+        // The same inside one page: a press moved the selection, a click
+        // opened a row (a folder) or a drag scrolled, so the frame's rows
+        // are not where they were. A press aimed at them clicks nothing.
+        if self.stale() {
+            match (kind, self.since) {
+                (PointerKind::Press, _) => {
+                    self.press_dropped = true;
+                    return;
+                }
+                (PointerKind::Wheel(_), Since::Changed) => return,
+                _ => {}
             }
-            (PointerKind::Release, _) if self.press_dropped => {
-                self.press_dropped = false;
-                return;
-            }
-            _ => {}
         }
         // A drag that scrolled has had its cancel: the release ends it.
         if kind == PointerKind::Release && self.drag.as_ref().is_some_and(|d| d.scrolling) {
@@ -979,7 +987,7 @@ impl Runtime {
                 // The arrows wrap a menu or a list; a wheel stops at its ends.
                 // Notches read in one wake count from where the last left it.
                 let went = match self.since {
-                    Since::Wheel(w) => w,
+                    Since::Moved(w) if self.stale() => w,
                     _ => 0,
                 };
                 let room = match (&self.overlay, e.target) {
@@ -995,12 +1003,18 @@ impl Runtime {
                     _ => usize::MAX,
                 };
                 let steps = (n.unsigned_abs() as usize).min(16).min(room);
-                for _ in 0..steps {
-                    self.tap(code, now);
+                if steps > 0 {
+                    // A press held on a row clicks nothing once the wheel
+                    // moved the selection off it.
+                    if matches!(self.pointer_down, Some((_, None))) {
+                        self.pointer_down = None;
+                    }
+                    for _ in 0..steps {
+                        self.tap(code, now);
+                    }
+                    let steps = steps as isize;
+                    self.moved(if n > 0 { steps } else { -steps });
                 }
-                let steps = steps as isize;
-                self.since = Since::Wheel(went + if n > 0 { steps } else { -steps });
-                self.dirty = true;
             }
             (_, Some(Target::Chip(n))) => {
                 // Held while the button is: a hold chip runs on a hold.
@@ -1046,6 +1060,31 @@ impl Runtime {
         for _ in 0..n {
             self.tap(code, now);
         }
+        if n > 0 {
+            let n = n as isize;
+            self.moved(if matches!(code, keys_code::DOWN | keys_code::RIGHT) {
+                n
+            } else {
+                -n
+            });
+        }
+    }
+
+    /// The selection moved `by` rows since the frame on screen.
+    fn moved(&mut self, by: isize) {
+        self.since = match self.since {
+            Since::Nothing => Since::Moved(by),
+            Since::Moved(n) => Since::Moved(n + by),
+            Since::Changed => Since::Changed,
+        };
+        // A frame is due either way: it is what lets presses in again.
+        self.dirty = true;
+    }
+
+    /// The frame on screen is behind what pointer input did. While the
+    /// app holds the screen no frame comes, so nothing counts as stale.
+    fn stale(&self) -> bool {
+        self.since != Since::Nothing && !self.s.held
     }
 
     /// The right button at `(x, y)`: the page's menu, as key 8 opens it,
@@ -1060,11 +1099,16 @@ impl Runtime {
         let Some(top) = self.stack.len().checked_sub(1) else {
             return;
         };
+        // A page that types every key, as the terminal does, still has a
+        // menu: 8 types there, so the right button is the way to it.
         if !self.top_bars().menu {
             return;
         }
         match self.overlay {
             Overlay::Menu(_) => return self.close_overlay(),
+            // Aimed at a frame behind the page, it would pick a row the
+            // user never saw: Delete would act on the wrong file.
+            Overlay::None if self.hits_key != self.frame_key() || self.stale() => return,
             Overlay::None => {
                 // Commands act on the selection: the click picks what it is on.
                 if let Some((_, t @ (Target::Row { .. } | Target::Cell { .. }))) =
@@ -1215,6 +1259,7 @@ impl Runtime {
             self.tap(code, now);
         }
         self.hits.scroll_to(s.grid, s.id, first);
+        self.since = Since::Changed;
         self.dirty = true;
     }
 
@@ -1277,7 +1322,7 @@ impl Runtime {
     fn click(&mut self, t: Target, now: u64) {
         if matches!(t, Target::Row { .. } | Target::Cell { .. }) {
             // A frame is due either way: it is what lets presses in again.
-            self.since = Since::Click;
+            self.since = Since::Changed;
             self.dirty = true;
             self.tap(keys_code::ENTER, now);
         }
