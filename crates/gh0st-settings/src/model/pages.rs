@@ -1544,7 +1544,8 @@ fn system(s: &State) -> Vec<Item> {
         ),
         Item::new(
             "clock",
-            "Clock",
+            // Not "Clock": that is Appearance's 12 or 24 h.
+            "Date",
             Value::TextChevron(s.now.clone()),
             Act::Run(Command::SetTime),
         ),
@@ -2524,7 +2525,7 @@ mod tests {
         let w = area.w - t.m.scrollbar_w;
         for (label, trailing) in [
             ("MAC", Trailing::Choice("AA:BB:CC:DD:EE:FF")),
-            ("Clock", Trailing::ValueChevron("2026-11-21 14:32")),
+            ("Date", Trailing::ValueChevron("2026-11-21 14:32")),
             ("Keep copied text on lock", Trailing::Toggle(true)),
         ] {
             let row = Row {
@@ -2545,7 +2546,7 @@ mod tests {
         let p = build(&PageId::System, &s);
         let find = |l: &str| (0..p.len()).find_map(|i| p.item(i).filter(|it| it.label == l));
         assert_eq!(
-            find("Clock").unwrap().value,
+            find("Date").unwrap().value,
             Value::TextChevron("2026-11-21 14:32".into())
         );
         assert_eq!(
