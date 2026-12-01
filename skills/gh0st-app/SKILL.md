@@ -82,33 +82,65 @@ reads the keys, pauses and exits as the rules say, so rules 3 to 7 and
 | Python | `starter/python`: the `gh0st_app` package | [docs/sdk-python.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-python.md) |
 | C++ | `starter/cpp`: `gh0st_app.hpp`, linked static | [docs/sdk-c.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-c.md) |
 | C | `gh0st_app.h`, linked static | [docs/sdk-c.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk-c.md) |
-| Rust | the `gh0st-app` crate | [docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md) |
+| Rust | `starter/rust`: the `gh0st-app` crate | [docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md) |
 
 Python, C and C++ build on the SDK kit, `gh0st-app-sdk-1-arm64.tar.gz`:
 the library, the headers and the Python package (`docs/sdk-c.md`, The
-kit). Rust depends on the branch:
+kit). Rust depends on the branch, on the latest stable Rust (1.98 or
+newer):
 
 ```toml
+[dependencies]
 gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+
+# Small for a 512 MB device. The SDK is written for panic = "abort":
+# nothing in it catches a panic, so one must end the app at once.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 ```
 
+A git dependency brings no `.cargo/config.toml`, so a Rust app keeps its
+own, `.cargo/config.toml`, for the device build:
+
+```toml
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-cpu=cortex-a53", "-C", "target-feature=-aes,-sha2"]
+```
+
+It links a static binary with the rust-lld rustup ships, so no cross
+compiler is needed. The device's Cortex-A53 lacks the crypto extension:
+code built with AES or SHA-2 instructions dies there with SIGILL. Add the
+target once, `rustup target add aarch64-unknown-linux-musl`, then
+`cargo build --release --target aarch64-unknown-linux-musl`.
+`starter/rust` has all of it.
+
 An SDK app says `X-Gh0st-SDK=1` in its `.desktop` file. Start new apps
-on the SDK. An app that must draw every pixel itself, such as a game on
-its own engine or an LVGL port, follows the rules by hand:
-`starter/plain-python` draws with Pillow and shows how.
+on the SDK: in Python, from `starter/python`. An app that must draw
+every pixel itself, such as a game on its own engine or an LVGL port,
+follows the rules by hand: `starter/plain-python` draws with Pillow and
+shows how. On a PC it needs `pip install pillow` first.
 
 ## Steps
 
-1. Copy `starter/python` or `starter/cpp`, and rename `hello-zero` to
-   your app's name in every file (`DEBIAN/control`, the `.desktop` file,
-   `APP_ID` in `app.py`, the keys in `main.cpp`). Don't start the name
-   with `gh0st`: those names are the OS's.
-2. Test on a PC with the kit for that PC. Keys come from stdin, frames
-   land as PNGs: `printf 'down\nenter\n' | python3 app.py --sim frames`,
-   or the same with `./hello-zero`. The guides say how.
+1. Copy `starter/python`, `starter/cpp` or `starter/rust`, and rename
+   `hello-zero` to your app's name in every file (`DEBIAN/control`,
+   `Cargo.toml`, the `.desktop` file, `APP_ID` in `app.py`, the keys in
+   `main.cpp` and `main.rs`). Put your name in `Maintainer`. Don't start
+   the name with `gh0st`: those names are the OS's. Each starter's
+   `README.md` says how to run and build it.
+2. Test on a Mac or Linux PC (on Windows, in WSL). Keys come from stdin,
+   frames land as PNGs: `printf 'down\nenter\n' | python3 app.py --sim
+   frames`, the same with `./hello-zero`, or `cargo run -- --sim frames`.
+   Python and C++ need the SDK kit for that PC.
 3. Build: `GH0ST_SDK=path/to/kit ./build-deb.sh` for Python;
-   `make GH0ST_SDK=...` on arm64 Linux, then `./build-deb.sh`, for C++.
-   Both need `dpkg-deb`.
+   `make GH0ST_SDK=...` on arm64 Linux, then the same `./build-deb.sh`,
+   for C++; `cargo build --release --target aarch64-unknown-linux-musl`,
+   then `./build-deb.sh`, for Rust. All need `dpkg-deb`.
 4. On the device: `sudo apt install ./your-app_0.1.0_arm64.deb`, then
    open it from the home screen. Check the list below.
 5. List it in M5's catalog: an `app-builder.json` with a `store`
@@ -132,6 +164,11 @@ its own engine or an LVGL port, follows the rules by hand:
 - [ ] An SDK app: `X-Gh0st-SDK=1` in the `.desktop` file, and the SDK
       inside the `.deb` (linked static, or the `.so` beside the code).
 - [ ] Every dependency is in `Depends:` and in Debian trixie arm64.
+- [ ] An SDK app ships the SDK's notices as
+      `/usr/share/doc/<package>/gh0st-app-NOTICES.txt`: its fonts, icons
+      and code are under OFL, ISC, MIT and Apache-2.0. The starters'
+      `build-deb.sh` do it. The app's own licence can be any, closed
+      source too.
 - [ ] Screenshots for the Store are 320x170 PNGs under 2 MB.
 - [ ] `Maintainer` in `DEBIAN/control` is you, not the starter's.
 - [ ] M5's `store.permissions` and `X-Gh0st-Permissions` say the same.
@@ -147,5 +184,5 @@ its own engine or an LVGL port, follows the rules by hand:
   pattern, and the Store's checks.
 - `reference/examples.md`: two real Store apps. What one does right, and
   what the other must change.
-- `starter/`: `python` and `cpp` on SDK v1, and `plain-python`, which
-  draws with Pillow and speaks the contract by hand.
+- `starter/`: `python`, `cpp` and `rust` on SDK v1, and `plain-python`,
+  which draws with Pillow and speaks the contract by hand.

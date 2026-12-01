@@ -11,11 +11,16 @@ usr/share/APPLaunch/applications/myapp.desktop
 usr/share/APPLaunch/bin/myapp                 launcher script, 0755
 usr/share/APPLaunch/apps/myapp/...            your code
 usr/share/APPLaunch/share/images/myapp.png    the icon
+usr/share/doc/myapp/gh0st-app-NOTICES.txt     an SDK app: the SDK's licences
 ```
 
-Each starter's `build-deb.sh` builds this tree. An SDK app in Python
+Each starter's `build-deb.sh` builds this tree, from `Package`,
+`Version` and `Architecture` in `DEBIAN/control`. An SDK app in Python
 keeps the SDK in its code folder (`apps/myapp/vendor/gh0st_app`, with
-`libgh0st_app.so.1`); one in C or C++ links it into the binary.
+`libgh0st_app.so.1`); one in C, C++ or Rust links it into the binary,
+which goes in `bin/` itself. Every SDK app ships the SDK's notices: its
+fonts, icons and code are under OFL, ISC, MIT and Apache-2.0 (`docs/sdk.md`,
+Licences). The app's own licence can be any.
 
 ## `DEBIAN/control`
 

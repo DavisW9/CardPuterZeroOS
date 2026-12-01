@@ -241,6 +241,13 @@ X-Gh0st-SDK=1
 entry without `Icon`. The control file says `Architecture: arm64` and
 `Depends: python3 (>= 3.11), libc6, libgcc-s1`.
 
+The library carries the SDK's fonts, icons and code, so the `.deb` ships
+their licences: the kit's `NOTICES.txt`, as
+`/usr/share/doc/<package>/gh0st-app-NOTICES.txt`. The starter's
+`build-deb.sh` installs it, with every file of the app's folder. Any
+licence suits the app itself, closed source included (`sdk.md`,
+Licences).
+
 ## What it covers
 
 What the C ABI covers (`sdk-c.md`, What the C ABI covers), in Python's

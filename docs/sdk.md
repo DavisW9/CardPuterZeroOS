@@ -8,9 +8,12 @@ and sends only the changed rows to the panel.
 What every screen looks like, and what every key does, is in `design.md`.
 The SDK draws all of it, so an app follows it by using the SDK.
 
-Settings (`crates/gh0st-settings`) is built on this SDK, plus `gh0st-core`
-for the app list, pins and the backlight, and `gh0st-ui` for the OS's own
-widgets. Read it for a full app.
+For whole apps on this SDK alone, read the Rust starter
+(`skills/gh0st-app/starter/rust`: a list, a menu, a dialog, a job and a
+setting), the examples in `crates/gh0st-app/examples` (`hello`, `counter`,
+`prefs`) and `crates/gh0st-app/tests/own_widget.rs`. Gh0st's own apps,
+such as Settings, also use `gh0st-core` and `gh0st-ui`, which make no
+promise to apps, so they are no model for one.
 
 C, C++ and Python apps use the same SDK through `libgh0st_app`, its C
 ABI: `sdk-c.md` for C and C++, `sdk-python.md` for Python. This page
@@ -24,12 +27,36 @@ difference.
 
 ## Hello
 
+You need Rust, the latest stable (1.98 or newer), and the device's
+target:
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+```
+
 `Cargo.toml`:
 
 ```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+
 [dependencies]
 gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 ```
+
+The release profile is Gh0st's own: small code, one unit, no symbols,
+for a 512 MB device. Keep `panic = "abort"`. The SDK is written for it:
+nothing in it catches a panic or expects to outlive one, so a panic must
+end the app at once. With it, the binary also carries no unwind tables.
 
 `src/main.rs`:
 
@@ -54,36 +81,118 @@ fn main() {
 }
 ```
 
-Run it on a Mac or Linux PC. Keys come from stdin, one per line, and each new
+Run it on a Mac or Linux PC. `--sim` needs one of those; on Windows, use
+WSL. Keys come from stdin, one per line (Tests, below), and each new
 frame is saved as a PNG:
 
 ```sh
 printf 'down esc\nwait 800\nup esc\n' | cargo run -- --sim frames
 ```
 
-Build for the device. Copy `.cargo/config.toml` from this repo first. It sets
-the linker and turns off the crypto extensions the CM0 lacks.
+### Build for the device
+
+A git dependency brings no `.cargo/config.toml`, so the project needs its
+own. Put this in `.cargo/config.toml`, beside `Cargo.toml`:
+
+```toml
+# Static musl binary, linked by the rust-lld that ships with rustup.
+# No cross gcc, zig or Docker needed on the build host.
+#
+# Tuned for the Cortex-A53, minus aes and sha2: the CM0's A53 lacks the
+# crypto extension (its /proc/cpuinfo lists fp asimd crc32 only), and code
+# using it dies with SIGILL.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-cpu=cortex-a53", "-C", "target-feature=-aes,-sha2"]
+```
+
+Then:
 
 ```sh
 cargo build --release --target aarch64-unknown-linux-musl
 ```
 
-Install the binary and a `.desktop` file, and the app shows on the home
-screen:
+The binary is `target/aarch64-unknown-linux-musl/release/hello`, static,
+so it runs on Gh0st OS and on stock firmware alike.
+
+### Install it
+
+An app is four files:
+
+```text
+/usr/share/APPLaunch/bin/hello                  the binary, mode 0755
+/usr/share/APPLaunch/applications/hello.desktop
+/usr/share/APPLaunch/share/images/hello.png     its icon
+/usr/share/doc/hello/gh0st-app-NOTICES.txt      the SDK's licences
+```
+
+`hello.desktop`:
 
 ```ini
 [Desktop Entry]
 Type=Application
 Name=Hello
-Exec=/usr/bin/hello
-Icon=gh0st:info
+Exec=/usr/share/APPLaunch/bin/hello
+Icon=share/images/hello.png
 X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=
 ```
 
-Put the `.desktop` file in `/usr/share/APPLaunch/applications`. The other
-folder, `/usr/share/gh0st/applications`, is for the OS's own apps.
-`apps.md` lists every key the file can have. `X-Gh0st-SDK=1` says the
-app is built on SDK v1 (Versions, below).
+- `Icon` is a square PNG, its path relative to `/usr/share/APPLaunch`.
+  Stock firmware hides an entry without a PNG icon. Use your own; a
+  `gh0st:` symbol is for Gh0st's own apps.
+- `X-Gh0st-SDK=1` says the app is built on SDK v1 (Versions, below).
+- `X-Gh0st-Screen=any` says the app lays out on any screen, as every SDK
+  app does. On a TV its window gets a screen of its own size.
+- `X-Gh0st-Permissions` asks the sandbox for what the app uses:
+  `network`, `camera`, `mic`, `keyboard`, `;` between them. Hello uses
+  none. The first three are on unless the user turns them off; for
+  `keyboard` (every input device) Gh0st asks the user first.
+
+The other folder, `/usr/share/gh0st/applications`, is for the OS's own
+apps. `apps.md` lists every key the file can have.
+
+### Hello to a .deb
+
+`skills/gh0st-app/starter/rust` is a fuller Hello, ready to pack: the
+same `Cargo.toml` and `.cargo/config.toml`, a page with a menu, a dialog
+and a job, the `.desktop` file, an icon, `DEBIAN/control`, the notices
+and `build-deb.sh`, which lays out the four files above:
+
+```sh
+cargo build --release --target aarch64-unknown-linux-musl
+./build-deb.sh                                   # needs dpkg-deb
+sudo apt install ./hello-zero_0.1.0_arm64.deb    # on the device
+```
+
+Copy the folder and rename `hello-zero` in every file. Put your name in
+`DEBIAN/control`. To list the app in the Store, follow
+`skills/gh0st-app/reference/packaging.md`, Getting into M5's Store.
+
+### On stock firmware
+
+An SDK app runs on M5's stock firmware too, with no Gh0st shell. The SDK
+then draws its own bars and keeps its own clock, opens the panel itself
+(`$LV_LINUX_FBDEV_DEVICE`, else `/dev/fb_lcd`), and reads the keyboard
+itself (`$LV_LINUX_KEYBOARD_DEVICE`, else the stock path). Stock's
+launcher closes it on Esc held 3 s, as Gh0st does. With no shell link,
+these do nothing or stay in the app:
+
+- The keyring: `secret` reaches only a Secret Service that runs there.
+- The file chooser: `cx.pick` has no portal, says "No file chooser" and
+  answers None.
+- Notices: `cx.post` writes one nobody shows. `cx.notify` is a toast in
+  the app.
+- The shared clipboard: `cx.copy` and `cx.paste` keep the app's own.
+- The pointer: no mouse or touch reaches the app.
+- The shell's top bar over the app, so the app draws its own and wakes
+  each minute for the clock.
+- The rest of the link: `keep_awake`, system sounds, `cx.open`,
+  `open_file`, running behind other apps, Home in the menu.
+
+Design for the device, and check both: what works without the shell is
+the app's to finish.
 
 ## The screen
 
@@ -129,7 +238,7 @@ date this way. Keep anything the user needs in the page itself.
 page can be checked at a size no device has yet:
 
 ```sh
-GH0ST_SIZE=320x240 cargo test        # every mockup under the lint
+GH0ST_SIZE=320x240 cargo test        # your Driver tests at that size
 GH0ST_SIZE=320x240 cargo run -- --sim frames < keys.txt
 ```
 
@@ -799,7 +908,7 @@ as leave the query room. A page that takes raw keys types the query with
 `score` takes the fields to search, best first: a match in a later field
 ranks one step lower. It ranks a match at the start of a field first, then
 at the start of a word, then anywhere, then the letters in order. Home
-ranks the same way (`gh0st_core::search`).
+ranks the same way.
 
 ### Long text and app lists
 
@@ -1450,7 +1559,7 @@ An app that opens files says which in its `.desktop` file, with a field
 code in `Exec` (`docs/apps.md`, Opening files):
 
 ```ini
-Exec=/usr/bin/my-viewer %f
+Exec=/usr/share/APPLaunch/bin/my-viewer %f
 MimeType=text/plain;image/png;
 ```
 
@@ -1686,19 +1795,114 @@ d.terminate();
 assert!(d.quit());
 ```
 
-Key names follow the sim's script format (`gh0st_core::script`): `enter`,
-`esc`, `x`, `fn+z`, `6`, `type hello`, `wait 500`. In scripts, `down esc`
-holds a key and `up esc` releases it. Alone on a line, `down` and `up` are
-the arrows, as `fn+f` and `fn+x` are.
+`d.keys(script)` takes the same script `--sim` reads on stdin, one step
+a line:
+
+```text
+s                 tap a key: a letter, digit or a name (enter, esc, tab...)
+fn+z              tap with a modifier held (fn, shift, ctrl, alt)
+type notes        tap each character
+down esc          press and hold
+up esc            release
+wait 3500         let time pass, in milliseconds
+move 40 60        the pointer to x 40, y 60, in screen pixels
+click 40 60       move there, press the button and let it go
+press 40 60       move there and press; `release X Y` lets go there
+wheel 40 60 2     turn the wheel over it: 2 notches down, -2 up
+rclick 40 60      the right button there: the menu
+rdown 40 60       the right button down there; `rup X Y` lets it go
+mclick 40 60      the middle button there: back
+back 40 60        a side button for back there
+mdown 40 60       the middle button down there; `mup X Y` lets it go
+touch press 40 60 a finger: `touch` before move, click, press, release
+cancel            the mouse is pulled out with its button down
+# comment
+```
+
+Alone on a line, `down` and `up` are the arrows, as `fn+x` and `fn+f`
+are. The named keys are `enter`, `esc`, `tab`, `backspace`, `space`,
+`up`, `down`, `left`, `right`, `fn`, `home`, `shift`, `ctrl`, `alt`,
+`volup`, `voldown` and `mute`; a letter, digit or symbol is itself.
+
+What a test reads and does with the `Driver`:
+
+| Call | Does |
+|---|---|
+| `Driver::new(page)`, `sized(page, w, h)`, `with(page, opts)` | A driver on the panel's size, another size, or `run_with`'s options |
+| `keys(script)`, `wait(ms)` | Keys and time, as above |
+| `click(x, y)`, `press`, `release`, `wheel`, `move_to`, `hits()` | The pointer, and the spots the last frame marked |
+| `frame()`, `save(path)`, `frames()` | The last frame as a `Canvas`, saved as a PNG at 2x, and how many were drawn |
+| `lint()` | The frame under the design lint: text that doesn't fit its box or the screen, faces under 15 px, chips off their keys. Empty when it keeps the rules |
+| `title()`, `status()`, `toast()`, `dialog()`, `busy()`, `menu_open()`, `depth()` | What the screen shows now |
+| `jobs(ms)`, `pump(ms)` | Runs the real loop until the page's jobs end, or its watched fds and children are done |
+| `notices()`, `notice_action(tag, id)` | The notices posted, and a chip picked on one |
+| `picks()`, `answer_pick(paths)`, `opened_requests()`, `open(files)` | The file chooser and opening files |
+| `clipboard()`, `set_clipboard(b)`, `clear_clipboard()`, `recent()` | The clipboard and the recent files |
+| `pause()`, `resume()`, `locked(on)`, `network_changed()`, `low_memory(level)`, `terminate()` | What the shell and the system send |
+| `palette(name)`, `awake()`, `idle_wakes(ms)` | Another palette, whether the app keeps the screen on, and how often an idle page wakes in `ms` |
+| `quit()`, `left()` | Whether the app ended, and whether a page stepped back to the app that opened it |
+| `home()` | The scratch home the driver gives the app |
 
 `d.jobs(ms)` runs the real loop until every job the page spawned has ended,
 or `ms` of wall time has passed: lines and exit codes arrive as on the
 device. `d.pump(ms)` does the same for watched fds and adopted children.
 `Driver::with(page, opts)` runs a page as `run_with` would, and
-`d.palette("Nord")` shows it in another palette.
+`d.palette("Nord")` shows it in another palette. `d.lint()` after each
+step catches text that a longer word or another size pushes out:
+
+```rust
+use gh0st_app::prelude::*;
+use gh0st_app::testing::Driver;
+
+struct Hi;
+
+impl Page for Hi {
+    fn title(&self) -> &str {
+        "Hi"
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.text("Short and clean.");
+    }
+}
+
+for (w, h) in [(320, 170), (320, 240), (640, 360)] {
+    let mut d = Driver::sized(Hi, w, h);
+    d.keys("wait 100");
+    assert!(d.lint().is_empty(), "{w}x{h}: {:?}", d.lint());
+}
+```
 
 A mockup that draws its own bars hands a page's body a `Ui` with
 `testing::draw(&mut canvas, &theme, area, |ui| ..)`.
+
+## Licences
+
+The SDK is MIT, as the rest of Gh0st's Rust code (`LICENSE`). An app on it
+may have any licence, closed source included. What it must do is ship the
+notices of what the SDK builds into it:
+
+- The SDK's own code, MIT.
+- Inter, JetBrains Mono and Terminus, the faces every page draws with,
+  under the SIL Open Font License 1.1.
+- The Lucide icons (ISC, with Feather's icons under MIT), and the Gh0st
+  mark, Tabler's "components" icon (MIT).
+- The Symbols Nerd Font subset that text cells draw (`gfx::cells`): MIT,
+  with its icon sets under their own licences, CC BY 4.0 and Apache-2.0
+  among them.
+- Rust's standard library and the crates the SDK links in: MIT, and
+  Apache-2.0 for `ab_glyph`, `ab_glyph_rasterizer` and
+  `owned_ttf_parser`.
+
+`crates/gh0st-app/NOTICES.txt` has all of them in full. Ship it whole with
+every app, whichever parts it uses: in a `.deb`, as
+`/usr/share/doc/<package>/gh0st-app-NOTICES.txt`. Every starter's
+`build-deb.sh` installs it, and the kit for C, C++ and Python carries it
+as `NOTICES.txt` (`sdk-c.md`, The kit).
+
+The file also names musl, the C library of a static
+`aarch64-unknown-linux-musl` build. It covers the SDK only: the app's own
+dependencies need notices of their own.
 
 ## Versions
 

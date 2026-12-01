@@ -322,7 +322,6 @@ impl Driver {
         self
     }
 
-    /// Memory is short (see [`Page::low_memory`]).
     /// The test's own home folder: where its recent list is kept.
     pub fn home(&self) -> &std::path::Path {
         &self.rt.s.home
@@ -363,6 +362,7 @@ impl Driver {
         self
     }
 
+    /// Memory is short (see [`Page::low_memory`]).
     pub fn low_memory(&mut self, level: u8) -> &mut Driver {
         self.rt.low_memory(level, self.now);
         self
