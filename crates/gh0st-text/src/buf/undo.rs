@@ -103,10 +103,10 @@ impl Undo {
             .flat_map(|g| &g.splices)
             .flat_map(|s| s.old.iter().chain(&s.new));
         for p in pieces {
-            if let Src::Orig(g) = p.src {
-                if let Some(u) = used.get_mut(g as usize) {
-                    *u = true;
-                }
+            if let Src::Orig(g) = p.src
+                && let Some(u) = used.get_mut(g as usize)
+            {
+                *u = true;
             }
         }
     }

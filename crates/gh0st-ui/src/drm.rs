@@ -486,10 +486,10 @@ impl crate::display::Display for Drm {
 
     fn resume(&mut self) {
         self.overlay = None;
-        if self.open.is_none() {
-            if let Err(e) = self.attach() {
-                eprintln!("gh0st: DRM {}: {e}", self.path.display());
-            }
+        if self.open.is_none()
+            && let Err(e) = self.attach()
+        {
+            eprintln!("gh0st: DRM {}: {e}", self.path.display());
         }
     }
 }

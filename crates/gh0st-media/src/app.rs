@@ -1097,17 +1097,17 @@ impl Media {
         match e {
             Event::Hello(_) => {}
             Event::Info { id, info } => {
-                if let Some(a) = self.answered(id) {
-                    if let For::Probe(path) = a.what {
-                        self.probed(path, info, cx);
-                    }
+                if let Some(a) = self.answered(id)
+                    && let For::Probe(path) = a.what
+                {
+                    self.probed(path, info, cx);
                 }
             }
             Event::Tags { id, tags } => {
-                if let Some(a) = self.answered(id) {
-                    if matches!(a.what, For::Tags(ref p) if Some(p) == self.track_path().as_ref()) {
-                        self.tags = Some(tags);
-                    }
+                if let Some(a) = self.answered(id)
+                    && matches!(a.what, For::Tags(ref p) if Some(p) == self.track_path().as_ref())
+                {
+                    self.tags = Some(tags);
                 }
             }
             Event::Thumb { id, slot, seq, .. } | Event::View { id, slot, seq, .. } => {
@@ -1134,10 +1134,11 @@ impl Media {
                 }
             }
             Event::Frame { slot, seq, .. } => {
-                if let Some(h) = &self.helper {
-                    if self.play.is_some() && self.view == View::Player {
-                        self.full.read_into(h.ring(), slot, seq);
-                    }
+                if let Some(h) = &self.helper
+                    && self.play.is_some()
+                    && self.view == View::Player
+                {
+                    self.full.read_into(h.ring(), slot, seq);
                 }
             }
             Event::Play {
@@ -1148,11 +1149,12 @@ impl Media {
                 ..
             } => self.played(id, pos_ms, dur_ms, state, cx),
             Event::Slow { id, .. } => {
-                if let Some(p) = &mut self.play {
-                    if p.id == id && !p.slow {
-                        p.slow = true;
-                        cx.toast_tone(Tone::Warning, "Too heavy to play smoothly here");
-                    }
+                if let Some(p) = &mut self.play
+                    && p.id == id
+                    && !p.slow
+                {
+                    p.slow = true;
+                    cx.toast_tone(Tone::Warning, "Too heavy to play smoothly here");
                 }
             }
             Event::PlayErr { id, why } => {
@@ -1261,25 +1263,25 @@ impl Media {
             return;
         }
         // The next track has begun.
-        if let Some((nid, i)) = self.next_track {
-            if nid == id {
-                self.next_track = None;
-                self.qpos = i;
-                if let Some(p) = &mut self.play {
-                    p.id = id;
-                    p.mark = None;
-                }
-                self.tags = None;
-                self.cover = Picture::default();
-                if let Some(path) = self.track_path() {
-                    if let Some(p) = &mut self.play {
-                        p.path = path.clone();
-                    }
-                    self.ask(For::Tags(path.clone()));
-                    self.ask(For::Cover(path));
-                }
-                self.ahead();
+        if let Some((nid, i)) = self.next_track
+            && nid == id
+        {
+            self.next_track = None;
+            self.qpos = i;
+            if let Some(p) = &mut self.play {
+                p.id = id;
+                p.mark = None;
             }
+            self.tags = None;
+            self.cover = Picture::default();
+            if let Some(path) = self.track_path() {
+                if let Some(p) = &mut self.play {
+                    p.path = path.clone();
+                }
+                self.ask(For::Tags(path.clone()));
+                self.ask(For::Cover(path));
+            }
+            self.ahead();
         }
         let Some(p) = self.play.as_mut().filter(|p| p.id == id) else {
             return;
@@ -1651,10 +1653,10 @@ impl Media {
         if self.repeat_all {
             marks.push("Repeat".into());
         }
-        if let Some(p) = &self.play {
-            if SPEEDS[p.speed] != 100 {
-                marks.push(speed_word(SPEEDS[p.speed]));
-            }
+        if let Some(p) = &self.play
+            && SPEEDS[p.speed] != 100
+        {
+            marks.push(speed_word(SPEEDS[p.speed]));
         }
         let muted = t.c.muted;
         widgets::text_in(
@@ -1928,21 +1930,21 @@ impl Page for Media {
 
     fn ready(&mut self, watch: Watch, cx: &mut Cx) {
         let s = self.mpris_state();
-        if let Some((m, w)) = &mut self.mpris {
-            if *w == watch {
-                let controls = m.ready(&s);
-                // The bus went: its fd would wake the loop for ever.
-                if m.closed() {
-                    cx.unwatch(*w);
-                    self.mpris = None;
-                    self.mpris_failed = true;
-                }
-                for c in controls {
-                    self.remote(c, cx);
-                }
-                self.sync_mpris(cx);
-                return;
+        if let Some((m, w)) = &mut self.mpris
+            && *w == watch
+        {
+            let controls = m.ready(&s);
+            // The bus went: its fd would wake the loop for ever.
+            if m.closed() {
+                cx.unwatch(*w);
+                self.mpris = None;
+                self.mpris_failed = true;
             }
+            for c in controls {
+                self.remote(c, cx);
+            }
+            self.sync_mpris(cx);
+            return;
         }
         if self.folder.as_ref().is_some_and(|(_, w, _)| *w == watch) {
             let c = self
@@ -2077,13 +2079,14 @@ impl Page for Media {
             }
             return;
         }
-        if self.view == View::Music && self.showing_queue {
-            if let Some(Action::Open(i)) = self.queue_list.key(key) {
-                self.showing_queue = false;
-                self.stop_play();
-                self.qpos = i;
-                self.track(cx);
-            }
+        if self.view == View::Music
+            && self.showing_queue
+            && let Some(Action::Open(i)) = self.queue_list.key(key)
+        {
+            self.showing_queue = false;
+            self.stop_play();
+            self.qpos = i;
+            self.track(cx);
         }
     }
 
@@ -2251,10 +2254,10 @@ impl Page for Media {
                     UP => (0, -1),
                     _ => (0, 1),
                 };
-                if self.pv.pan(dx, dy) {
-                    if let Some(p) = self.current() {
-                        self.ask(For::Full(p));
-                    }
+                if self.pv.pan(dx, dy)
+                    && let Some(p) = self.current()
+                {
+                    self.ask(For::Full(p));
                 }
             }
             (View::Viewer | View::Player, LEFT | RIGHT) if !self.seeking() => {
@@ -2269,10 +2272,8 @@ impl Page for Media {
                         true
                     }
                 };
-                if moved {
-                    if let Some(p) = self.current() {
-                        self.ask(For::Full(p));
-                    }
+                if moved && let Some(p) = self.current() {
+                    self.ask(For::Full(p));
                 }
             }
             (_, INFO) => self.show_info = !self.show_info,
@@ -2319,12 +2320,12 @@ impl Page for Media {
                 }
             }
             (_, MARK_B) => {
-                if let Some(p) = &mut self.play {
-                    if let Some(a) = p.mark.take().filter(|&a| p.bar.pos_ms > a) {
-                        p.bar.repeat = Some((a, p.bar.pos_ms));
-                        let r = p.bar.repeat;
-                        self.send(&Cmd::Repeat(r));
-                    }
+                if let Some(p) = &mut self.play
+                    && let Some(a) = p.mark.take().filter(|&a| p.bar.pos_ms > a)
+                {
+                    p.bar.repeat = Some((a, p.bar.pos_ms));
+                    let r = p.bar.repeat;
+                    self.send(&Cmd::Repeat(r));
                 }
             }
             (_, NO_REPEAT) => {

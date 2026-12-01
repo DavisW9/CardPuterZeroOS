@@ -1843,19 +1843,19 @@ fn countries(s: &State) -> Vec<Item> {
         named.into_iter().chain(other).min()
     };
     let mut rows: Vec<(u16, usize, Item)> = Vec::new();
-    if s.country_skip {
-        if let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world")) {
-            rows.push((
-                r,
-                0,
-                Item::new(
-                    "",
-                    "Skip for now",
-                    Value::Text("world".into()),
-                    Act::Run(Command::SkipCountry),
-                ),
-            ));
-        }
+    if s.country_skip
+        && let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world"))
+    {
+        rows.push((
+            r,
+            0,
+            Item::new(
+                "",
+                "Skip for now",
+                Value::Text("world".into()),
+                Act::Run(Command::SkipCountry),
+            ),
+        ));
     }
     for (i, (cc, name)) in s.countries.iter().enumerate() {
         if let Some(r) = rank(cc, name) {

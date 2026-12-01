@@ -109,12 +109,11 @@ fn main() {
                                 std::process::exit(2);
                             }
                             let _ = c.fill();
-                            if let Ok(Some(m)) = c.recv() {
-                                if m.kind == Kind::Signal
-                                    && m.is("org.freedesktop.Secret.Prompt", "Completed")
-                                {
-                                    break m.body[0].as_bool().unwrap_or(true);
-                                }
+                            if let Ok(Some(m)) = c.recv()
+                                && m.kind == Kind::Signal
+                                && m.is("org.freedesktop.Secret.Prompt", "Completed")
+                            {
+                                break m.body[0].as_bool().unwrap_or(true);
                             }
                             std::thread::sleep(Duration::from_millis(50));
                         };

@@ -95,11 +95,11 @@ impl Engine for Child {
         if let Some(id) = req.id() {
             self.open.insert(id);
         }
-        if self.conn.is_none() {
-            if let Err(e) = self.start() {
-                self.fail_open(&format!("Couldn't start the worker: {e}"));
-                return;
-            }
+        if self.conn.is_none()
+            && let Err(e) = self.start()
+        {
+            self.fail_open(&format!("Couldn't start the worker: {e}"));
+            return;
         }
         let sent = self
             .conn

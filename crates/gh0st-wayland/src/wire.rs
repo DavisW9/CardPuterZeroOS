@@ -51,7 +51,7 @@ impl Writer {
     }
 
     fn pad(&mut self) {
-        while self.buf.len() % 4 != 0 {
+        while !self.buf.len().is_multiple_of(4) {
             self.buf.push(0);
         }
     }
@@ -83,7 +83,7 @@ pub fn whole(buf: &[u8]) -> Result<Option<usize>> {
     }
     let word = u32::from_ne_bytes([buf[4], buf[5], buf[6], buf[7]]);
     let size = (word >> 16) as usize;
-    if size < HEADER || size % 4 != 0 {
+    if size < HEADER || !size.is_multiple_of(4) {
         return Err(Error::Invalid("bad message size"));
     }
     Ok((buf.len() >= size).then_some(size))

@@ -140,11 +140,11 @@ fn main_loop(
     }
     // Keys come from the shell when it types for us: no other program can
     // read them then. Without it, the device's keyboard, as on stock.
-    if let Input::Keyboard(dev, path) = &mut input {
-        if !rt_.shell_keys {
-            let d = evdev::Device::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            *dev = Some(d);
-        }
+    if let Input::Keyboard(dev, path) = &mut input
+        && !rt_.shell_keys
+    {
+        let d = evdev::Device::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        *dev = Some(d);
     }
 
     rt_.start(rt::now_ms());
@@ -258,10 +258,10 @@ fn main_loop(
                         }
                     }
                     Some("resume") => {
-                        if let Input::Keyboard(dev, path) = &mut input {
-                            if !rt_.shell_keys {
-                                *dev = evdev::Device::open(path).ok();
-                            }
+                        if let Input::Keyboard(dev, path) = &mut input
+                            && !rt_.shell_keys
+                        {
+                            *dev = evdev::Device::open(path).ok();
                         }
                         rt_.resume_input(now);
                         full = true;
@@ -309,10 +309,10 @@ fn main_loop(
             if rt_.link.as_ref().is_some_and(|l| l.closed()) {
                 rt_.shell_gone(now);
                 // Nobody types for us now: read the keyboard again.
-                if let Input::Keyboard(dev @ None, path) = &mut input {
-                    if !rt_.paused {
-                        *dev = evdev::Device::open(path).ok();
-                    }
+                if let Input::Keyboard(dev @ None, path) = &mut input
+                    && !rt_.paused
+                {
+                    *dev = evdev::Device::open(path).ok();
                 }
             }
         }
@@ -329,10 +329,10 @@ fn main_loop(
         steps.clear();
         match &mut input {
             Input::Keyboard(d, _) => {
-                if let (Some(d), Some(i)) = (d.as_mut(), input_at) {
-                    if rt::readable(&fds[i]) {
-                        d.read_keys(&mut raw);
-                    }
+                if let (Some(d), Some(i)) = (d.as_mut(), input_at)
+                    && rt::readable(&fds[i])
+                {
+                    d.read_keys(&mut raw);
                 }
             }
             Input::Script(s) => {
@@ -375,10 +375,11 @@ fn main_loop(
             }
             rt_.last_frame = now;
         }
-        if let Input::Script(s) = &input {
-            if s.finished(now) && steps.is_empty() {
-                break;
-            }
+        if let Input::Script(s) = &input
+            && s.finished(now)
+            && steps.is_empty()
+        {
+            break;
         }
     }
     Ok(())

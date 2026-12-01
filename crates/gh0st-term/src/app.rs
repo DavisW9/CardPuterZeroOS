@@ -564,10 +564,11 @@ impl Term {
         }
         // OSC 52: a program in the tab in view copies, to the clipboard
         // every app shares. A tab out of sight doesn't.
-        if let Some(text) = t.clipboard.take() {
-            if i == self.cur && cx.copy(text.as_bytes()) {
-                cx.toast("Copied");
-            }
+        if let Some(text) = t.clipboard.take()
+            && i == self.cur
+            && cx.copy(text.as_bytes())
+        {
+            cx.toast("Copied");
         }
         let notice = t.notice.take();
         let events = std::mem::take(&mut t.events);

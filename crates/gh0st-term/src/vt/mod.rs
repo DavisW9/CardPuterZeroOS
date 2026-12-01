@@ -1029,14 +1029,13 @@ impl Terminal {
             // a clear, is ignored: output may not empty the clipboard.
             b"52" => {
                 let data = params.get(2).copied().unwrap_or_default();
-                if data != b"?" {
-                    if let Some(text) = base64(data)
+                if data != b"?"
+                    && let Some(text) = base64(data)
                         .filter(|b| !b.is_empty())
                         .and_then(|b| String::from_utf8(b).ok())
-                    {
-                        self.clipboard = Some(text);
-                        self.events |= event::CLIPBOARD;
-                    }
+                {
+                    self.clipboard = Some(text);
+                    self.events |= event::CLIPBOARD;
                 }
             }
             _ => {}

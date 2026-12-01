@@ -580,12 +580,12 @@ impl Camera {
                 }
             }
             Event::Frame { slot, seq, .. } => {
-                if let Some(h) = &self.helper {
-                    if self.frame.read_into(h.ring(), slot, seq) {
-                        self.flash = false;
-                        if self.phase == Phase::Starting {
-                            self.phase = Phase::Live;
-                        }
+                if let Some(h) = &self.helper
+                    && self.frame.read_into(h.ring(), slot, seq)
+                {
+                    self.flash = false;
+                    if self.phase == Phase::Starting {
+                        self.phase = Phase::Live;
                     }
                 }
             }
@@ -1872,11 +1872,11 @@ impl Page for Camera {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        if let Phase::Failed(why) = self.phase {
-            if self.view == View::Finder {
-                ui.message("camera", why);
-                return;
-            }
+        if let Phase::Failed(why) = self.phase
+            && self.view == View::Finder
+        {
+            ui.message("camera", why);
+            return;
         }
         match self.view {
             View::Finder => self.draw_finder(ui),

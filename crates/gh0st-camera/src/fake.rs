@@ -86,15 +86,15 @@ pub fn serve(link: Link, ring: Ring, camera: bool) {
             f.frame();
             f.next_frame = now + FRAME_MS;
         }
-        if let Some((_, start)) = &f.rec {
-            if now >= f.next_tick {
-                let ms = now - start;
-                f.say(Event::Rec {
-                    ms,
-                    bytes: ms * VIDEO_BYTES_PER_S / 1000,
-                });
-                f.next_tick += 1000;
-            }
+        if let Some((_, start)) = &f.rec
+            && now >= f.next_tick
+        {
+            let ms = now - start;
+            f.say(Event::Rec {
+                ms,
+                bytes: ms * VIDEO_BYTES_PER_S / 1000,
+            });
+            f.next_tick += 1000;
         }
         while f.saves.front().is_some_and(|s| now >= s.2) {
             if let Some((path, result, _)) = f.saves.pop_front() {

@@ -153,10 +153,10 @@ impl Task {
     /// Undoes a `pause`. A quiet app redraws all of itself when told.
     pub fn tell_resume(&mut self) {
         self.quiet = false;
-        if std::mem::take(&mut self.told_pause) {
-            if let Some(l) = &self.link {
-                l.send(&["resume"]);
-            }
+        if std::mem::take(&mut self.told_pause)
+            && let Some(l) = &self.link
+        {
+            l.send(&["resume"]);
         }
     }
 }
@@ -262,11 +262,12 @@ impl Tasks {
                 };
                 t.pixels = None;
             }
-            if let State::Closing { since, killed } = &mut t.state {
-                if !*killed && now >= *since + KILL_GRACE_MS {
-                    child::kill(t.pgid);
-                    *killed = true;
-                }
+            if let State::Closing { since, killed } = &mut t.state
+                && !*killed
+                && now >= *since + KILL_GRACE_MS
+            {
+                child::kill(t.pgid);
+                *killed = true;
             }
         }
         let (gone, kept): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.list)

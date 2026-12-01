@@ -974,10 +974,10 @@ impl Runtime {
             }
         }
         if kind == PointerKind::Release {
-            if let Some((was, None)) = down {
-                if e.target.is_some_and(|t| t.same_spot(was)) {
-                    self.click(was, now);
-                }
+            if let Some((was, None)) = down
+                && e.target.is_some_and(|t| t.same_spot(was))
+            {
+                self.click(was, now);
             }
             return;
         }
@@ -1632,10 +1632,10 @@ impl Runtime {
             return;
         }
         self.esc_first = Some((code, now));
-        if !self.stack[0].esc_menu() {
-            if let Some(l) = &self.link {
-                l.send(&["close-hint"]);
-            }
+        if !self.stack[0].esc_menu()
+            && let Some(l) = &self.link
+        {
+            l.send(&["close-hint"]);
         }
     }
 

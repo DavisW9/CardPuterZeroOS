@@ -569,20 +569,19 @@ impl Home {
         self.entries = with_folders(entries, self.art);
         self.pins = pins.to_vec();
         // The folder is gone once its last app moved out.
-        if let Some(name) = &self.open {
-            if !self.entries.iter().any(|e| e.is_folder && e.id == *name) {
-                self.open = None;
-            }
+        if let Some(name) = &self.open
+            && !self.entries.iter().any(|e| e.is_folder && e.id == *name)
+        {
+            self.open = None;
         }
         self.refilter();
-        if let Some((id, folder)) = keep {
-            if let Some(pos) = self
+        if let Some((id, folder)) = keep
+            && let Some(pos) = self
                 .shown
                 .iter()
                 .position(|&i| self.entries[i].id == id && self.entries[i].is_folder == folder)
-            {
-                self.select(pos);
-            }
+        {
+            self.select(pos);
         }
     }
 

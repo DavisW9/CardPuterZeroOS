@@ -503,7 +503,9 @@ pub fn from_cache(bytes: &[u8], key: &str, n: usize) -> Option<Baked> {
     }
     let buf = |i: usize| -> Vec<Color> {
         body[i * 2 * n..(i + 1) * 2 * n]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| Color::from_le_bytes([p[0], p[1]]))
             .collect()
     };

@@ -382,10 +382,10 @@ fn run(argv: &[&str]) -> Result<(), String> {
 }
 
 fn sync_dir(path: &Path) {
-    if let Some(dir) = path.parent() {
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
+    if let Some(dir) = path.parent()
+        && let Ok(d) = std::fs::File::open(dir)
+    {
+        let _ = d.sync_all();
     }
 }
 
@@ -496,10 +496,10 @@ fn set_swap(mb: u32) -> Result<(), String> {
 /// Also at the next boot: zram takes a new algorithm only while empty.
 fn set_swap_comp(alg: &str) -> Result<(), String> {
     // With swap off there is no device to ask; the list is ours then.
-    if let Ok(text) = std::fs::read_to_string(sysconf::ZRAM_COMP) {
-        if !sysconf::comp_algorithms(&text).0.iter().any(|a| a == alg) {
-            return Err(format!("the kernel has no {alg}"));
-        }
+    if let Ok(text) = std::fs::read_to_string(sysconf::ZRAM_COMP)
+        && !sysconf::comp_algorithms(&text).0.iter().any(|a| a == alg)
+    {
+        return Err(format!("the kernel has no {alg}"));
     }
     write_conf(sysconf::ZRAM_COMP_DROPIN, &sysconf::comp_conf(alg))
 }

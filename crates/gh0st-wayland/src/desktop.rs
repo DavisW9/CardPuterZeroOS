@@ -749,7 +749,7 @@ impl Client {
             (Kind::Handle, 4) => {
                 let raw = a.array()?;
                 let mut w = Window::default();
-                for word in raw.chunks_exact(4) {
+                for word in raw.as_chunks::<4>().0 {
                     match u32::from_ne_bytes([word[0], word[1], word[2], word[3]]) {
                         0 => w.maximized = true,
                         1 => w.minimized = true,

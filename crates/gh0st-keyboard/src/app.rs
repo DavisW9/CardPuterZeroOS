@@ -641,10 +641,10 @@ impl App {
     fn handle(&mut self, events: Vec<Event>, cx: &mut Cx) {
         for e in events {
             self.s.event(&e, cx);
-            if let Event::Failed(_) = e {
-                if let Some(mut bt) = self.s.bt.take() {
-                    bt.stop();
-                }
+            if let Event::Failed(_) = e
+                && let Some(mut bt) = self.s.bt.take()
+            {
+                bt.stop();
             }
             self.with_top(cx, |t, s, cx| t.event(s, &e, cx));
         }

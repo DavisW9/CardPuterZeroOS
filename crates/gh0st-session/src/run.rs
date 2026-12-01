@@ -484,11 +484,11 @@ impl Session {
             self.portal.shell_said(&said);
             return;
         }
-        if let (Some(verb), Some(id)) = (f.first(), f.get(1).and_then(|i| i.parse().ok())) {
-            if verb == "pick" || verb == "open" {
-                self.portal
-                    .answer_for_test(id, std::path::Path::new(&answer));
-            }
+        if let (Some(verb), Some(id)) = (f.first(), f.get(1).and_then(|i| i.parse().ok()))
+            && (verb == "pick" || verb == "open")
+        {
+            self.portal
+                .answer_for_test(id, std::path::Path::new(&answer));
         }
     }
 

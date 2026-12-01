@@ -649,10 +649,11 @@ impl Pointers {
                 let dropped = e.kind == EV_SYN && e.code == SYN_REPORT && o.dev.dropping;
                 self.tracker.feed(&mut o.dev, e.kind, e.code, e.value, out);
                 // Releases may be lost with the rest: ask the kernel.
-                if dropped && o.dev.holds() {
-                    if let Some(now) = o.buttons_down() {
-                        self.tracker.resync(&mut o.dev, now, out);
-                    }
+                if dropped
+                    && o.dev.holds()
+                    && let Some(now) = o.buttons_down()
+                {
+                    self.tracker.resync(&mut o.dev, now, out);
                 }
             }
             if (n as usize) < size {

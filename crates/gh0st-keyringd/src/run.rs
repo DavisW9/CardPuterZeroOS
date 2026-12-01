@@ -88,11 +88,11 @@ pub fn main(args: &[String]) -> i32 {
         );
         return 2;
     }
-    if let Some(dir) = opts.vault.parent() {
-        if !dir.is_dir() {
-            eprintln!("gh0st keyring: {} is missing", dir.display());
-            return 1;
-        }
+    if let Some(dir) = opts.vault.parent()
+        && !dir.is_dir()
+    {
+        eprintln!("gh0st keyring: {} is missing", dir.display());
+        return 1;
     }
     let mut bus = match Conn::session() {
         Ok(c) => c,
@@ -211,16 +211,17 @@ impl Daemon {
                 eprintln!("gh0st keyring: bus: {e}");
                 return 1;
             }
-            if let Some(fd) = self.link.as_ref().map(AsRawFd::as_raw_fd) {
-                if ready(fd) && !self.link_messages(fd) {
-                    // The shell is gone: so is the vault's key.
-                    return 0;
-                }
+            if let Some(fd) = self.link.as_ref().map(AsRawFd::as_raw_fd)
+                && ready(fd)
+                && !self.link_messages(fd)
+            {
+                // The shell is gone: so is the vault's key.
+                return 0;
             }
-            if let (Some(l), Some(fd)) = (listener, lfd) {
-                if ready(fd) {
-                    self.accept(l);
-                }
+            if let (Some(l), Some(fd)) = (listener, lfd)
+                && ready(fd)
+            {
+                self.accept(l);
             }
             let ready_clients: Vec<usize> = (0..self.clients.len())
                 .filter(|&i| ready(self.clients[i].as_raw_fd()))

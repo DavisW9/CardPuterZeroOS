@@ -242,11 +242,11 @@ impl Dialog {
                 self.error = None;
             }
             _ => {
-                if let Some(c) = k.ch.filter(|c| !c.is_control() && !k.ctrl && !k.alt) {
-                    if f.text.len() + c.len_utf8() <= MAX {
-                        f.text.push(c);
-                        self.error = None;
-                    }
+                if let Some(c) = k.ch.filter(|c| !c.is_control() && !k.ctrl && !k.alt)
+                    && f.text.len() + c.len_utf8() <= MAX
+                {
+                    f.text.push(c);
+                    self.error = None;
                 }
             }
         }

@@ -183,14 +183,14 @@ impl Curl {
         let id = p.current.as_ref().map(|c| c.0);
         let (code, mut body, err) = run(p, &mut cmd, Some(self.config().as_bytes()), id, tick)?;
         let mut http = 0;
-        if self.dav() {
-            if let Some(i) = body.iter().rposition(|&b| b == b'\n') {
-                http = String::from_utf8_lossy(&body[i + 1..])
-                    .trim()
-                    .parse()
-                    .unwrap_or(0);
-                body.truncate(i);
-            }
+        if self.dav()
+            && let Some(i) = body.iter().rposition(|&b| b == b'\n')
+        {
+            http = String::from_utf8_lossy(&body[i + 1..])
+                .trim()
+                .parse()
+                .unwrap_or(0);
+            body.truncate(i);
         }
         Ok(Out {
             code,
