@@ -820,7 +820,15 @@ fn action_chips(c: &mut Canvas, t: &Theme, chips: &[Chip; 5], shadow: bool) {
                 w[i],
                 top - (t.m.height - t.m.hint_h),
             );
-            text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.muted);
+            // Over a picture the number stands as its chip does: on a
+            // shadow, in the text's colour.
+            if shadow {
+                let under = Rect::new(key.x + 1, key.y + 1, key.w, key.h);
+                text_centre(c, t.f.chip, under, KEY_DIGITS[i], theme::PICTURE_PLATE);
+                text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.fg);
+            } else {
+                text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.muted);
+            }
         }
     }
 }
