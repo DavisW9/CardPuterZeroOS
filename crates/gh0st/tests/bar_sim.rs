@@ -162,8 +162,10 @@ fn the_shell_offers_the_bar_and_lays_it_over_the_app() {
     assert!(shell.contains("app bar held by the driver"), "{shell}");
 }
 
+/// The shell's theme: its sim takes the size `GH0ST_SIZE` gives.
 fn theme() -> gh0st_ui::theme::Theme {
-    gh0st_ui::theme::Theme::new(gh0st_ui::theme::named(None))
+    let (w, h) = gh0st_ui::display::sim_size();
+    gh0st_ui::theme::Theme::sized(gh0st_ui::theme::named(None), w, h)
 }
 
 /// The middle of home's tile `i` in the grid, as the shell lays it out.
@@ -486,9 +488,13 @@ fn the_right_button_opens_home_s_menu_at_the_pointer_and_a_row_click_runs_it() {
     let s = many("rmenu", 3);
     let t = theme();
     let (x, y) = tile(1);
-    // The six rows fill the body: the box sits at the pointer across, and
-    // the second row is Layout.
-    let ly = t.m.bar_h + t.m.menu_row_h + t.m.menu_row_h / 2;
+    // The box of six rows sits at the pointer, kept in the body, which
+    // the rows fill on the panel. The second row is Layout.
+    let body = gh0st_ui::widgets::body(&t);
+    let all = 6 * t.m.menu_row_h;
+    let pad = gh0st_ui::theme::POPUP_PAD.min((body.h - all) / 2).max(0);
+    let r = gh0st_ui::widgets::anchored((x, y), 1, all + 2 * pad, body);
+    let ly = r.y + pad + t.m.menu_row_h + t.m.menu_row_h / 2;
     let keys = format!(
         "wait 600\nrclick {x} {y}\nwait 200\nclick {} {ly}\nwait 300\n",
         x + 20

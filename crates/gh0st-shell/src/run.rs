@@ -612,20 +612,23 @@ impl Shell {
             sandbox::prepare(Path::new(&home), &notify::user_dir());
         }
         let config = Config::load(&config::default_path());
-        let t = Theme::new(theme::named(config.palette_name()));
-        let (display, input): (Box<dyn Display>, Input) = match &sim {
+        // The screen first: the theme and the canvas take its size.
+        let (display, input, (w, h)): (Box<dyn Display>, Input, (i32, i32)) = match &sim {
             Some(dir) => {
-                let frames = Frames::composited(dir.clone(), t.m.width, t.m.height)
+                let (w, h) = gh0st_ui::display::sim_size();
+                let frames = Frames::composited(dir.clone(), w, h)
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
-                (Box::new(frames), Input::Script(Script::stdin()))
+                (Box::new(frames), Input::Script(Script::stdin()), (w, h))
             }
             None => {
                 let kb_path = evdev::find().ok_or("no keyboard found")?;
                 let dev = evdev::Device::open(&kb_path)
                     .map_err(|e| format!("{}: {e}", kb_path.display()))?;
-                (open_panel()?, Input::Device(dev))
+                let (panel, size) = open_panel()?;
+                (panel, Input::Device(dev), size)
             }
         };
+        let t = Theme::sized(theme::named(config.palette_name()), w, h);
         let on_device = sim.is_none();
         // Without overlays (M5's driver) the shell has no mouse at all. A
         // driver from before slot 2 has no cursor: a touch works, a mouse
@@ -1893,7 +1896,7 @@ impl Shell {
     /// waits, so it is read again after every app and before every write.
     fn reload_config(&mut self) {
         self.config = Config::load(&config::default_path());
-        self.t = Theme::new(theme::named(self.config.palette_name()));
+        self.t.c = theme::named(self.config.palette_name());
         self.home.set_layout(Layout::of(&self.config));
         self.terminal = terminal_of(&self.config);
         self.dark_ms = self.config.dark_ms();
@@ -6267,13 +6270,17 @@ fn single_instance() -> Result<std::fs::File, String> {
 /// fbdev, as stock apps use it. The panel driver syncs every send to the
 /// panel's refresh, so fbdev no longer tears. `GH0ST_DRM=1` draws through DRM
 /// instead: tighter rectangles, but the handover to and from an app shows.
-fn open_panel() -> Result<Box<dyn Display>, String> {
+/// The panel, and its size.
+fn open_panel() -> Result<(Box<dyn Display>, (i32, i32)), String> {
     let fb_path = fb::find();
     let fbdev = fb_path.to_string_lossy().into_owned();
     if std::env::var_os("GH0ST_DRM").is_some() {
         if let Some(card) = drm::find() {
             match drm::Drm::open(&card, fbdev.clone()) {
-                Ok(d) => return Ok(Box::new(d)),
+                Ok(d) => {
+                    let size = d.size();
+                    return Ok((Box::new(d), size));
+                }
                 Err(e) => eprintln!("gh0st: DRM {}: {e}; using fbdev", card.display()),
             }
         }
@@ -6283,7 +6290,8 @@ fn open_panel() -> Result<Box<dyn Display>, String> {
     fb.overlay_clear(overlay::BANNER);
     fb.overlay_clear(overlay::POPUP);
     fb.overlay_clear(gh0st_ui::fb::CURSOR_SLOT);
-    Ok(Box::new(fb))
+    let size = (fb.width, fb.height);
+    Ok((Box::new(fb), size))
 }
 
 fn is_screenshot(k: &Key) -> bool {

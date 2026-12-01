@@ -266,5 +266,5 @@ Under `--sim` apps start unsandboxed.
 scripts.
 `GH0ST_CLOCK=9:41` fixes the top bar's clock, so frames come out the same
 on every run.
-`GH0ST_SIZE=320x240` gives `--sim` and the test driver a screen of that
-size.
+`GH0ST_SIZE=320x240` gives `--sim`, the mockups and the test driver a
+screen of that size, the shell's too.

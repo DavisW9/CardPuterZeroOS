@@ -496,7 +496,9 @@ fn every_screen_keeps_the_design_rules() {
 /// `all`.
 fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'static str, Canvas)> {
     {
-        let t = Theme::new(palette);
+        // At `GH0ST_SIZE`, so another screen's layout can be seen and linted.
+        let (w, h) = gh0st_ui::display::sim_size();
+        let t = Theme::sized(palette, w, h);
         let mut scenes: Vec<(&str, Canvas)> = vec![
             ("home-grid", home(&t, stock, Layout::Grid, None)),
             ("home-list", home(&t, stock, Layout::List, None)),

@@ -214,6 +214,10 @@ pub struct Drm {
 }
 
 impl Drm {
+    pub fn size(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+
     pub fn open(path: &Path, fbdev: String) -> io::Result<Drm> {
         let mut d = Drm {
             path: path.to_path_buf(),

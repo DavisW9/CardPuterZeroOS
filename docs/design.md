@@ -45,6 +45,12 @@ chips over 4 to 8 still name what each key does. Its 4:3 picture leaves a
 picture goes below the bar's top. With no top bar, it draws its own REC
 mark over the picture.
 
+The shell and every SDK app take their metrics from the display
+(`Metrics::for_display`). A bigger screen shows more at the same sizes: a
+320x240 LCD gets a third row of home tiles, taller switcher cards and a
+lock screen centred in its rows. With no keys under it, the chips spread
+evenly and each names its key.
+
 The template spends 30 px on each bar and leaves 110 for content. We keep the
 bars thin and match it where it counts: the same keys do the same things.
 

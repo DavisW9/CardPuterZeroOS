@@ -2358,8 +2358,10 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
     let b = body(t);
     let g = t.m.lock_gap;
     let clock = t.f.clock;
-    // With the field open the time moves up to make room.
-    let top = b.y + if l.field.is_some() { 4 } else { 12 };
+    // With the field open the time moves up to make room. A taller
+    // screen's spare rows go half above the time.
+    let spare = (b.h - theme::PAGE_MIN_H).max(0) / 2;
+    let top = b.y + spare + if l.field.is_some() { 4 } else { 12 };
     let y = top + clock.cap();
     let w = clock.measure(l.clock);
     clock.draw(c, (t.m.width - w) / 2, y, l.clock, t.c.fg);
