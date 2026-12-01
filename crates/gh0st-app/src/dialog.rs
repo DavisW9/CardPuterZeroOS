@@ -52,6 +52,7 @@ pub(crate) struct Field {
 
 /// How a dialog ended.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Answer {
     /// Enter, or the held chip. The field's text, empty without one. Wipe
     /// a password once used.

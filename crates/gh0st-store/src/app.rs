@@ -476,6 +476,7 @@ impl Store {
                 self.asking = Some(s.then);
                 cx.ask(ASK_SHARED, Dialog::confirm(&title, &line).yes("install"));
             }
+            _ => {}
         }
     }
 
@@ -778,7 +779,7 @@ impl Store {
                     ));
                 }
             }
-            JobEvent::Line(_) => {}
+            _ => {}
         }
     }
 
@@ -1487,7 +1488,7 @@ impl Store {
             match self.search.key(key) {
                 Some(Edit::Changed) => return self.list.select(0),
                 Some(Edit::Submit) => return self.open_selected(cx),
-                None => {}
+                _ => {}
             }
         }
         let updates_page = self.filter == Filter::Updates && !self.search.active();

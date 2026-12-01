@@ -218,6 +218,7 @@ impl Page for Canvas {
                 PointerKind::Wheel(_) => "wheel",
                 PointerKind::Move => "drag",
                 PointerKind::Cancel => "cancel",
+                _ => "other",
             };
             self.log
                 .borrow_mut()

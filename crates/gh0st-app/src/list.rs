@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 /// What a key did to a [`List`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action {
     /// Enter on row `i`.
     Open(usize),

@@ -323,6 +323,7 @@ pub(crate) fn notice_tone(t: Tone) -> notify::Tone {
         Tone::Ok => notify::Tone::Ok,
         Tone::Warning => notify::Tone::Warning,
         Tone::Critical => notify::Tone::Critical,
+        _ => notify::Tone::Info,
     }
 }
 
@@ -332,6 +333,7 @@ pub struct Pick(pub(crate) u64);
 
 /// An app that opens a file, from [`Cx::handlers`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Handler {
     /// Its desktop file stem, for [`Cx::open_with`].
     pub id: String,
@@ -356,6 +358,7 @@ pub struct Job(pub(crate) u64);
 
 /// What a job did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobEvent {
     /// One line of its output, without the newline.
     Line(String),

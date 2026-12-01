@@ -14,6 +14,7 @@ pub(crate) fn digit_code(n: u8) -> u16 {
 /// One key press. Held keys repeat as more presses of the same key; the SDK
 /// sends releases to no one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Key {
     /// Fn+F, or F when the page is not typing.
     Up,

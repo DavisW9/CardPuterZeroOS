@@ -168,6 +168,7 @@ impl Page for Finish {
                         self.network = name;
                     }
                 }
+                _ => {}
             }
             return;
         }
@@ -184,6 +185,7 @@ impl Page for Finish {
                 self.job = None;
                 self.job_done(code, &out, cx);
             }
+            _ => {}
         }
     }
 

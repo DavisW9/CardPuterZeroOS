@@ -113,6 +113,7 @@ impl Root {
                 }
                 Some(r)
             }
+            _ => None,
         }
     }
 

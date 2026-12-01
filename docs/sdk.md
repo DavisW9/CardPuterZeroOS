@@ -1172,7 +1172,7 @@ impl Page for Volume {
         match event {
             JobEvent::Line(line) => self.level = line,
             JobEvent::Done(code) if code != Some(0) => self.level = "No audio".into(),
-            JobEvent::Done(_) => {}
+            _ => {}
         }
     }
 
@@ -1442,7 +1442,7 @@ match kr.lookup(&who) {
     // Locked, or another app's: the shell asks the user. Watch `kr.fd()`
     // and look again once `kr.ended(&prompt)` says it went through.
     Lookup::Locked(items) => { let _prompt = kr.unlock(&items); }
-    Lookup::Missing | Lookup::Absent => {}
+    _ => {}
 }
 ```
 
@@ -1733,6 +1733,17 @@ To add without breaking:
 - Build `Post` and `Options` with `..Default::default()`: they may gain
   fields too.
 - A new `Page` method always has a default.
+- Enums that may grow are `#[non_exhaustive]`, so a `match` on one needs
+  a `_` arm: `Key`, `Action`, `Edit`, `Answer`, `Step`, `JobEvent`,
+  `Size`, `Target`, `PointerKind`, `PickMode`, `helper::Outcome`,
+  `helper::HeldEvent`, `secret::Lookup`, `Sound`, and in `gfx` `Tone`,
+  `Look`, `Visual`, `IconSize` and `Syntax`. `Pointer` and `Handler`,
+  which a page only receives, may gain fields.
+- A few stay closed, because what they name is fixed: `Nav`, the four
+  arrows; `KeyState`, the kernel's press, repeat and release; and in
+  `dbus` `Kind`, `Ty` and `Value`, which the D-Bus spec sets.
+- Structs an app builds stay open, fields and all: `AppItem`, `Image`,
+  `canvas::Backdrop`, `RawKey` (a test builds one) and `KeyHint`.
 
 One item is public and outside the promise: `Settings::config`, hidden
 from these docs, hands our own apps the OS's config reader. It may change

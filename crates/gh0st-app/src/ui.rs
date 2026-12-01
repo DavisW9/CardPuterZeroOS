@@ -687,6 +687,7 @@ pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, clip: Rect, key: &
 
 /// How wide a part of [`Ui::columns`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Size {
     /// This many pixels.
     Px(i32),

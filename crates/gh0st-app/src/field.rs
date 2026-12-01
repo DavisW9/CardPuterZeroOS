@@ -4,6 +4,7 @@ use crate::key::Key;
 
 /// What a key did to a [`TextField`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Edit {
     Changed,
     /// Enter.

@@ -8,6 +8,7 @@
 pub const RATE: u32 = 48_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Sound {
     /// The selection moved one step.
     Move,

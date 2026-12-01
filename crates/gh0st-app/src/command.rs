@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 /// How a command was used. Actions get `Run`; toggles flip on any step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Step {
     /// Enter on its menu row, or its key.
     Run,

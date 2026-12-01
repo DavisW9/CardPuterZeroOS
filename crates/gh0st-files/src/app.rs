@@ -2087,7 +2087,7 @@ impl Files {
         let row = match f.list.key(key) {
             Some(Action::Open(i)) => (i, 1),
             Some(Action::Change(i, d)) => (i, d),
-            None => return,
+            _ => return,
         };
         match row {
             (0, d) => {
@@ -2253,7 +2253,7 @@ impl Files {
                     self.side_mut().list.select(0);
                     return;
                 }
-                None => {}
+                _ => {}
             }
         }
         if let Key::Soft(n) = key {
@@ -3189,7 +3189,7 @@ impl Files {
     fn answer_one(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         let yes = match answer {
             Answer::Yes(t) => Some(t),
-            Answer::No | Answer::Also => None,
+            _ => None,
         };
         if matches!(id, ASK_DELETE | ASK_RENAME | ASK_COMPRESS) && yes.is_none() {
             self.target = None;

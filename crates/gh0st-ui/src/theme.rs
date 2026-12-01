@@ -97,6 +97,7 @@ impl Palette {
 /// What a run of code or markup is, for its colour in an editor. Apps name
 /// a role, never a colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Syntax {
     #[default]
     Plain,
@@ -138,6 +139,7 @@ impl Syntax {
 /// What a toast, banner, tag or row icon says about itself. Apps name a tone,
 /// never a colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Tone {
     #[default]
     Info,

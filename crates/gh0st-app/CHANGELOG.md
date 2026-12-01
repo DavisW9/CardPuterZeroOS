@@ -43,3 +43,8 @@ What changed on the way to v1:
 - `gh0st_app::SDK` is the major, 1. The SDK names it in its `hello`, and
   an app says it in its `.desktop` file with `X-Gh0st-SDK=1`.
 - `system::version` is Gh0st OS's version, as before; the SDK's is `SDK`.
+- Enums that may grow are `#[non_exhaustive]`: `Key`, `Action`, `Edit`,
+  `Answer`, `Step`, `JobEvent`, `Size`, `Target`, `PointerKind`,
+  `PickMode`, `Outcome`, `HeldEvent`, `Lookup`, `Sound`, `Tone`, `Look`,
+  `Visual`, `IconSize` and `Syntax`. Match them with a `_` arm. `Pointer`
+  and `Handler` may gain fields.

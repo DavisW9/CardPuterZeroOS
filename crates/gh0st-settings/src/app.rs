@@ -2275,6 +2275,7 @@ impl Settings {
                             cx.toast_tone(Tone::Warning, &helper::locked(secs))
                         }
                         Outcome::Failed(why) => fail(cx, &why),
+                        _ => fail(cx, "Couldn't share it"),
                     }
                 }
             }
@@ -2414,6 +2415,10 @@ impl Settings {
                     Outcome::Failed(why) => {
                         self.finish_pending = false;
                         fail(cx, &why);
+                    }
+                    _ => {
+                        self.finish_pending = false;
+                        fail(cx, "Couldn't change it");
                     }
                 }
                 if call.args.first().map(String::as_str) == Some("hotspot") {
@@ -2853,7 +2858,7 @@ impl Page for Settings {
                 }
                 Some(Edit::Submit) => self.activate(cx),
                 // Fn+F and Fn+X move, as in any search.
-                None => self.page_or_list_key(key, cx),
+                _ => self.page_or_list_key(key, cx),
             }
             self.flush(cx);
             return;
@@ -2945,6 +2950,7 @@ impl Page for Settings {
                     cx.idle();
                 }
             }
+            _ => {}
         }
         self.flush(cx);
     }
@@ -2987,7 +2993,7 @@ impl Settings {
         match list.key(key) {
             Some(Action::Open(_)) => return self.activate(cx),
             Some(Action::Change(_, d)) => return self.change(d, cx),
-            None => {}
+            _ => {}
         }
         if wifi_step && list.selected() == 0 {
             list.select(1);

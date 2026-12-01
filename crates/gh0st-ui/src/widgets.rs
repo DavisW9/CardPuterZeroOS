@@ -624,6 +624,7 @@ pub fn key_row_w(t: &Theme, hints: &[Hint]) -> i32 {
 
 /// How a chip looks. docs/design.md says when each is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Look {
     #[default]
     Normal,
@@ -959,6 +960,7 @@ pub fn page_dots(c: &mut Canvas, t: &Theme, right: i32, cy: i32, page: usize, co
 }
 
 /// What a tile or row shows as its picture.
+#[non_exhaustive]
 pub enum Visual<'a> {
     /// A system app's symbol in `accent` on the neutral badge.
     System { icon: &'a str },

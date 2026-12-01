@@ -67,6 +67,7 @@ pub const PATH: &str = "/usr/libexec/gh0st-helper";
 
 /// What a finished helper run means for the user.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Outcome {
     Done,
     /// Ask for the password: [`password_dialog`]. `wrong` after a refused one.
@@ -252,6 +253,7 @@ struct HeldRun {
 
 /// What a started or answered [`Held`] became.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum HeldEvent {
     /// Running: the page's end of the socket.
     Started(OwnedFd),

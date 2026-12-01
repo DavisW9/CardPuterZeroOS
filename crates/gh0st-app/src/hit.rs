@@ -7,6 +7,7 @@ use gh0st_ui::Rect;
 
 /// What a spot on the screen stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Target {
     /// The chip over key `n`, 4 to 8.
     Chip(u8),
@@ -41,6 +42,7 @@ impl Target {
 
 /// What the pointer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerKind {
     /// A button went down.
     Press,
@@ -60,6 +62,7 @@ pub enum PointerKind {
 
 /// A pointer event, as [`Page::pointer`](crate::Page::pointer) hears it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Pointer {
     pub kind: PointerKind,
     /// Where, in screen pixels.
