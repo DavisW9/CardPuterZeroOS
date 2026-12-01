@@ -4973,6 +4973,8 @@ impl Shell {
             return;
         }
         let across = match self.screen {
+            // Home's menu runs down the screen, whatever the layout.
+            Screen::Home if self.home_menu.is_some() => false,
             Screen::Home => self.home.layout() == Layout::Row,
             Screen::Switcher => true,
             Screen::Notices => false,

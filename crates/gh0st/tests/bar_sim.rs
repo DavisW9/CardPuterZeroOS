@@ -254,6 +254,26 @@ fn a_click_on_a_side_card_of_the_row_opens_it_though_the_row_centres_it() {
 }
 
 #[test]
+fn the_wheel_runs_down_home_s_menu_in_the_row_and_stops_at_its_end() {
+    let s = Sim::with("rowmenu", "\"home_layout\": \"row\", ");
+    for i in 0..4 {
+        s.app(&format!("a{i}"), &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let w = theme().m.width;
+    // Down past the end stays on Power, the last row, so one up is Lock:
+    // Enter locks. A wheel taken as Right would have stepped the Layout row.
+    let keys = format!(
+        "wait 600\nrclick {x} 85\nwait 200\nwheel {x} 85 9\nwait 200\nwheel {x} 85 -1\nwait 200\nenter\nwait 300\n",
+        x = w / 2
+    );
+    let (_, shell) = s.run(&keys);
+    let config = std::fs::read_to_string(s.dir.join("home/.config/cardputerzero/config.json"))
+        .unwrap_or_default();
+    assert!(config.contains("\"row\""), "the layout stayed: {config}");
+    assert!(shell.contains("gh0st shell: locked"), "{shell}");
+}
+
+#[test]
 fn a_linked_app_hears_what_lands_on_its_page_and_its_icon_goes_home() {
     let s = Sim::new("fwd");
     s.app(
