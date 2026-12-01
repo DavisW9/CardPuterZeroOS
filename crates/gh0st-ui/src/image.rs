@@ -64,15 +64,21 @@ fn decode<R: std::io::BufRead + std::io::Seek>(r: R, size: u32) -> Result<Image,
 fn to_rgba(buf: &[u8], ct: png::ColorType) -> Vec<[u8; 4]> {
     match ct {
         png::ColorType::Rgba => buf
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect(),
         png::ColorType::Rgb => buf
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         _ => buf.iter().map(|&g| [g, g, g, 255]).collect(),

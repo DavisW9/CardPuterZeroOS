@@ -186,19 +186,51 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// The library cargo built for this test, beside the test or one up.
+/// The library, built for this test's profile and target. `cargo test`
+/// builds the crate's tests, not its cdylib, so a clean target dir has
+/// none: build it here. When it is fresh, cargo does nothing.
 fn library() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_library).clone()
+}
+
+fn build_library() -> PathBuf {
     let exe = std::env::current_exe().expect("test binary");
-    let names = ["libgh0st_app_c.so", "libgh0st_app_c.dylib"];
-    let dirs = [exe.parent(), exe.parent().and_then(Path::parent)];
-    for d in dirs.into_iter().flatten() {
-        for n in names {
-            if d.join(n).exists() {
-                return d.join(n);
-            }
-        }
+    // <target>/[<triple>/]<profile>/deps/languages-<hash>
+    let profile_dir = exe
+        .parent()
+        .and_then(Path::parent)
+        .expect("a profile dir above deps");
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .parent()
+        .expect("the target dir");
+    let profile = profile_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("profile name");
+    let mut cargo = Proc::new(env!("CARGO"));
+    cargo
+        .args(["build", "--quiet", "--lib", "-p", "gh0st-app-c"])
+        .arg("--manifest-path")
+        .arg(crate_dir().join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(target_dir)
+        .args([
+            "--profile",
+            if profile == "debug" { "dev" } else { profile },
+        ]);
+    if let Some(triple) = profile_dir.parent().filter(|p| *p != target_dir) {
+        cargo
+            .arg("--target")
+            .arg(triple.file_name().expect("triple"));
     }
-    panic!("no libgh0st_app_c next to {}", exe.display());
+    let st = cargo.status().expect("run cargo");
+    assert!(st.success(), "cargo build -p gh0st-app-c failed");
+    ["libgh0st_app_c.so", "libgh0st_app_c.dylib"]
+        .into_iter()
+        .map(|n| profile_dir.join(n))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| panic!("no libgh0st_app_c in {}", profile_dir.display()))
 }
 
 fn have(tool: &str) -> bool {
@@ -245,7 +277,7 @@ fn compile(lang: Lang, src: &Path, out: &Path) -> Option<PathBuf> {
     let dir = kit_names(out);
     let exe = out.join(src.file_stem().expect("stem"));
     let st = Proc::new(&cc)
-        .args([std, "-Wall", "-Wextra", "-Werror"])
+        .args([std, "-Wall", "-Wextra", "-Werror", "-pedantic"])
         .arg("-I")
         .arg(crate_dir().join("include"))
         .arg(src)

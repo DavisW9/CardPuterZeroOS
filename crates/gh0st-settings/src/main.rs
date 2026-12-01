@@ -6,18 +6,19 @@ fn main() {
     // The wallpaper's crop runs here, apart from the page's loop. The
     // portal names its own DST, kept only after the user's yes.
     let args: Vec<String> = std::env::args().collect();
-    if let [_, flag, src, rest @ ..] = args.as_slice() {
-        if flag == "--import-wallpaper" && rest.len() <= 1 {
-            let dst = match rest.first() {
-                Some(d) => d.into(),
-                None => gh0st_settings::wallpaper::kept(),
-            };
-            match gh0st_settings::wallpaper::import(std::path::Path::new(src), &dst) {
-                Ok(()) => std::process::exit(0),
-                Err(e) => {
-                    eprintln!("gh0st-settings: {e}");
-                    std::process::exit(1);
-                }
+    if let [_, flag, src, rest @ ..] = args.as_slice()
+        && flag == "--import-wallpaper"
+        && rest.len() <= 1
+    {
+        let dst = match rest.first() {
+            Some(d) => d.into(),
+            None => gh0st_settings::wallpaper::kept(),
+        };
+        match gh0st_settings::wallpaper::import(std::path::Path::new(src), &dst) {
+            Ok(()) => std::process::exit(0),
+            Err(e) => {
+                eprintln!("gh0st-settings: {e}");
+                std::process::exit(1);
             }
         }
     }

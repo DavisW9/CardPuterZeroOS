@@ -537,10 +537,10 @@ fn catalog_for_install(st: &mut State, mirror: Mirror) -> Result<Catalog, Failur
         let r = refresh(st, &mut rep, mirror);
         drop(rep);
         let c = Catalog::load();
-        if let Err(e) = r {
-            if c.as_ref().is_none_or(|c| c.expires <= now) {
-                return Err(e);
-            }
+        if let Err(e) = r
+            && c.as_ref().is_none_or(|c| c.expires <= now)
+        {
+            return Err(e);
         }
     }
     let c = Catalog::load().ok_or((Outcome::Failed, "No app list".into()))?;

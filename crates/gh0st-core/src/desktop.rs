@@ -343,10 +343,10 @@ pub fn expand_exec(exec: &str, files: &[PathBuf]) -> Vec<OsString> {
                 while let Some(ch) = chars.next() {
                     if ch != '\u{1}' {
                         w.push(ch.encode_utf8(&mut [0; 4]));
-                    } else if let (Some(n), Some(c)) = (chars.next(), code) {
-                        if FieldCode::of(n).is_some() {
-                            w.push(c.args(files).join(" ".as_ref()));
-                        }
+                    } else if let (Some(n), Some(c)) = (chars.next(), code)
+                        && FieldCode::of(n).is_some()
+                    {
+                        w.push(c.args(files).join(" ".as_ref()));
                     }
                 }
                 if !w.is_empty() {

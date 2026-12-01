@@ -20,12 +20,14 @@ lib/libgh0st_app.so.1              the same, shared, for Python
 lib/pkgconfig/gh0st_app.pc         the static link line
 python/gh0st_app/                  the Python package (sdk-python.md)
 examples/                          the hellos in C, C++ and Python
+NOTICES.txt                        the licences an app must ship
 ```
 
 The library is built for arm64 glibc, Debian trixie, as the device
 runs. Three ways to get it:
 
-- CI keeps it on every push, as the artifact `gh0st-app-sdk-1-arm64`.
+- CI keeps it as the artifact `gh0st-app-sdk-1-arm64`, for pushes to
+  `main`, `sdk-v1` and `sdk`, and for pull requests.
 - `os/build.sh sdk` builds it in the image container, against trixie
   itself, into `os/out/sdk`.
 - `crates/gh0st-app-c/kit.sh OUT` builds it on any arm64 Linux.
@@ -322,11 +324,20 @@ Name=Hello Zero
 Exec=/usr/share/APPLaunch/bin/hello-zero
 Icon=share/images/hello-zero.png
 X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=
 ```
 
-`X-Gh0st-SDK=1` says the app is built on SDK v1 (`sdk.md`, Versions).
+`X-Gh0st-Screen=any` and `X-Gh0st-Permissions` are as in `sdk.md`,
+Install it. `X-Gh0st-SDK=1` says the app is built on SDK v1 (`sdk.md`, Versions).
 Stock firmware hides an entry without `Icon`. The control file says
 `Architecture: arm64` and `Depends: libc6, libgcc-s1, libstdc++6`.
+
+The library carries the SDK's fonts, icons and code, so the `.deb` ships
+their licences: the kit's `NOTICES.txt`, as
+`/usr/share/doc/<package>/gh0st-app-NOTICES.txt`. The starter's
+`build-deb.sh` installs it. Any licence suits the app itself, closed
+source included (`sdk.md`, Licences).
 
 ## What the C ABI covers
 

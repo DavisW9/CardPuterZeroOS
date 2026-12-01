@@ -8,8 +8,10 @@ use it.
 - `SKILL.md`: the rules, the steps and a checklist. Start here.
 - `reference/`: the details. What the launcher gives an app, the Gh0st
   shell link, packaging, and two real apps reviewed.
-- `starter/`: a small working app in Python and in C++ on SDK v1, one in
-  Python that draws itself, and the scripts that build their `.deb`s.
+- `starter/`: a small working app on SDK v1 in Python, C++ and Rust, one
+  in Python that draws itself, and the scripts that build their `.deb`s.
+  Start from `starter/python`, not the plain one, unless you must draw
+  every pixel yourself.
 
 ## Use it with an AI agent
 

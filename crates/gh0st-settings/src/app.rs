@@ -1122,10 +1122,10 @@ impl Settings {
                 }
             }
             Command::ResetDefault(i) => {
-                if let Some(c) = gh0st_core::handlers::CATEGORIES.get(i) {
-                    if let Err(e) = c.reset(&gh0st_core::handlers::list_path()) {
-                        cx.toast_tone(Tone::Critical, &e.to_string());
-                    }
+                if let Some(c) = gh0st_core::handlers::CATEGORIES.get(i)
+                    && let Err(e) = c.reset(&gh0st_core::handlers::list_path())
+                {
+                    cx.toast_tone(Tone::Critical, &e.to_string());
                 }
             }
             Command::SetPicture(name) => {
@@ -1205,11 +1205,11 @@ impl Settings {
                 }
             }
             Command::ConnForget => {
-                if let Some(c) = self.open_conn() {
-                    if self.pressed_again(&Act::Run(Command::ConnForget)) {
-                        let argv = ["nmcli", "connection", "delete", "id", &c.name];
-                        self.run(cx, NetJob::ConnDelete(c.name.clone()), &argv);
-                    }
+                if let Some(c) = self.open_conn()
+                    && self.pressed_again(&Act::Run(Command::ConnForget))
+                {
+                    let argv = ["nmcli", "connection", "delete", "id", &c.name];
+                    self.run(cx, NetJob::ConnDelete(c.name.clone()), &argv);
                 }
             }
             Command::SetZone(zone) => {
@@ -2704,10 +2704,10 @@ impl Page for Settings {
                     ("Signal", format!("{} of 4 bars", n.bars)),
                     ("Saved", yes(n.known)),
                 ];
-                if n.active {
-                    if let Some(ip) = s.ifaces.iter().find(|i| i.kind == "wifi") {
-                        v.insert(0, ("Address", ip.ipv4.clone()));
-                    }
+                if n.active
+                    && let Some(ip) = s.ifaces.iter().find(|i| i.kind == "wifi")
+                {
+                    v.insert(0, ("Address", ip.ipv4.clone()));
                 }
                 v
             }
@@ -2835,10 +2835,11 @@ impl Page for Settings {
         let Some((d, ask)) = self.dialog.take() else {
             return;
         };
-        if matches!(ask, Ask::BtConfirm | Ask::BtPasskey) && !matches!(answer, Answer::Yes(_)) {
-            if let Some(b) = self.bt.as_mut() {
-                b.answer(false);
-            }
+        if matches!(ask, Ask::BtConfirm | Ask::BtPasskey)
+            && !matches!(answer, Answer::Yes(_))
+            && let Some(b) = self.bt.as_mut()
+        {
+            b.answer(false);
         }
         if let Answer::Yes(text) = answer {
             self.answering = Some(d);
@@ -3221,12 +3222,11 @@ fn about() -> Vec<(String, String)> {
     }
     // With /home on its own partition, the system's space is apart from it.
     let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
-    if let (Some(r), Some(h)) = (dev(root), dev(&home)) {
-        if r != h {
-            if let Some(space) = system::storage(root) {
-                out.push(("System".into(), used(space)));
-            }
-        }
+    if let (Some(r), Some(h)) = (dev(root), dev(&home))
+        && r != h
+        && let Some(space) = system::storage(root)
+    {
+        out.push(("System".into(), used(space)));
     }
     if let Some(b) = system::battery() {
         let charging = if b.charging { ", charging" } else { "" };

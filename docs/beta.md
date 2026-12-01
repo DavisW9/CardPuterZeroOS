@@ -80,7 +80,7 @@ Every app runs in a sandbox of its own: it can't read your SSH keys or your
 passwords, change what your terminal runs, or see other apps. Each keeps
 its network, camera and microphone until you turn one off in Settings >
 Apps > the app. Settings, the terminal, Files, Text and the other system
-apps run outside, as do apps that ask for root.
+apps run outside. No app gets root: one that asks for it fails.
 
 ## Updates
 
@@ -121,6 +121,6 @@ Open an issue on GitHub and include:
   play.
 - With its microphone turned off, Recorder never opens: it waits for a
   microphone. Turn it back on in Settings > Apps.
-- An app that needs root as it runs, without saying so, fails in its
-  sandbox. If it closes at once, the screen points at Settings > Apps,
-  where Isolation turns off.
+- An app that needs root fails, in its sandbox or out. If it closes at
+  once, the screen points at Settings > Apps, where Isolation off gives
+  it your whole home, but still not root.

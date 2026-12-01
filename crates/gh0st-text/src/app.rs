@@ -2071,11 +2071,11 @@ impl Editor {
             self.seen = version;
             // What was found is of the text before.
             self.hit = None;
-            if self.finder.as_ref().is_some_and(|f| f.2 != version) {
-                if let Some((_, t, _)) = self.finder.take() {
-                    cx.cancel(t);
-                    cx.idle();
-                }
+            if self.finder.as_ref().is_some_and(|f| f.2 != version)
+                && let Some((_, t, _)) = self.finder.take()
+            {
+                cx.cancel(t);
+                cx.idle();
             }
             // An edit the index could not follow sends it back a way.
             if self.index.is_none() && !self.lines().exact {

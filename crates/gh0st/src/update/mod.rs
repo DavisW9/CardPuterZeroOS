@@ -863,10 +863,10 @@ fn apt_within(
             signalled = true;
         }
         let now = gh0st_core::rt::now_ms();
-        if exited.is_none() {
-            if let Ok(Some(s)) = child.try_wait() {
-                exited = Some((now, s.code()));
-            }
+        if exited.is_none()
+            && let Ok(Some(s)) = child.try_wait()
+        {
+            exited = Some((now, s.code()));
         }
         if exited.is_some_and(|(at, _)| now >= at + EXIT_GRACE_MS) {
             break;

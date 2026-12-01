@@ -189,4 +189,12 @@ device's apps.
 The Rust code is MIT, see [LICENSE](LICENSE). The panel driver is GPL-2.0,
 from M5Stack and Noralf Trønnes. Inter, JetBrains Mono and Terminus are under
 the SIL Open Font License, and the Lucide icons under ISC. The mark is the
-Tabler "components" icon, MIT.
+Tabler "components" icon, MIT. The terminal's icons are a subset of Symbols
+Nerd Font, MIT, whose icon sets keep their own licences: CC BY 4.0, MIT,
+Apache-2.0, OFL and the Unlicense
+([assets/fonts/nerd/README.md](assets/fonts/nerd/README.md)).
+
+An app built on the SDK may have any licence. It ships
+[crates/gh0st-app/NOTICES.txt](crates/gh0st-app/NOTICES.txt), the
+licences of what the SDK builds into it ([docs/sdk.md](docs/sdk.md),
+Licences).

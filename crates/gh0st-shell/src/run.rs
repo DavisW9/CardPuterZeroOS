@@ -909,12 +909,14 @@ impl Shell {
                 // An app's unlock stays current until its answer.
                 let current = (self.screen == Screen::Locked && self.lock.checking)
                     || self.remote_check.is_some();
-                if result == password::Check::Broken && current && !self.check_retried {
-                    if let Some(input) = self.check_input.take() {
-                        self.check_retried = true;
-                        self.run_check(input);
-                        return;
-                    }
+                if result == password::Check::Broken
+                    && current
+                    && !self.check_retried
+                    && let Some(input) = self.check_input.take()
+                {
+                    self.check_retried = true;
+                    self.run_check(input);
+                    return;
                 }
                 if let Some(mut input) = self.check_input.take() {
                     // Only a password the system agreed to opens the vault,
@@ -1561,10 +1563,10 @@ impl Shell {
             Screen::Switcher | Screen::Notices => self.prompt_from,
             _ => Screen::Home,
         };
-        if let Some(id) = self.prompt_app.take() {
-            if self.tasks.get(&id).is_some_and(|t| t.resumable()) {
-                self.pending = Some(Pending::Resume(id));
-            }
+        if let Some(id) = self.prompt_app.take()
+            && self.tasks.get(&id).is_some_and(|t| t.resumable())
+        {
+            self.pending = Some(Pending::Resume(id));
         }
         self.full_flush = true;
         self.dirty = true;
@@ -1920,10 +1922,10 @@ impl Shell {
     /// A decoded icon, reused until its file changes.
     fn picture(&mut self, path: &Path) -> Option<Rc<Picture>> {
         let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        if let Some((m, p)) = self.pictures.get(path) {
-            if *m == mtime {
-                return Some(p.clone());
-            }
+        if let Some((m, p)) = self.pictures.get(path)
+            && *m == mtime
+        {
+            return Some(p.clone());
         }
         let Ok(Icon::Picture(p)) = Icon::picture(path, &self.t) else {
             return None;
@@ -2942,11 +2944,11 @@ impl Shell {
         self.display.overlay_clear(gh0st_ui::fb::CURSOR_SLOT);
         power::bye(&mut self.canvas, &t, restart, self.ask_switch);
         self.display.flush_all(&self.canvas);
-        if let Some(bl) = &self.backlight {
-            if bl.get().is_none_or(|r| r <= 1) || self.dimmed.is_some() {
-                let raw = self.saved_raw.or(self.dimmed).unwrap_or(bl.max);
-                let _ = bl.set(raw);
-            }
+        if let Some(bl) = &self.backlight
+            && (bl.get().is_none_or(|r| r <= 1) || self.dimmed.is_some())
+        {
+            let raw = self.saved_raw.or(self.dimmed).unwrap_or(bl.max);
+            let _ = bl.set(raw);
         }
     }
 
@@ -3099,10 +3101,10 @@ impl Shell {
         // is not drawn meanwhile.
         self.screen = Screen::Locked;
         self.unlock();
-        if let Some(Pending::Resume(id)) = &self.pending {
-            if let Some(px) = self.tasks.get(id).and_then(|t| t.pixels.as_ref()) {
-                self.display.flush_all(px);
-            }
+        if let Some(Pending::Resume(id)) = &self.pending
+            && let Some(px) = self.tasks.get(id).and_then(|t| t.pixels.as_ref())
+        {
+            self.display.flush_all(px);
         }
     }
 
@@ -3370,10 +3372,10 @@ impl Shell {
                 if t.ours && m.first().map(String::as_str) == Some("unlock") {
                     if let Some(f) = m.get_mut(1) {
                         let field = std::mem::take(f);
-                        if let Some(pw) = link::secret_of(&field) {
-                            if let Some(mut old) = unlock.replace(pw) {
-                                password::wipe(&mut old);
-                            }
+                        if let Some(pw) = link::secret_of(&field)
+                            && let Some(mut old) = unlock.replace(pw)
+                        {
+                            password::wipe(&mut old);
                         }
                         field.into_bytes().fill(0);
                     }
@@ -4124,13 +4126,13 @@ impl Shell {
         }
         // A key ends the slide at once. Under an app the app is not back
         // yet, so the key goes nowhere.
-        if k.state == State::Press {
-            if let Some(s) = self.lock_slide.take() {
-                self.dirty = true;
-                if s.app.is_some() {
-                    self.swallow_release = Some(k.code);
-                    return;
-                }
+        if k.state == State::Press
+            && let Some(s) = self.lock_slide.take()
+        {
+            self.dirty = true;
+            if s.app.is_some() {
+                self.swallow_release = Some(k.code);
+                return;
             }
         }
         // A held key is input too: dark waits until it comes up.
@@ -4572,11 +4574,11 @@ impl Shell {
             return;
         }
         // The menu's Pin acts on what is selected: the click picks it.
-        if let Some(i) = self.home.item_at(x, y) {
-            if self.home.index() != i {
-                self.home.select(i);
-                self.sound(Sound::Move);
-            }
+        if let Some(i) = self.home.item_at(x, y)
+            && self.home.index() != i
+        {
+            self.home.select(i);
+            self.sound(Sound::Move);
         }
         self.home_menu = Some(0);
         if self.debug {
@@ -4723,11 +4725,11 @@ impl Shell {
         if y < self.t.m.bar_h {
             return self.bar_spot(x, y).map_or(Press::Nothing, Press::Bar);
         }
-        if self.chips_are_keys() {
-            if let Some(code) = mouse::chip_key(&self.t, x, y) {
-                self.pointer_key(code, 1, now);
-                return Press::Key(code);
-            }
+        if self.chips_are_keys()
+            && let Some(code) = mouse::chip_key(&self.t, x, y)
+        {
+            self.pointer_key(code, 1, now);
+            return Press::Key(code);
         }
         // The search bar's "Esc cancel" is the way out for a mouse with no
         // middle button, and for a finger.
@@ -6102,10 +6104,11 @@ impl Shell {
             }
             _ => self.home.draw(&mut self.canvas, &t, &status, now),
         }
-        if self.screen == Screen::Home && self.power.is_none() {
-            if let Some(sel) = self.home_menu {
-                self.draw_menu(sel);
-            }
+        if self.screen == Screen::Home
+            && self.power.is_none()
+            && let Some(sel) = self.home_menu
+        {
+            self.draw_menu(sel);
         }
         drop(dock);
         drop(cards);
@@ -6396,15 +6399,15 @@ type SizedDisplay = (Box<dyn Display>, (i32, i32));
 fn open_panel() -> Result<SizedDisplay, String> {
     let fb_path = fb::find();
     let fbdev = fb_path.to_string_lossy().into_owned();
-    if std::env::var_os("GH0ST_DRM").is_some() {
-        if let Some(card) = drm::find() {
-            match drm::Drm::open(&card, fbdev.clone()) {
-                Ok(d) => {
-                    let size = d.size();
-                    return Ok((Box::new(d), size));
-                }
-                Err(e) => eprintln!("gh0st: DRM {}: {e}; using fbdev", card.display()),
+    if std::env::var_os("GH0ST_DRM").is_some()
+        && let Some(card) = drm::find()
+    {
+        match drm::Drm::open(&card, fbdev.clone()) {
+            Ok(d) => {
+                let size = d.size();
+                return Ok((Box::new(d), size));
             }
+            Err(e) => eprintln!("gh0st: DRM {}: {e}; using fbdev", card.display()),
         }
     }
     let mut fb = Framebuffer::open(&fb_path).map_err(|e| format!("{}: {e}", fb_path.display()))?;

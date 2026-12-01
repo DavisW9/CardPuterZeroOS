@@ -131,7 +131,8 @@ impl Driver {
 
     /// Presses keys, one script line each: `down`, `enter`, `esc`, `6`,
     /// `fn+z`, `type hello`, and points as the shell would: `move 10 20`,
-    /// `click 10 20`. The format is `gh0st_core::script`'s.
+    /// `click 10 20`. The format is the one `--sim` reads (`docs/sdk.md`,
+    /// Tests).
     pub fn keys(&mut self, script: &str) -> &mut Driver {
         for step in Script::from_text(script).drain_all() {
             match step {
@@ -224,7 +225,7 @@ impl Driver {
 
     /// Lets `ms` pass with no key and counts the times the loop would wake.
     /// An idle page wakes for the clock's minute and for nothing else
-    /// (CLAUDE.md, Performance first).
+    /// (`docs/sdk.md`, Rules).
     pub fn idle_wakes(&mut self, ms: u64) -> u32 {
         let end = self.now + ms;
         let mut wakes = 0;
@@ -322,7 +323,6 @@ impl Driver {
         self
     }
 
-    /// Memory is short (see [`Page::low_memory`]).
     /// The test's own home folder: where its recent list is kept.
     pub fn home(&self) -> &std::path::Path {
         &self.rt.s.home
@@ -363,6 +363,7 @@ impl Driver {
         self
     }
 
+    /// Memory is short (see [`Page::low_memory`]).
     pub fn low_memory(&mut self, level: u8) -> &mut Driver {
         self.rt.low_memory(level, self.now);
         self
@@ -435,28 +436,36 @@ impl Driver {
         self
     }
 
-    /// The app asked the shell to keep the screen on.
-    /// What the app's `inuse` says now.
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// How many times the page asked the device to lock.
     pub fn lock_asks(&self) -> u32 {
         self.rt.lock_asks
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// How many times the page asked the device to unlock.
     pub fn unlock_asks(&self) -> u32 {
         self.rt.unlock_asks
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
     /// The shell refusing an unlock, `wait_ms` before the next try counts.
     pub fn unlock_refused(&mut self, wait_ms: u64) -> &mut Driver {
         self.rt.unlock_refused(wait_ms, self.now);
         self
     }
 
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// What the app's `inuse` says now.
     pub fn in_use(&self) -> bool {
         self.rt.in_use
     }
 
+    /// The app asked the shell to keep the screen on.
     pub fn awake(&self) -> bool {
         self.rt.awake
     }

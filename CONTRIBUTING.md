@@ -58,6 +58,11 @@ Comments say why, not what.
 Open an issue with the Build from Settings > About.
 [docs/beta.md](docs/beta.md#report-a-bug) says what else helps.
 
+A bug in the SDK, in an app of your own, goes in the **SDK bug** form
+(`.github/ISSUE_TEMPLATE/sdk-bug.yml`). It asks for the language, the
+SDK commit or kit, and the smallest page that shows it, and labels the
+issue `sdk`.
+
 ## License
 
 What you send is MIT, like the rest of the Rust code.

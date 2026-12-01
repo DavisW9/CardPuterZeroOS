@@ -195,10 +195,10 @@ impl Pump {
             return;
         };
         let ask = askpass::classify(&prompt, &server, asked > 0, self.key.as_deref());
-        if matches!(ask, Ask::Password { .. }) {
-            if let Some(c) = self.current.as_mut() {
-                c.2 += 1;
-            }
+        if matches!(ask, Ask::Password { .. })
+            && let Some(c) = self.current.as_mut()
+        {
+            c.2 += 1;
         }
         self.send(&Event::Ask { id, ask });
         self.asks.push((id, stream));
