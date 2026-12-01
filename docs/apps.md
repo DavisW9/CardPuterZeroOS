@@ -22,6 +22,12 @@ launcher ships.
 - `X-Gh0st-Permissions` names what the app needs from its sandbox. A
   request only: the shell asks the user about what is off by default
   before the first open (`isolation.md`, What an app asks for).
+- `X-Gh0st-SDK=1` says the app was built on SDK v1, digits only. The
+  shell speaks to it as that SDK expects, and an app on a major newer
+  than the shell knows doesn't open: the shell says it needs a newer
+  Gh0st OS. An SDK app also says it in its `hello` (Shell link), which
+  wins; this key lets any app say it, and gets the first `hello` right.
+  Without either, the app is on this raw contract.
 - `X-Gh0st-Screen=any` says the app lays out on a screen of any size, as SDK
   apps do. On the TV its window gets a screen of its own size at the
   user's scale, and `GH0ST_KEYS=apart` says no keys sit under it. Without
@@ -183,6 +189,12 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
   `close-hint`, which a shell from before ignores, and `keys`: an app
   whose `hello` lacks it reads the keyboard as before, and a shell from
   before never offers it.
+- **An SDK major** goes in the app's `hello` as `sdk=1`, after the
+  version. The shell then speaks to the app as that SDK expects: one
+  table in `gh0st-core` (`link::for_sdk`) maps each major to the link
+  version and the words its `hello` offers. Major 1 gets all of
+  version 5, as an app with no major does. A shell from before ignores
+  the word.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -190,7 +202,7 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `5` [`keys`] | The app speaks the link, at that version. Without it the shell treats the app as stock. `keys`: it reads no keyboard and takes the shell's `key` messages, if the shell offered them |
+| `hello` `5` [`keys`] [`sdk=1`] | The app speaks the link, at that version. Without it the shell treats the app as stock. `keys`: it reads no keyboard and takes the shell's `key` messages, if the shell offered them. `sdk=1`: it was built on SDK v1 |
 | `bar` `1` icon title context status tone tabs front [back] | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. `back` is `1` on a page with a step to go back: the bar then leads with a back arrow in the icon's place, and a press on it or on the title comes as `pointer back`. Left out, it is `0`. The shell lays the bar over rows 0 to 17 while the app is in front |
 | `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
@@ -212,7 +224,7 @@ Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `5` [`bar`] [`pointer`] [`home`] [`keys`] | The protocol version, sent first. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home`. `keys`: the shell types into the app, if its `hello` says `keys` too |
+| `hello` `5` [`bar`] [`pointer`] [`home`] [`keys`] | The protocol version, sent first, as the app starts: for an app's `X-Gh0st-SDK` major, what that SDK speaks. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home`. `keys`: the shell types into the app, if its `hello` says `keys` too |
 | `key` code value | A key of the device's keyboard, as evdev gives it: 1 down, 0 up, 2 a repeat. Only to an app that answered `keys`, while it is in front |
 | `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down), `cancel`, `menu` (the right button: the page's menu, on what is under it) or `back` (the middle or a side button: tap Esc). A press from a touchscreen ends in `touch`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |

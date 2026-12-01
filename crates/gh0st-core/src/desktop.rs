@@ -38,6 +38,10 @@ pub struct DesktopEntry {
     /// SDK apps do. On the TV its window gets a screen of the window's own
     /// size at the user's scale; any other app gets the panel's 320x170.
     pub any_screen: bool,
+    /// `X-Gh0st-SDK`: the SDK major the app was built on, so a shell
+    /// that knows it speaks to the app as that SDK does. None: the raw
+    /// contract, or an SDK app that says it only in its `hello`.
+    pub sdk: Option<u32>,
     /// `X-Gh0st-Permissions`: what the app says it needs, from
     /// `PERMISSIONS`. A request, never a grant: what it asks for that is
     /// off by default, the shell asks the user before its first run.
@@ -100,6 +104,14 @@ fn truthy(v: &str) -> bool {
     matches!(v, "true" | "True" | "1")
 }
 
+/// Digits only, as `1`: no sign, no space, no `v`.
+fn sdk_major(v: &str) -> Option<u32> {
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    v.parse().ok()
+}
+
 fn has_control(s: &str) -> bool {
     s.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
@@ -146,6 +158,7 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
             "X-Gh0st-Sandbox" => e.no_sandbox = !truthy(&v),
             "X-Gh0st-Screen" => e.any_screen = v == "any",
             "X-Gh0st-Closable" => e.no_esc_close = !truthy(&v),
+            "X-Gh0st-SDK" => e.sdk = sdk_major(&v),
             "MimeType" => {
                 e.mime_types = v
                     .split(';')
@@ -425,6 +438,28 @@ mod tests {
                 .unwrap()
                 .no_esc_close
         );
+    }
+
+    #[test]
+    fn the_sdk_major_is_digits_only() {
+        let sdk = |v: &str| {
+            parse(&format!(
+                "[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-SDK={v}\n"
+            ))
+            .unwrap()
+            .sdk
+        };
+        assert_eq!(sdk("1"), Some(1));
+        assert_eq!(
+            sdk(" 2 "),
+            Some(2),
+            "spaces round the value go, as for any key"
+        );
+        for bad in ["", "v1", "1.0", "-1", "+1", "1 2", "99999999999"] {
+            assert_eq!(sdk(bad), None, "{bad:?}");
+        }
+        let none = parse("[Desktop Entry]\nName=A\nExec=/bin/a\n").unwrap();
+        assert_eq!(none.sdk, None);
     }
 
     #[test]

@@ -2707,12 +2707,12 @@ impl Shell {
                     // keeping it up means repainting. The apps draw their own.
                     self.spare = Some(o.hide(self.display.as_mut()));
                     self.bar_refused = true;
-                    let m = self.hello();
-                    let m: Vec<&str> = m.iter().map(String::as_str).collect();
-                    for t in self.tasks.iter_mut() {
+                    let hellos: Vec<Vec<String>> =
+                        self.tasks.iter().map(|t| self.hello(t.speaks())).collect();
+                    for (t, m) in self.tasks.iter_mut().zip(hellos) {
                         t.bar = None;
                         if let Some(l) = &t.link {
-                            l.send(&m);
+                            l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
                         }
                     }
                     return;
@@ -2723,19 +2723,24 @@ impl Shell {
         self.app_bar_key = Some(key);
     }
 
-    /// The shell's `hello`: the bar only where the driver holds it, so
-    /// elsewhere the app draws its own and nothing repaints; the pointer
-    /// where the shell reads one; and that it takes `home`.
-    fn hello(&self) -> Vec<String> {
-        let mut m = vec!["hello".to_string(), link::VERSION.to_string()];
-        if self.display.holds_overlays() && !self.bar_refused {
+    /// The shell's `hello` to an app that speaks `s`: the bar only where
+    /// the driver holds it, so elsewhere the app draws its own and nothing
+    /// repaints; the pointer where the shell reads one; and that it takes
+    /// `home`.
+    fn hello(&self, s: link::Speak) -> Vec<String> {
+        let mut m = vec!["hello".to_string(), s.link.to_string()];
+        if s.bar && self.display.holds_overlays() && !self.bar_refused {
             m.push(link::OFFERS_BAR.into());
         }
-        if self.mouse_ok {
+        if s.pointer && self.mouse_ok {
             m.push(link::OFFERS_POINTER.into());
         }
-        m.push(link::OFFERS_HOME.into());
-        m.push(link::OFFERS_KEYS.into());
+        if s.home {
+            m.push(link::OFFERS_HOME.into());
+        }
+        if s.keys {
+            m.push(link::OFFERS_KEYS.into());
+        }
         m
     }
 
@@ -3377,13 +3382,18 @@ impl Shell {
                 match m.first().map(String::as_str) {
                     Some("hello") => {
                         t.linked = true;
-                        t.link_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
-                        t.takes_keys =
-                            t.link_v >= 5 && m.iter().skip(2).any(|w| w == link::OFFERS_KEYS);
+                        // Its word wins over its `.desktop` file's.
+                        t.sdk = link::sdk_of(&m).or(t.sdk);
+                        let s = t.speaks();
+                        let v: u32 = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+                        t.link_v = v.min(s.link);
+                        t.takes_keys = s.keys
+                            && t.link_v >= 5
+                            && m.iter().skip(2).any(|w| w == link::OFFERS_KEYS);
                         regrab = true;
                     }
                     Some("toast") => toasts.extend(m.get(1).cloned()),
-                    Some("bar") => t.bar = link::Bar::parse(&m).flatten(),
+                    Some("bar") if t.speaks().bar => t.bar = link::Bar::parse(&m).flatten(),
                     // Only the app in front may bring another up.
                     Some("open") if front => open = m.get(1).cloned(),
                     Some("sound") if front => {
@@ -4365,7 +4375,7 @@ impl Shell {
     }
 
     fn hears_pointer(&self, t: &Task) -> bool {
-        self.mouse_ok && t.linked && t.link_v >= 5 && t.link.is_some()
+        self.mouse_ok && t.speaks().pointer && t.linked && t.link_v >= 5 && t.link.is_some()
     }
 
     /// Moves slot 2 when a move is due, or takes it off.
@@ -5336,6 +5346,19 @@ impl Shell {
     /// Starts `app` in front. The shell lets go of the panel and keyboard
     /// until the app is paused or gone.
     fn launch(&mut self, app: &App, files: &[PathBuf]) {
+        // Built on an SDK newer than this shell: it would expect a link
+        // this shell can't speak.
+        let Some(speaks) = link::for_sdk(app.entry.sdk) else {
+            eprintln!(
+                "gh0st shell: {} needs SDK v{}, this shell knows up to v{}",
+                app.entry.name,
+                app.entry.sdk.unwrap_or_default(),
+                link::SDK
+            );
+            self.sound(Sound::Error);
+            self.toast(format!("{} needs a newer Gh0st OS", app.entry.name));
+            return;
+        };
         self.power = None;
         self.esc_hold.cancel();
         self.tab_down = None;
@@ -5471,7 +5494,7 @@ impl Shell {
         // The app holds its own copy now.
         drop(app_end);
         if let Some(l) = &link {
-            let m = self.hello();
+            let m = self.hello(speaks);
             l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         }
         let pgid = match spawned {
@@ -5507,6 +5530,7 @@ impl Shell {
             link,
             linked: false,
             link_v: 0,
+            sdk: app.entry.sdk,
             background: app.entry.background,
             quiet: false,
             told_pause: false,

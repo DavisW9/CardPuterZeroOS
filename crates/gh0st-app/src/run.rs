@@ -124,8 +124,8 @@ fn main_loop(
     // Under --sim too when a test hands one over.
     rt_.link = Link::from_env();
     if let Some(l) = &rt_.link {
-        let v = gh0st_core::link::VERSION.to_string();
-        l.send(&["hello", &v, gh0st_core::link::OFFERS_KEYS]);
+        let m = hello();
+        l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         // The shell says hello first, as it starts the app: know its
         // version before a page can ask it for anything.
         if let Some(m) = l.wait_msg("hello", 0) {
@@ -378,6 +378,17 @@ fn main_loop(
     Ok(())
 }
 
+/// The app's `hello`: the link it speaks, that it takes keys from the
+/// shell, and its SDK major, so a later shell speaks to it as SDK v1 does.
+fn hello() -> Vec<String> {
+    vec![
+        "hello".into(),
+        gh0st_core::link::VERSION.to_string(),
+        gh0st_core::link::OFFERS_KEYS.into(),
+        gh0st_core::link::sdk_word(crate::SDK),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +416,12 @@ mod tests {
             parse(&["--x", "--", "-odd name"]).1,
             [PathBuf::from("-odd name")]
         );
+    }
+
+    #[test]
+    fn the_hello_names_sdk_v1() {
+        let m = hello();
+        assert_eq!(m, ["hello", "5", "keys", "sdk=1"]);
+        assert_eq!(gh0st_core::link::sdk_of(&m), Some(crate::SDK));
     }
 }

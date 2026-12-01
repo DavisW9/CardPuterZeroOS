@@ -106,6 +106,7 @@ app in front.
 - **`pointer`**: where the shell reads a mouse, it sends
   `pointer kind x y` for clicks on your screen.
 
-The Rust SDK
-([docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md))
-does all of this for you.
+The Rust SDK, SDK v1
+([docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md)),
+does all of this for you. Its `hello` adds `sdk=1`, so a later Gh0st OS
+keeps speaking to it as SDK v1 expects.

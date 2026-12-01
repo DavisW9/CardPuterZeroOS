@@ -27,6 +27,7 @@ Put it in `/usr/share/APPLaunch/applications/<name>.desktop`. Only the
 | `X-Gh0st-Permissions` | What the app needs: `network`, `camera`, `mic`, `keyboard`, `;` between them. A request, not a grant |
 | `X-Gh0st-Background` | `true`: may keep running behind other apps by default. Only for an app on the shell link (`link.md`) |
 | `X-Gh0st-Screen` | `any`: the app lays out on any screen size. On a TV it then gets a screen the size of its window |
+| `X-Gh0st-SDK` | The SDK major the app is built on, digits only: `1` for SDK v1. A Gh0st OS too old for it says so and doesn't open the app. Leave it out for an app on this contract alone |
 
 `X-Gh0st-Sandbox` and `X-Gh0st-Closable` work only for the OS's own apps.
 

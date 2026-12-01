@@ -6,7 +6,7 @@ use crate::home::Icon;
 use crate::switcher::{self, Card};
 use gh0st_core::child;
 use gh0st_core::esc::KILL_GRACE_MS;
-use gh0st_core::link::Link;
+use gh0st_core::link::{self, Link};
 use gh0st_core::usage::AppUsage;
 use gh0st_ui::Canvas;
 
@@ -51,8 +51,12 @@ pub struct Task {
     pub link: Option<Link>,
     /// The app answered `hello`: it speaks the link.
     pub linked: bool,
-    /// The link version its `hello` gave. Version 2 takes files.
+    /// The link version its `hello` gave, no newer than its SDK speaks.
+    /// Version 2 takes files.
     pub link_v: u32,
+    /// The SDK major it was built on: its `hello`'s word, else
+    /// `X-Gh0st-SDK`. None for an app on the raw contract.
+    pub sdk: Option<u32>,
     /// `X-Gh0st-Background` in its `.desktop` file.
     pub background: bool,
     /// Running behind and told to `pause`: it draws nothing and reads no
@@ -100,6 +104,13 @@ pub struct Task {
 }
 
 impl Task {
+    /// What the shell speaks to it, by its SDK major. A major newer than
+    /// this shell's, said only in its `hello` once it runs, gets the
+    /// newest the shell knows.
+    pub fn speaks(&self) -> link::Speak {
+        link::for_sdk(self.sdk).unwrap_or(link::NEWEST)
+    }
+
     /// Lets its cgroup run again, if paused in it.
     pub fn thaw(&self) {
         if let Some(cg) = &self.cgroup {
@@ -333,6 +344,7 @@ mod tests {
             link: None,
             linked: false,
             link_v: 0,
+            sdk: None,
             background: false,
             quiet: false,
             told_pause: false,

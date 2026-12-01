@@ -34,6 +34,62 @@ pub const OFFERS_HOME: &str = "home";
 /// while the app is in front, so no other program reads what is typed.
 pub const OFFERS_KEYS: &str = "keys";
 
+/// The newest SDK major this shell knows. An app whose `.desktop` file
+/// says a newer one (`X-Gh0st-SDK`) needs a newer Gh0st OS, and doesn't
+/// open.
+pub const SDK: u32 = 1;
+
+/// The word an SDK app adds to its `hello`: `sdk=1` for SDK v1. A shell
+/// from before it ignores it, as every peer ignores words it doesn't know.
+pub fn sdk_word(major: u32) -> String {
+    format!("sdk={major}")
+}
+
+/// The SDK major an app's `hello` names, digits only.
+pub fn sdk_of(hello: &[String]) -> Option<u32> {
+    hello.iter().skip(2).find_map(|w| {
+        let v = w.strip_prefix("sdk=")?;
+        if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse().ok()
+    })
+}
+
+/// What the shell speaks to one app: the newest link version it uses with
+/// it, and what its `hello` offers. Each word goes out only where the
+/// shell can do it too: the bar where the driver holds overlays, the
+/// pointer where there is a mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Speak {
+    pub link: u32,
+    pub bar: bool,
+    pub pointer: bool,
+    pub home: bool,
+    pub keys: bool,
+}
+
+/// What the shell speaks to an app built on SDK `major`, the one place
+/// that maps the two, so an OS after SDK v2 can keep talking to a v1 app
+/// as v1 expects. None for a major this shell doesn't know yet: the app
+/// needs a newer Gh0st OS. No major is an app on the raw contract, which
+/// gets all of the newest link and picks from it by its own `hello`.
+pub fn for_sdk(major: Option<u32>) -> Option<Speak> {
+    match major {
+        None | Some(0 | 1) => Some(NEWEST),
+        Some(_) => None,
+    }
+}
+
+/// All of the newest link: what SDK v1 and the raw contract get.
+pub const NEWEST: Speak = Speak {
+    link: VERSION,
+    bar: true,
+    pointer: true,
+    home: true,
+    keys: true,
+};
+
 /// `key <code> <value>`: a key of the device's keyboard, as evdev gives it:
 /// 1 down, 0 up, 2 a repeat.
 pub fn key_message(code: u16, value: i32) -> [String; 3] {
@@ -422,6 +478,42 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_hello_names_its_sdk_after_the_version() {
+        assert_eq!(
+            sdk_of(&words(&["hello", "5", "keys", &sdk_word(1)])),
+            Some(1)
+        );
+        assert_eq!(sdk_of(&words(&["hello", "5", "sdk=2", "keys"])), Some(2));
+        assert_eq!(sdk_of(&words(&["hello", "5", "keys"])), None);
+        // The version is never the major, and a word that isn't digits is
+        // none.
+        assert_eq!(sdk_of(&words(&["hello", "sdk=1"])), None);
+        for bad in ["sdk=", "sdk=v1", "sdk=1.0", "sdk=-1", "sdk"] {
+            assert_eq!(sdk_of(&words(&["hello", "5", bad])), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn sdk_v1_and_the_raw_contract_get_link_5_and_a_newer_major_none() {
+        let full = Speak {
+            link: 5,
+            bar: true,
+            pointer: true,
+            home: true,
+            keys: true,
+        };
+        assert_eq!(for_sdk(None), Some(full));
+        assert_eq!(for_sdk(Some(1)), Some(full));
+        assert_eq!(for_sdk(Some(SDK)), Some(full));
+        assert_eq!(for_sdk(Some(SDK + 1)), None);
+        assert_eq!(for_sdk(Some(u32::MAX)), None);
+    }
 
     #[test]
     fn a_key_survives_the_trip_and_nothing_else_reads_as_one() {
