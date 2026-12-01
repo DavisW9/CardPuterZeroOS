@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the SDK v1 kit for C, C++ and Python apps on the device: the
-# library for arm64 glibc (Debian trixie), the headers, a pkg-config file
-# and the Python package, packed as gh0st-app-sdk-1-arm64.tar.gz in OUT.
+# library for arm64 glibc (Debian trixie), the headers, a pkg-config file,
+# the Python package and NOTICES.txt, packed as gh0st-app-sdk-1-arm64.tar.gz
+# in OUT.
 #
 #   crates/gh0st-app-c/kit.sh OUT
 #
@@ -46,6 +47,8 @@ esac
 cp -R "$crate/python/gh0st_app" "$kit/python/"
 find "$kit/python" -name __pycache__ -prune -exec rm -rf {} +
 cp -R "$crate/examples" "$kit/examples"
+# The licences of what the library carries, for an app's .deb.
+cp "$crate/../gh0st-app/NOTICES.txt" "$kit/NOTICES.txt"
 # Static by default: an app then carries the SDK and runs on stock
 # firmware too, where no package of ours is.
 cat > "$kit/lib/pkgconfig/gh0st_app.pc" <<PC
