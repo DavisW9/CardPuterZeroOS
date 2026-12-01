@@ -1820,9 +1820,11 @@ cancel            the mouse is pulled out with its button down
 ```
 
 Alone on a line, `down` and `up` are the arrows, as `fn+x` and `fn+f`
-are. The named keys are `enter`, `esc`, `tab`, `backspace`, `space`,
-`up`, `down`, `left`, `right`, `fn`, `home`, `shift`, `ctrl`, `alt`,
-`volup`, `voldown` and `mute`; a letter, digit or symbol is itself.
+are. The named keys are `enter`, `esc`, `tab`, `backspace`, `delete`,
+`space`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`, `home`,
+`fn`, `shift`, `ctrl`, `alt`, `volup`, `voldown`, `mute`, `brightup`,
+`brightdown`, `print`, `help`, `minus` and `equal`; any other letter,
+digit or symbol is itself.
 
 What a test reads and does with the `Driver`:
 

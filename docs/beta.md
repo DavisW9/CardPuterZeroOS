@@ -121,6 +121,6 @@ Open an issue on GitHub and include:
   play.
 - With its microphone turned off, Recorder never opens: it waits for a
   microphone. Turn it back on in Settings > Apps.
-- An app that needs root as it runs, without saying so, fails in its
-  sandbox. If it closes at once, the screen points at Settings > Apps,
-  where Isolation turns off.
+- An app that needs root fails, in its sandbox or out. If it closes at
+  once, the screen points at Settings > Apps, where Isolation off gives
+  it your whole home, but still not root.

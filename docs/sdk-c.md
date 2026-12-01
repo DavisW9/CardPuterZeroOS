@@ -324,9 +324,12 @@ Name=Hello Zero
 Exec=/usr/share/APPLaunch/bin/hello-zero
 Icon=share/images/hello-zero.png
 X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=
 ```
 
-`X-Gh0st-SDK=1` says the app is built on SDK v1 (`sdk.md`, Versions).
+`X-Gh0st-Screen=any` and `X-Gh0st-Permissions` are as in `sdk.md`,
+Install it. `X-Gh0st-SDK=1` says the app is built on SDK v1 (`sdk.md`, Versions).
 Stock firmware hides an entry without `Icon`. The control file says
 `Architecture: arm64` and `Depends: libc6, libgcc-s1, libstdc++6`.
 
