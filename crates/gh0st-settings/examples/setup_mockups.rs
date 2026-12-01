@@ -5,7 +5,6 @@
 //!
 //!     cargo run -p gh0st-settings --example setup_mockups
 
-use gh0st_app::Page;
 use gh0st_app::gfx::font::Font;
 use gh0st_app::gfx::snapshot::write_png;
 use gh0st_app::gfx::theme::{self, Theme};
@@ -14,6 +13,7 @@ use gh0st_app::gfx::widgets::{
 };
 use gh0st_app::gfx::{Canvas, Rect};
 use gh0st_app::testing::{self, Driver};
+use gh0st_app::{Options, Page, Steps};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
 use gh0st_settings::model::{self, Dialog, PageId, Place};
@@ -31,13 +31,14 @@ fn setup(n: usize) -> String {
 
 // ---------------------------------------------------------------- bars
 
-/// The top bar: the step's name, then its count in its part. No network
-/// until the user joins one.
-fn top(c: &mut Canvas, t: &Theme, icon: &str, title: &str, context: &str, net: Net) {
+/// The top bar: the back arrow every step past the first leads with, the
+/// step's name, then its count in its part. No network until the user
+/// joins one.
+fn top(c: &mut Canvas, t: &Theme, title: &str, context: &str, net: Net) {
     let s = Status {
         dock: &[],
         front: None,
-        icon,
+        icon: widgets::BACK_ICON,
         title,
         context,
         tabs: &[],
@@ -208,8 +209,16 @@ fn secret<'a>(label: &'a str, text: &'a str, error: Option<&'a str>) -> Field<'a
 // The notice, the welcome and the training are the real pages, drawn by
 // the SDK as on the device: they can't drift from the code.
 
-fn real(page: impl Page + 'static, keys: &str, hold_ms: u64, t: &Theme) -> Canvas {
-    let mut d = Driver::new(page);
+/// `first`: the step setup opens on. The rest stand over a step before
+/// them, so their bar leads with the back arrow. As setup, it can't close.
+fn real(page: impl Page + 'static, first: bool, keys: &str, hold_ms: u64, t: &Theme) -> Canvas {
+    let mut page = Some(page);
+    let mut steps = Steps::new("");
+    if !first {
+        steps = steps.step(|_| tour::Notice);
+    }
+    let steps = steps.optional(move |_| page.take()).from(!first as usize);
+    let mut d = Driver::with(steps, Options { closable: false });
     d.palette(t.c.name);
     if !keys.is_empty() {
         d.keys(keys);
@@ -226,7 +235,7 @@ fn answers() -> setup::Shared {
 
 fn lesson(n: usize, keys: &str, t: &Theme) -> Canvas {
     let label = format!("Training {} of {}", n + 1, tour::LESSONS);
-    real(tour::Lesson::new(n, &label, answers()), keys, 0, t)
+    real(tour::Lesson::new(n, &label, answers()), false, keys, 0, t)
 }
 
 // Settings' own pages, which setup reuses.
@@ -267,7 +276,7 @@ fn settings_page(c: &mut Canvas, t: &Theme, id: PageId, selected: usize) {
 
 fn country(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "globe", "Country", &setup(1), Net::None);
+    top(&mut c, t, "Country", &setup(1), Net::None);
     let st = State {
         country_query: "un".into(),
         country_skip: true,
@@ -285,7 +294,7 @@ fn country(t: &Theme) -> Canvas {
 
 fn time_zone(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "clock", "Time zone", &setup(2), Net::None);
+    top(&mut c, t, "Time zone", &setup(2), Net::None);
     let items = [
         row(t, "", "New York", Trailing::Value("UTC\u{2212}5")),
         row(t, "", "Chicago", Trailing::Value("UTC\u{2212}6")),
@@ -301,7 +310,7 @@ fn time_zone(t: &Theme) -> Canvas {
 
 fn privacy(t: &Theme, selected: usize) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "shield", "Privacy", &setup(3), Net::None);
+    top(&mut c, t, "Privacy", &setup(3), Net::None);
     let items = [
         row(t, "tag", "Send device name", Trailing::Toggle(false)),
         row(t, "globe", "IPv6 privacy address", Trailing::Toggle(true)),
@@ -325,7 +334,7 @@ fn privacy(t: &Theme, selected: usize) -> Canvas {
 
 fn network(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "wifi", "Network", &setup(4), Net::None);
+    top(&mut c, t, "Network", &setup(4), Net::None);
     settings_page(&mut c, t, PageId::Wifi, 1);
     chips(&mut c, t, n("refresh-cw", "Scan"), NONE, skip());
     c
@@ -333,7 +342,7 @@ fn network(t: &Theme) -> Canvas {
 
 fn wifi_password(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "wifi", "Network", &setup(4), Net::None);
+    top(&mut c, t, "Network", &setup(4), Net::None);
     settings_page(&mut c, t, PageId::Wifi, 1);
     let d = model::sdk_dialog(&Dialog::Text {
         title: "Join \u{201c}Office-5G\u{201d}".into(),
@@ -354,7 +363,7 @@ fn wifi_password(t: &Theme) -> Canvas {
 
 fn date_time(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "clock", "Date and time", &setup(5), Net::None);
+    top(&mut c, t, "Date and time", &setup(5), Net::None);
     let r = widgets::content(t);
     let s = "No network time yet. Check these.";
     let y = para(&mut c, t, r.y, s, t.f.small, 15);
@@ -370,7 +379,7 @@ fn date_time(t: &Theme) -> Canvas {
 
 fn account(t: &Theme, error: bool) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "user", "Account", &setup(6), Net::Wifi(3));
+    top(&mut c, t, "Account", &setup(6), Net::Wifi(3));
     let r = widgets::content(t);
     let y = field(
         &mut c,
@@ -397,7 +406,7 @@ fn account(t: &Theme, error: bool) -> Canvas {
 
 fn account_again(t: &Theme, differ: bool) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "user", "Account", &setup(6), Net::Wifi(3));
+    top(&mut c, t, "Account", &setup(6), Net::Wifi(3));
     let r = widgets::content(t);
     let (text, why) = match differ {
         true => ("hunter2", Some("They differ. Type it again.")),
@@ -418,14 +427,7 @@ fn account_again(t: &Theme, differ: bool) -> Canvas {
 
 fn look(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(
-        &mut c,
-        t,
-        "palette",
-        "Device and look",
-        &setup(7),
-        Net::Wifi(3),
-    );
+    top(&mut c, t, "Device and look", &setup(7), Net::Wifi(3));
     let items = [
         row(t, "tag", "Device name", Trailing::ValueChevron("zero")),
         row(t, "layout-grid", "Home layout", Trailing::Choice("Grid")),
@@ -447,7 +449,7 @@ fn finished(t: &Theme) -> Canvas {
     let a = answers();
     a.borrow_mut().name = "alex".into();
     let page = finish::Finish::with(&setup(8), a, "Britain (UK)", "Europe/London", "HomeNet");
-    real(page, "", 0, t)
+    real(page, false, "", 0, t)
 }
 
 fn starting(t: &Theme) -> Canvas {
@@ -460,7 +462,7 @@ fn starting(t: &Theme) -> Canvas {
 /// Fn h on the network step: the chips, then the keys.
 fn help(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "keyboard", "Help", &setup(4), Net::None);
+    top(&mut c, t, "Help", &setup(4), Net::None);
     let (x, w, kw) = (6, t.m.width - 12, 62);
     let mut y = 19;
     let lines: [(&str, &str); 7] = [
@@ -572,10 +574,10 @@ fn every_step_keeps_the_design_rules() {
 
 const SCREENS: &[Screen] = &[
     ("00-notice", "beta, first of all", |t| {
-        real(tour::Notice, "", 0, t)
+        real(tour::Notice, true, "", 0, t)
     }),
     ("01-welcome", "Enter trains, 6 skips to settings", |t| {
-        real(tour::Welcome::new(answers()), "", 0, t)
+        real(tour::Welcome::new(answers()), true, "", 0, t)
     }),
     ("02-opsec", "swear in: type opsec", |t| {
         lesson(0, "type ops", t)
@@ -606,7 +608,13 @@ const SCREENS: &[Screen] = &[
     }),
     ("15-boom", "hold 7 to self-destruct", |t| {
         let label = format!("Training 8 of {}", tour::LESSONS);
-        real(tour::Lesson::new(7, &label, answers()), "down 7", 400, t)
+        real(
+            tour::Lesson::new(7, &label, answers()),
+            false,
+            "down 7",
+            400,
+            t,
+        )
     }),
     ("16-graduation", "the reward: Phantom", |t| lesson(8, "", t)),
     ("17-country", "a letter jumps", country),
