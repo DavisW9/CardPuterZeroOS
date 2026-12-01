@@ -1297,6 +1297,12 @@ impl Runtime {
             return;
         }
         self.covered = true;
+        // A press held on the page ends here: its release will land on
+        // the cover, and a drag's timer must not run on under it.
+        if let Some(d) = &self.drag {
+            let (x, y) = d.from;
+            self.cancel_press(x, y, now);
+        }
         if let Some(top) = self.stack.len().checked_sub(1) {
             self.call_quiet(top, now, |p, cx| p.covered(cx));
         }

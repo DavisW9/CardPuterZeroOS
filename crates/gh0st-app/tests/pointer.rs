@@ -1049,3 +1049,26 @@ fn a_click_queued_behind_the_one_that_opened_a_dialog_answers_nothing() {
     d.click(2, 30);
     assert_eq!(*log.borrow(), ["No"]);
 }
+
+#[test]
+fn a_cover_that_comes_over_a_held_press_ends_it_for_the_page() {
+    // A drag is held on the page's own spot and key 8 opens the menu. The
+    // release lands on the menu, so the page would never hear it: a drag
+    // timer of its own would run on under the cover.
+    let log = Log::default();
+    let mut d = Driver::new(Canvas { log: log.clone() });
+    let (x, y) = spot(&mut d, |t| t == Target::Raw(SWATCH));
+    d.press(x, y).move_to(x + 20, y);
+    d.keys("8");
+    assert!(d.menu_open());
+    assert_eq!(
+        log.borrow().last().map(String::as_str),
+        Some(format!("cancel at {x},{y}").as_str()),
+        "{:?}",
+        log.borrow()
+    );
+    let heard = log.borrow().len();
+    d.move_to(x + 30, y).release(x + 30, y);
+    assert_eq!(log.borrow().len(), heard, "the rest is the cover's");
+    assert!(d.menu_open(), "and the release clicks nothing on it");
+}
