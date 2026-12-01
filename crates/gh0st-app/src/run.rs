@@ -264,7 +264,14 @@ fn main_loop(
                         rt_.dirty = true;
                         full = true;
                     }
-                    Some("hello") => rt_.hello(&m),
+                    Some("hello") => {
+                        rt_.hello(&m);
+                        // A hello that came after the start: the shell types
+                        // for us from here, so the keyboard closes.
+                        if let (true, Input::Keyboard(dev, _)) = (rt_.shell_keys, &mut input) {
+                            *dev = None;
+                        }
+                    }
                     Some("pointer") => rt_.link_pointer(&m, now),
                     Some("key") => rt_.link_key(&m, now),
                     Some("action") => {
