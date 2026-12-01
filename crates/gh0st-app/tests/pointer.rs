@@ -146,6 +146,32 @@ fn the_wheel_moves_as_up_and_down() {
 }
 
 #[test]
+fn the_wheel_stops_at_a_list_s_ends_and_a_menu_s() {
+    // A list that wraps on the arrows: the wheel still stops.
+    let log = Log::default();
+    let at = Rc::new(Cell::new(0));
+    let mut d = Driver::new(Names {
+        list: List::new(),
+        log: log.clone(),
+        at: at.clone(),
+    });
+    let (x, y) = spot(&mut d, |t| matches!(t, Target::Row { i: 0, .. }));
+    d.wheel(x, y, -3);
+    assert_eq!(at.get(), 0, "no wrap to the last row");
+    d.wheel(x, y, 16).wheel(x, y, 16);
+    assert_eq!(at.get(), 29, "no wrap past the last row either");
+    d.keys(&format!("rclick {x} {y}"));
+    assert!(d.menu_open());
+    d.wheel(x, y, -3);
+    d.keys("enter");
+    assert!(
+        log.borrow().iter().any(|l| l == "command 1"),
+        "the first row still selected: {:?}",
+        log.borrow()
+    );
+}
+
+#[test]
 fn chips_run_as_their_keys_and_a_hold_chip_wants_a_hold() {
     let (mut d, log, _) = names();
     let (x, y) = spot(&mut d, |t| t == Target::Chip(5));

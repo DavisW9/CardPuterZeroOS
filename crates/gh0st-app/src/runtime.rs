@@ -945,7 +945,19 @@ impl Runtime {
                 } else {
                     keys_code::UP
                 };
-                for _ in 0..n.unsigned_abs().min(16) {
+                // The arrows wrap a menu or a list; a wheel stops at its ends.
+                let room = match (&self.overlay, e.target) {
+                    (Overlay::Menu(m), _) => m.room(n > 0),
+                    (_, Some(t @ Target::Row { at, .. })) if !covered => {
+                        match self.hits.scroller(t) {
+                            Some(s) if n > 0 => s.len.saturating_sub(at + 1),
+                            Some(_) => at,
+                            None => usize::MAX,
+                        }
+                    }
+                    _ => usize::MAX,
+                };
+                for _ in 0..(n.unsigned_abs() as usize).min(16).min(room) {
                     self.tap(code, now);
                 }
             }

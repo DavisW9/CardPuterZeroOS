@@ -162,6 +162,15 @@ impl Menu {
         out
     }
 
+    /// How many rows lie past the selection, down or up: as far as a
+    /// wheel goes. The arrows wrap; a wheel stops at the ends.
+    pub fn room(&self, down: bool) -> usize {
+        match down {
+            true => self.rows.len().saturating_sub(self.sel + 1),
+            false => self.sel,
+        }
+    }
+
     fn key_inner(&mut self, k: &RawKey) -> Out {
         if k.state == State::Release {
             return Out::Nothing;
