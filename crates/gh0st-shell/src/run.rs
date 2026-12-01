@@ -4506,7 +4506,7 @@ impl Shell {
         // A press from before the driver refused the cursor still ends,
         // with no click: left held, it would swallow every press after.
         let unaimed = e.cursor && !self.cursor.works;
-        if unaimed && e.kind != PointerKind::Release {
+        if unaimed && !matches!(e.kind, PointerKind::Release | PointerKind::Cancel) {
             return;
         }
         if e.kind == PointerKind::Cancel || unaimed {
