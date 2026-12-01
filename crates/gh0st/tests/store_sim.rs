@@ -300,6 +300,12 @@ fn a_refresh_builds_the_catalog_from_m5s_list() {
     assert!(again.ended >= st.ended);
     assert!(!sim.log().contains("icon "), "{}", sim.log());
     assert_eq!(sim.icons().unwrap().png("acidzero"), Some(png));
+
+    // A new version may bring a new icon at the same URL.
+    let reg = std::fs::read_to_string(sim.dir.join("site/registry.json")).unwrap();
+    sim.site("registry.json", reg.replace("\"0.2.0\"", "\"0.3.0\""));
+    sim.job("refresh\nmirror auto\n");
+    assert!(sim.log().contains("icon "), "{}", sim.log());
 }
 
 #[test]

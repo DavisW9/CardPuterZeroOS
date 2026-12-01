@@ -257,12 +257,12 @@ fn refresh(st: &mut State, rep: &mut Reporter, mirror: Mirror) -> Result<(), Fai
 }
 
 fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Result<(), Failure> {
-    let reg = fetch_registry(&store::registry_source(), &tmp.join("registry.json"))?;
+    let reg = fetch_registry(&store::registry_source(), &tmp.join("registry.json"), false)?;
     // Only the China mirror's URLs come from it: without it, GitHub's serve.
     let cn = match mirror {
         Mirror::GitHub => None,
         Mirror::Auto | Mirror::China => {
-            fetch_registry(&store::cn_registry_source(), &tmp.join("cn.json"))
+            fetch_registry(&store::cn_registry_source(), &tmp.join("cn.json"), true)
                 .inspect_err(|(_, e)| eprintln!("gh0st store: China's list: {e}"))
                 .ok()
         }
@@ -290,7 +290,19 @@ fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Resul
         ));
     }
     let about = l.about_text().into_bytes();
-    let pack = icon_pack(&l.icons, &store::icon_cache(), tmp);
+    let icons: Vec<AppIcon> = l
+        .icons
+        .iter()
+        .map(|(p, u)| {
+            let v = l
+                .apps
+                .iter()
+                .find(|a| &a.package == p)
+                .map(|a| a.version.clone());
+            (p.clone(), u.clone(), v.unwrap_or_default())
+        })
+        .collect();
+    let pack = icon_pack(&icons, &store::icon_cache(), tmp);
     let now = update::now();
     let c = Catalog {
         date: now,
@@ -324,12 +336,14 @@ fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Resul
 }
 
 /// The registry's bytes, from M5 over HTTPS or, as tests and host runs
-/// set it, a file.
-fn fetch_registry(src: &str, to: &Path) -> Result<Vec<u8>, Failure> {
+/// set it, a file. A `brief` fetch gives up soon: the China copy is
+/// optional, and a slow one would hold apt's lock for minutes.
+fn fetch_registry(src: &str, to: &Path, brief: bool) -> Result<Vec<u8>, Failure> {
     if src.starts_with('/') {
         return read_capped(Path::new(src), REGISTRY_MAX);
     }
-    curl(src, to, &REGISTRY_MAX.to_string())?;
+    let (max_time, retry) = if brief { ("30", "0") } else { ("300", "2") };
+    curl(src, to, &REGISTRY_MAX.to_string(), max_time, retry)?;
     read_capped(to, REGISTRY_MAX)
 }
 
@@ -356,34 +370,41 @@ fn write_pinned(path: &Path, data: &[u8]) -> Result<Pinned, Failure> {
     })
 }
 
-/// The icon cache's name for an app's icon: a new URL is a new icon.
-fn icon_name(package: &str, url: &str) -> String {
-    format!("{package}.{}.png", store::url_key(url))
+/// Package, icon URL and version.
+type AppIcon = (String, String, String);
+
+/// The icon cache's name for an app's icon. M5 keeps an app's icon URL
+/// across versions, so a new version is a new icon too.
+fn icon_name((package, url, version): &AppIcon) -> String {
+    format!(
+        "{package}.{}.png",
+        store::url_key(&format!("{url} {version}"))
+    )
 }
 
-/// The icon pack for `icons`, package and URL. Only icons the cache lacks
+/// The icon pack for `icons`. Only icons the cache lacks
 /// download, in one curl run, and each is shrunk to 48 px. Cache files no
 /// app names any more go. A bad icon is left out, never an error.
-fn icon_pack(icons: &[(String, String)], cache: &Path, tmp: &Path) -> Vec<u8> {
+fn icon_pack(icons: &[AppIcon], cache: &Path, tmp: &Path) -> Vec<u8> {
     let _ = std::fs::create_dir_all(cache);
-    let want: HashSet<String> = icons.iter().map(|(p, u)| icon_name(p, u)).collect();
+    let want: HashSet<String> = icons.iter().map(icon_name).collect();
     for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         if !want.contains(&*e.file_name().to_string_lossy()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
-    let missing: Vec<&(String, String)> = icons
+    let missing: Vec<&AppIcon> = icons
         .iter()
-        .filter(|(p, u)| !cache.join(icon_name(p, u)).exists())
+        .filter(|i| !cache.join(icon_name(i)).exists())
         .collect();
     if !missing.is_empty() {
         fetch_icons(&missing, cache, tmp);
     }
     let pngs: Vec<(&str, Vec<u8>)> = icons
         .iter()
-        .filter_map(|(p, u)| {
-            let png = std::fs::read(cache.join(icon_name(p, u))).ok()?;
-            (!png.is_empty()).then_some((p.as_str(), png))
+        .filter_map(|i| {
+            let png = std::fs::read(cache.join(icon_name(i))).ok()?;
+            (!png.is_empty()).then_some((i.0.as_str(), png))
         })
         .collect();
     let refs: Vec<(&str, &[u8])> = pngs.iter().map(|(p, b)| (*p, b.as_slice())).collect();
@@ -393,14 +414,14 @@ fn icon_pack(icons: &[(String, String)], cache: &Path, tmp: &Path) -> Vec<u8> {
 /// Downloads `icons` into the cache, shrunk. An icon whose own download
 /// failed is tried again next time; one that came but isn't a usable PNG
 /// is kept as an empty file, so it isn't fetched every day.
-fn fetch_icons(icons: &[&(String, String)], cache: &Path, tmp: &Path) {
+fn fetch_icons(icons: &[&AppIcon], cache: &Path, tmp: &Path) {
     let dl = tmp.join("icons.d");
     if std::fs::create_dir_all(&dl).is_err() {
         return;
     }
     let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     let mut cfg = String::new();
-    for (p, u) in icons {
+    for (p, u, _) in icons {
         cfg.push_str(&format!("url = {}\n", quote(u)));
         cfg.push_str(&format!(
             "output = {}\n",
@@ -444,8 +465,8 @@ fn fetch_icons(icons: &[&(String, String)], cache: &Path, tmp: &Path) {
         .filter_map(|l| l.strip_prefix("0 "))
         .map(PathBuf::from)
         .collect();
-    for (p, u) in icons {
-        let file = dl.join(p);
+    for i in icons {
+        let file = dl.join(&i.0);
         if !done.contains(&file) {
             continue;
         }
@@ -453,7 +474,7 @@ fn fetch_icons(icons: &[&(String, String)], cache: &Path, tmp: &Path) {
             .ok()
             .and_then(|b| gh0st_ui::image::shrink_png(&b, ICON_PX).ok())
             .unwrap_or_default();
-        let _ = std::fs::write(cache.join(icon_name(p, u)), small);
+        let _ = std::fs::write(cache.join(icon_name(i)), small);
         let _ = std::fs::remove_file(&file);
     }
 }
@@ -463,7 +484,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), Failure> {
 }
 
 /// curl, HTTPS only, redirects too, into `to`.
-fn curl(url: &str, to: &Path, max: &str) -> Result<(), Failure> {
+fn curl(url: &str, to: &Path, max: &str, max_time: &str, retry: &str) -> Result<(), Failure> {
     let status = Command::new("curl")
         .args([
             "-fsSL",
@@ -477,9 +498,9 @@ fn curl(url: &str, to: &Path, max: &str) -> Result<(), Failure> {
             "--connect-timeout",
             "20",
             "--max-time",
-            "300",
+            max_time,
             "--retry",
-            "2",
+            retry,
         ])
         .args(["--max-filesize", max, "-o"])
         .arg(to)

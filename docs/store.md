@@ -42,7 +42,8 @@ Store app: reads those files and watches them with inotify
   mirror doesn't matter.
 - **The device downloads little.** A refresh fetches the registry, about
   1.2 MB (less compressed). Icons download once each, about 45 KB, and
-  are kept at 48 px; an icon downloads again only when its URL changes.
+  are kept at 48 px; an icon downloads again only when its URL or the
+  app's version changes.
   Screenshots come one at a time, when the user opens them, and are kept
   in a 4 MB cache.
 - **No network at open.** The Store shows the list it has. It refreshes
@@ -130,7 +131,7 @@ All in `/var/lib/gh0st/store`, written only by the engine, as root:
 | `catalog` | the apps |
 | `about` | each app's description and screenshots |
 | `icons` | the icon pack |
-| `icon-cache/` | each app's icon at 48 px, `<package>.<key>.png`, the key from its URL; empty when it wasn't a usable PNG |
+| `icon-cache/` | each app's icon at 48 px, `<package>.<key>.png`, the key from its URL and version; empty when it wasn't a usable PNG |
 | `state` | the last run: `refreshed`, `ended`, `op`, `outcome`, `packages`, `failed`, `detail` |
 
 `/run/gh0st-store` holds `progress` (the update engine's format) and `job`,
@@ -193,8 +194,9 @@ The engine reads `job` once and deletes it. The password has the helper's
 (`gh0st_core::debver`) decides what is an update.
 
 - **Refresh.** curl fetches M5's registry (HTTPS only, compressed), and
-  its China copy unless the job's mirror is GitHub. The engine builds the
-  catalog, `about` and the icon pack in a temporary folder. Icons the cache
+  its China copy unless the job's mirror is GitHub (30 s at most, no
+  retry: it is optional). The engine builds the catalog, `about` and the
+  icon pack in a temporary folder. Icons the cache
   lacks download in one `curl --parallel` run, at most 2 MB each, and are
   shrunk to 48 px under a pixel cap (`gh0st_ui::image::shrink_png`). An
   icon that fails is left out, never the refresh. The catalog moves in
