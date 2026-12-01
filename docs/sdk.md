@@ -1751,6 +1751,11 @@ apps. Any of these may change at any time.
 A deprecated item stays until SDK v2. `Page::resume`, now `uncovered`,
 is one.
 
+Found a bug in the SDK? Open an issue with the SDK bug form on GitHub
+(`.github/ISSUE_TEMPLATE/sdk-bug.yml`): it asks for the language, the
+`sdk-v1` commit or the kit, and the smallest page that shows it, and
+labels the issue `sdk`.
+
 SDK v1 speaks shell link 5 (`apps.md`, Shell link) and names its major in
 its `hello`, as `sdk=1`. A newer shell keeps speaking to it as SDK v1
 expects: one table in the OS maps each major to the link it gets. Say it
