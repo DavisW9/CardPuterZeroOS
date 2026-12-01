@@ -1,5 +1,6 @@
 //! The Store from the keys: open an app, install it with the password, then
-//! queue another while the first runs. A fake pkexec first on PATH answers as
+//! queue another while the first runs, asked first as its name is a system
+//! package's. A fake pkexec first on PATH answers as
 //! gh0st-helper does and logs what it is asked. M5's old cache goes in
 //! child processes, and the idle Store doesn't wake. Alone in its own test
 //! binary: it sets PATH and the Store's folders.
@@ -16,6 +17,14 @@ echo "$* [$pw]" >> "$HELPER_LOG"
 case "$2" in
   store-install|store-remove|store-upgrade) [ "$pw" = secret ] || exit 10 ;;
 esac
+exit 0
+"#;
+
+/// netclock shares its name with a system package.
+const APT_CACHE: &str = r#"#!/bin/sh
+for p in "$@"; do
+  [ "$p" = netclock ] && echo "  netclock | 2.0-1 | http://deb.debian.org/debian trixie/main arm64 Packages"
+done
 exit 0
 "#;
 
@@ -56,6 +65,12 @@ fn install_with_the_password_and_queue_the_next() {
     std::fs::write(old.join("old.deb"), vec![0u8; 2_000_000]).unwrap();
     std::fs::write(bin.join("pkexec"), PKEXEC).unwrap();
     std::fs::set_permissions(bin.join("pkexec"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(bin.join("apt-cache"), APT_CACHE).unwrap();
+    std::fs::set_permissions(
+        bin.join("apt-cache"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
     let about = About {
         description: "A synth.".into(),
         shots: Vec::new(),
@@ -137,6 +152,14 @@ fn install_with_the_password_and_queue_the_next() {
         .wait(50)
         .keys("enter")
         .wait(50);
+    d.keys("enter").wait(50);
+    // A system package has its name: asked first, then queued.
+    d.jobs(5000);
+    assert!(
+        d.dialog().is_some_and(|(t, _)| t.starts_with("Replace")),
+        "{:?}",
+        d.dialog()
+    );
     d.keys("enter").wait(50);
     assert!(d.dialog().is_none(), "{:?}", d.dialog());
     // On Linux inotify sees AcidZero's run end; elsewhere the start timer

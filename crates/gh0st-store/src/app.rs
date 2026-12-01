@@ -22,6 +22,7 @@ use std::rc::Rc;
 const APP_ICON: &str = "shopping-bag";
 /// Dialog ids.
 const ASK_PASSWORD: u32 = 900;
+const ASK_SHARED: u32 = 901;
 /// Helper calls.
 const REFRESH: u32 = 1;
 const INSTALL: u32 = 2;
@@ -101,6 +102,22 @@ struct Fetch {
     hashing: Option<String>,
 }
 
+/// What waits on the check for system packages of the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pending {
+    /// `package=version`.
+    Install(String),
+    UpdateAll,
+}
+
+/// `apt-cache madison` on the packages about to install: a name it lists
+/// is a system package's too, so the user is asked first.
+struct Shared {
+    job: Job,
+    then: Pending,
+    found: Vec<String>,
+}
+
 /// Removing M5's old cache, in two child processes: `du`, then `rm`.
 struct Clean {
     job: Job,
@@ -125,6 +142,9 @@ pub struct Store {
     /// Installs waiting for the engine, as `package=version`.
     queue: VecDeque<String>,
     helper: Helper,
+    shared: Option<Shared>,
+    /// Asked about a shared name, waiting on the answer.
+    asking: Option<Pending>,
     filter: Filter,
     search: Search,
     list: List,
@@ -172,6 +192,8 @@ impl Store {
             refresh_asked: false,
             queue: VecDeque::new(),
             helper: Helper::new(ASK_PASSWORD),
+            shared: None,
+            asking: None,
             filter: Filter::All,
             search: Search::new(),
             list: List::new(),
@@ -403,7 +425,62 @@ impl Store {
             cx.open(name);
             return;
         }
-        self.install(cx, &want);
+        self.check_shared(cx, std::slice::from_ref(&a.package), Pending::Install(want));
+    }
+
+    /// Checks `packages` against the system's sources, then goes on with
+    /// `then`, asking first when one shares a system package's name.
+    fn check_shared(&mut self, cx: &mut Cx, packages: &[String], then: Pending) {
+        if self.shared.is_some() || self.asking.is_some() {
+            return;
+        }
+        let mut argv = vec!["apt-cache", "madison"];
+        argv.extend(packages.iter().map(String::as_str));
+        self.shared = Some(Shared {
+            job: cx.spawn(&argv),
+            then,
+            found: Vec::new(),
+        });
+    }
+
+    fn shared_event(&mut self, cx: &mut Cx, event: JobEvent) {
+        let Some(s) = self.shared.as_mut() else {
+            return;
+        };
+        match event {
+            // `   loki | 1.2-3 | http://deb.debian.org/debian trixie/main arm64 Packages`
+            JobEvent::Line(l) => {
+                if let Some(p) = l.split('|').next().map(str::trim)
+                    && !p.is_empty()
+                    && !s.found.iter().any(|f| f == p)
+                {
+                    s.found.push(p.to_string());
+                }
+            }
+            JobEvent::Done(_) => {
+                let Some(s) = self.shared.take() else {
+                    return;
+                };
+                if s.found.is_empty() {
+                    return self.go(cx, s.then);
+                }
+                let names: Vec<String> = s
+                    .found
+                    .iter()
+                    .map(|p| self.app(p).map_or(p.clone(), |a| a.title.clone()))
+                    .collect();
+                let (title, line) = words::shared(&names);
+                self.asking = Some(s.then);
+                cx.ask(ASK_SHARED, Dialog::confirm(&title, &line).yes("install"));
+            }
+        }
+    }
+
+    fn go(&mut self, cx: &mut Cx, p: Pending) {
+        match p {
+            Pending::Install(want) => self.install(cx, &want),
+            Pending::UpdateAll => self.upgrade_all(cx),
+        }
     }
 
     fn queued(&self, package: &str) -> bool {
@@ -437,6 +514,14 @@ impl Store {
     }
 
     fn update_all(&mut self, cx: &mut Cx) {
+        let all: Vec<String> = self.updates().iter().map(|a| a.package.clone()).collect();
+        if all.is_empty() || self.engine_busy() {
+            return;
+        }
+        self.check_shared(cx, &all, Pending::UpdateAll);
+    }
+
+    fn upgrade_all(&mut self, cx: &mut Cx) {
         let all: Vec<String> = self.updates().iter().map(|a| a.package.clone()).collect();
         if all.is_empty() || self.engine_busy() {
             return;
@@ -1059,12 +1144,22 @@ impl Page for Store {
             self.clean_event(cx, event);
             return;
         }
+        if self.shared.as_ref().is_some_and(|s| s.job == job) {
+            self.shared_event(cx, event);
+            return;
+        }
         if let Some(f) = self.helper.job(cx, job, event) {
             self.finished(cx, f);
         }
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        if id == ASK_SHARED {
+            if let (Some(p), true) = (self.asking.take(), answer != Answer::No) {
+                self.go(cx, p);
+            }
+            return;
+        }
         if let Some(f) = self.helper.answer(cx, id, answer) {
             self.finished(cx, f);
         }

@@ -63,10 +63,12 @@ can't read: see Left out, below. It does not judge what an app does.
   before anything changes, and the Store says it needs a package Gh0st OS
   lacks. apt's own words are in the engine's `state` (`detail`).
 - **A name is only a name.** An app named like a Debian package, such as
-  `loki`, is listed as a plain app. Debian's package of that name may
-  replace it at an upgrade, when Debian's version is newer. A Debian
+  `loki`, is listed as a plain app. Before an install or Update all, the
+  Store asks `apt-cache madison` about the names. If a system source has
+  one, it asks "Replace Loki?" first: the install replaces the system
+  package, and a system update may put it back over the app. A Debian
   package installed under an app's name shows in the Store as that app,
-  Installed, and the Store can update or remove it.
+  Installed.
 - **An app may use tools it doesn't ask for.** Apps are written on stock
   Raspberry Pi OS, which has more installed. The image ships the small
   ones apps reach for (`gpg`, `alsa-utils`, `zstd`, `xz-utils`, `bzip2`;

@@ -10,6 +10,22 @@ Gh0st signs a copy of the list so it arrives unchanged, but doesn't review \
 the apps. Each runs in its own sandbox, apart from your secrets and other \
 apps. No account, no device ID.";
 
+/// Asked before installing apps named like a system package: what the
+/// install does to it. `names`: the Store apps' titles.
+pub fn shared(names: &[String]) -> (String, String) {
+    let line = "A system package has the same name. Installing replaces it, \
+and a system update may put it back over the app.";
+    match names {
+        [one] => (format!("Replace {one}?"), line.to_string()),
+        _ => (
+            format!("Replace {}?", names.join(", ")),
+            "System packages have the same names. Installing replaces them, \
+and a system update may put them back over the apps."
+                .to_string(),
+        ),
+    }
+}
+
 /// For a description the device can't draw.
 pub const NO_ENGLISH: &str = "M5's description of this app isn't in English yet.";
 
@@ -112,6 +128,16 @@ pub fn age(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_name_is_asked_about_by_title() {
+        let (title, line) = shared(&["Loki".into()]);
+        assert_eq!(title, "Replace Loki?");
+        assert!(line.starts_with("A system package"));
+        let (title, line) = shared(&["Loki".into(), "Htop".into()]);
+        assert_eq!(title, "Replace Loki, Htop?");
+        assert!(line.starts_with("System packages"));
+    }
 
     #[test]
     fn a_tile_s_name_fits_its_tile() {
