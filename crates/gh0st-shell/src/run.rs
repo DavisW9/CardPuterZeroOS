@@ -4979,7 +4979,13 @@ impl Shell {
             _ => return,
         };
         let code = mouse::wheel_key(n, across);
-        for _ in 0..n.unsigned_abs().min(16) {
+        // The arrows wrap home's menu; a wheel stops at its ends.
+        let room = match self.home_menu.filter(|_| self.screen == Screen::Home) {
+            Some(sel) if n > 0 => MENU_ROWS.saturating_sub(sel + 1),
+            Some(sel) => sel,
+            None => usize::MAX,
+        };
+        for _ in 0..(n.unsigned_abs() as usize).min(16).min(room) {
             self.pointer_tap(code, now);
         }
     }
