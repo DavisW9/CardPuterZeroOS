@@ -2693,6 +2693,8 @@ impl Page for Editor {
             || self.anchor.is_some()
             || (self.model == KeyModel::Modal && self.mode == Mode::Edit)
             || self.files.len() > 1
+            // Esc asks to save them.
+            || self.dirty()
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
