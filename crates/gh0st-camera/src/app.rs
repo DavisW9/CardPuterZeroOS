@@ -946,9 +946,16 @@ impl Default for Camera {
     }
 }
 
-/// The viewfinder's picture height: the whole screen, under the buttons.
-fn finder_h(m: &Metrics) -> i32 {
-    m.height
+/// The viewfinder's 4:3 picture: as tall as the screen, and no wider than
+/// leaves each rail its `rail_w`, so a 4:3 screen keeps its rails.
+fn finder_size(m: &Metrics) -> (i32, i32) {
+    let (w, h) = (m.height * 4 / 3, m.height);
+    let room = m.width - 2 * m.rail_w;
+    if w <= room {
+        (w, h)
+    } else {
+        (room, (room * 3 + 3) / 4)
+    }
 }
 
 /// Where marks on the picture and in the rails must stop: the buttons lie
@@ -959,14 +966,18 @@ fn foot(m: &Metrics) -> i32 {
 
 /// A rail beside the 4:3 picture.
 fn rail_w(m: &Metrics) -> i32 {
-    (m.width - finder_h(m) * 4 / 3) / 2
+    (m.width - finder_size(m).0) / 2
 }
 
-/// The preview the helper draws: the picture's own size.
+/// The preview the helper draws: the picture's own size. Video is 16:9,
+/// as tall as the screen and no wider.
 pub fn preview_size(m: &Metrics, video: bool) -> (i32, i32) {
-    let h = finder_h(m);
-    let w = if video { h * 16 / 9 } else { h * 4 / 3 };
-    (w & !1, h)
+    if !video {
+        let (w, h) = finder_size(m);
+        return (w & !1, h);
+    }
+    let w = (m.height * 16 / 9).min(m.width) & !1;
+    (w, (w * 9 + 15) / 16)
 }
 
 /// The rail's last-shot picture: 4:3 inside the rail's margins.
@@ -979,7 +990,7 @@ fn thumb_size(m: &Metrics) -> (u16, u16) {
 /// the action bar.
 fn preview_rect(t: &Theme, video: bool) -> Rect {
     let (w, h) = preview_size(&t.m, video);
-    Rect::new((t.m.width - w) / 2, 0, w, h)
+    Rect::new((t.m.width - w) / 2, (t.m.height - h) / 2, w, h)
 }
 
 impl Camera {
@@ -1081,7 +1092,7 @@ impl Camera {
         let t = *ui.theme();
         let t = &t;
         let rw = rail_w(&t.m);
-        let h = finder_h(&t.m);
+        let h = t.m.height;
         let x0 = t.m.width - rw;
         let c = ui.canvas();
         c.fill(Rect::new(0, 0, rw, h), t.c.bg);
@@ -1190,7 +1201,7 @@ impl Camera {
     }
 
     fn draw_video_marks(&self, c: &mut Canvas, t: &Theme, p: Rect) {
-        let h = finder_h(&t.m);
+        let h = t.m.height;
         c.fill(Rect::new(0, 0, p.x, h), t.c.bg);
         c.fill(Rect::new(p.right(), 0, t.m.width - p.right(), h), t.c.bg);
         let m = t.m.margin;
@@ -1874,6 +1885,18 @@ impl Page for Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_4_3_screen_keeps_its_rails_and_video_stays_on_screen() {
+        use gh0st_app::gfx::theme::CARDPUTER;
+        assert_eq!(preview_size(&CARDPUTER, false), (226, 170));
+        assert_eq!(preview_size(&CARDPUTER, true), (302, 170));
+        let m = Metrics::for_display(320, 240);
+        assert_eq!(rail_w(&m), CARDPUTER.rail_w);
+        assert_eq!(preview_size(&m, false), (226, 170));
+        assert_eq!(preview_size(&m, true), (320, 180));
+        assert_eq!(rail_w(&Metrics::for_display(480, 270)), 60);
+    }
 
     #[test]
     fn the_menu_offers_only_what_the_helper_does() {
