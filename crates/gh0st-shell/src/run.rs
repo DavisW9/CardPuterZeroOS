@@ -56,6 +56,10 @@ use std::time::{Instant, SystemTime};
 
 /// How long a paused app may take to stop before its frame is read anyway.
 const STOP_WAIT_MS: u64 = 100;
+/// Mouse buttons that count as Esc held: `Shell::mouse_held`.
+const HELD_LEFT: u8 = 1;
+const HELD_MENU: u8 = 2;
+const HELD_BACK: u8 = 4;
 /// How often the shell looks for rows a background app drew over it.
 const GUARD_MS: u64 = 500;
 /// The backlight dims this long before it goes off.
@@ -414,8 +418,10 @@ struct Shell {
     held: Vec<u16>,
     esc: EscHold,
     esc_down: bool,
-    /// The middle or a back button is held: over an app it is Esc held.
-    mid_down: bool,
+    /// Mouse buttons held that count as Esc held over the app in front
+    /// (`HELD_*`): the middle or a back button over any app, the left and
+    /// the right too over a stock app, which hears no click.
+    mouse_held: u8,
     /// The last back came from the mouse, so the strip names its button.
     mouse_back: bool,
     /// Over an app: the strip, for a hold of Esc or Tab or the battery's
@@ -661,7 +667,7 @@ impl Shell {
             held: Vec::new(),
             esc: EscHold::default(),
             esc_down: false,
-            mid_down: false,
+            mouse_held: 0,
             mouse_back: false,
             banner: None,
             app_bar: None,
@@ -2568,7 +2574,7 @@ impl Shell {
         let closable = self.tasks.front().is_none_or(|t| t.closable);
         let d = self
             .esc
-            .update(now, (self.esc_down || self.mid_down) && closable);
+            .update(now, (self.esc_down || self.mouse_held != 0) && closable);
         let pgid = self.tasks.front().map_or(0, |t| t.pgid);
         if d.terminate {
             child::terminate(pgid);
@@ -4403,7 +4409,7 @@ impl Shell {
         }
         // Their held press was cancelled above.
         self.swipe = None;
-        self.mid_down = false;
+        self.mouse_held = 0;
         if let Some(mut p) = self.pointers.take() {
             p.close(&mut Vec::new());
         }
@@ -4480,13 +4486,22 @@ impl Shell {
     /// One pointer event: from a mouse or a touch, or a sim's script.
     fn on_pointer(&mut self, e: pointer::Event, now: u64) {
         // Whatever else is going on, a button that came up is up.
-        if e.kind == PointerKind::BackUp {
-            self.mid_down = false;
-            return;
+        match e.kind {
+            PointerKind::BackUp => {
+                self.mouse_held &= !HELD_BACK;
+                return;
+            }
+            PointerKind::MenuUp => {
+                self.mouse_held &= !HELD_MENU;
+                return;
+            }
+            PointerKind::Release | PointerKind::Cancel => self.mouse_held &= !HELD_LEFT,
+            _ => {}
         }
         if self.bye.is_some() || self.mouse_taken() {
             return;
         }
+        self.hold_from(&e);
         // A mouse with no cursor can't be aimed: only a touch works then.
         if e.cursor && !self.cursor.works {
             return;
@@ -4561,8 +4576,29 @@ impl Shell {
                 self.send_drag();
                 self.back_at(e.x, e.y, now);
             }
-            PointerKind::Cancel | PointerKind::BackUp => {}
+            PointerKind::Cancel | PointerKind::BackUp | PointerKind::MenuUp => {}
         }
+    }
+
+    /// A mouse button went down over an app: held on, it is Esc held, the
+    /// strip and then the close. The middle or a back button over any
+    /// app. Over a stock app the left and the right too: it hears no
+    /// click, and a two-button mouse has no other way out. Never a
+    /// finger: a stock app may read the touchscreen itself. It needs no
+    /// cursor, as none shows there.
+    fn hold_from(&mut self, e: &pointer::Event) {
+        let Some(t) = self.tasks.front() else {
+            return;
+        };
+        let stock = !self.hears_pointer(t);
+        let bit = match e.kind {
+            PointerKind::Back => HELD_BACK,
+            PointerKind::Press if stock && e.cursor => HELD_LEFT,
+            PointerKind::Menu if stock => HELD_MENU,
+            _ => return,
+        };
+        self.mouse_held |= bit;
+        self.mouse_back = true;
     }
 
     /// The right button: over an app that hears the pointer, its menu at
@@ -4608,9 +4644,7 @@ impl Shell {
     /// strip, then the close.
     fn back_at(&mut self, x: i32, y: i32, now: u64) {
         if let Some(t) = self.tasks.front() {
-            // Held on, it closes the app as Esc held does, stock or ours.
-            self.mid_down = true;
-            self.mouse_back = true;
+            // Held on, it closes the app: `hold_from` armed that.
             if self.hears_pointer(t) {
                 let pgid = t.pgid;
                 self.tell_pointer(pgid, PointerKind::Back, x, y);
@@ -5720,7 +5754,7 @@ impl Shell {
         child::cont(pgid);
         self.esc = EscHold::default();
         self.esc_down = false;
-        self.mid_down = false;
+        self.mouse_held = 0;
         self.toast = None;
     }
 
@@ -5733,7 +5767,7 @@ impl Shell {
         self.esc_armed = false;
         self.home_armed = false;
         self.esc = EscHold::default();
-        self.mid_down = false;
+        self.mouse_held = 0;
         // A Tab let go over an app never reached home's hold: left set, it
         // would lock as soon as the shell is in front.
         self.tab_down = None;

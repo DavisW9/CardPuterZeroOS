@@ -288,10 +288,13 @@ The buttons:
 | Middle, side back | `pointer back`: the app taps Esc. Held 3 s, it closes the app, as Esc held | Esc, a tap: never the hold that asks to restart |
 | Wheel | `pointer wheel` | The arrows |
 
-A stock app hears no button: the shell types into no app. The middle or
-a back button held 3 s still closes it, as Esc held does: the hold is the
-shell's own, so a mouse alone can leave any app. The cursor stays hidden
-there, and the strip shows the hold.
+A stock app hears no button: the shell types into no app. Any mouse
+button held 3 s over it closes it, as Esc held does: the left and the
+right too, since they do nothing else there and a mouse may have no
+middle one. The hold is the shell's own, so a mouse alone can leave any
+app. The cursor stays hidden there, and the strip shows the hold. A finger
+held is not a hold: a stock app may read the touchscreen itself. One that
+reads the mouse itself would close under a 3 s press.
 
 ## Notifications
 
@@ -494,6 +497,7 @@ the same.
   unless the app sends `close-hint`, as the SDK does for an Esc on its
   first page.
 - A mouse's middle or back button held is the same hold, over any app.
+  Over a stock app, so is its left or right button held.
   Its strip says "Hold to close" and the name: a mouse has no Esc to
   name.
 - An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop

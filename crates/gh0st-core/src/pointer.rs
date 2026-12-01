@@ -25,8 +25,11 @@ pub enum Kind {
     /// events that said. Nothing is clicked.
     Cancel,
     /// The right button went down: the menu, as a desktop's context menu.
-    /// A one-shot: its release says nothing, and it is no press.
+    /// A one-shot to an app: it is no press.
     Menu,
+    /// That button came up, or its device went. The shell's alone, as
+    /// `BackUp`: a button held over a stock app is its close.
+    MenuUp,
     /// The middle button, or a side button for back, went down: Esc.
     Back,
     /// That button came up, or its device went. The shell's alone, to
@@ -173,8 +176,11 @@ pub struct Device {
     ax: Option<i32>,
     ay: Option<i32>,
     button: Option<bool>,
-    /// The right button went down in this report.
+    /// The right button went down in this report, or came up.
     menu: bool,
+    menu_up: bool,
+    /// It is down.
+    menu_down: bool,
     /// The middle or a back button went down in this report, or came up.
     back: bool,
     back_up: bool,
@@ -199,6 +205,8 @@ impl Device {
             ay: None,
             button: None,
             menu: false,
+            menu_up: false,
+            menu_down: false,
             back: false,
             back_up: false,
             back_down: false,
@@ -218,9 +226,28 @@ impl Device {
         self.ay = None;
         self.button = None;
         self.menu = false;
+        self.menu_up = false;
         self.back = false;
         self.back_up = false;
         self.notches = 0;
+    }
+}
+
+/// The buttons a device holds down, as the kernel tracks them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Buttons {
+    /// The left button, or a touch.
+    pub left: bool,
+    /// The right button.
+    pub menu: bool,
+    /// The middle or a back button.
+    pub back: bool,
+}
+
+impl Device {
+    /// A button is down: after lost events, its release may be lost too.
+    pub fn holds(&self) -> bool {
+        self.down || self.menu_down || self.back_down
     }
 }
 
@@ -293,8 +320,9 @@ impl Tracker {
             (EV_ABS, ABS_X) => dev.ax = Some(value),
             (EV_ABS, ABS_Y) => dev.ay = Some(value),
             (EV_KEY, BTN_LEFT | BTN_TOUCH) => dev.button = Some(value != 0),
-            // Down only: their release does nothing.
+            // Down is what they do: up only ends a hold.
             (EV_KEY, BTN_RIGHT) if value == 1 => dev.menu = true,
+            (EV_KEY, BTN_RIGHT) if value == 0 => dev.menu_up = true,
             (EV_KEY, BTN_MIDDLE | BTN_SIDE | BTN_BACK) if value == 1 => dev.back = true,
             (EV_KEY, BTN_MIDDLE | BTN_SIDE | BTN_BACK) if value == 0 => dev.back_up = true,
             _ => {}
@@ -306,27 +334,32 @@ impl Tracker {
     /// while another device holds its button.
     pub fn lost(&mut self, dev: &mut Device, out: &mut Vec<Event>) {
         dev.clear();
-        if std::mem::take(&mut dev.back_down) {
-            let (x, y) = self.at();
-            out.push(Event {
-                kind: Kind::BackUp,
-                x,
-                y,
-                cursor: dev.cursor(),
-            });
+        self.let_go(dev, Buttons::default(), out);
+    }
+
+    /// Events were lost, and the kernel says `now` is what the device
+    /// holds: a button whose release went with them lets go, as in
+    /// [`lost`](Tracker::lost). One the kernel still holds stays down.
+    pub fn resync(&mut self, dev: &mut Device, now: Buttons, out: &mut Vec<Event>) {
+        self.let_go(dev, now, out);
+    }
+
+    fn let_go(&mut self, dev: &mut Device, still: Buttons, out: &mut Vec<Event>) {
+        let (x, y) = self.at();
+        let cursor = dev.cursor();
+        let ev = |kind| Event { kind, x, y, cursor };
+        if !still.back && std::mem::take(&mut dev.back_down) {
+            out.push(ev(Kind::BackUp));
         }
-        if !std::mem::take(&mut dev.down) {
+        if !still.menu && std::mem::take(&mut dev.menu_down) {
+            out.push(ev(Kind::MenuUp));
+        }
+        if still.left || !std::mem::take(&mut dev.down) {
             return;
         }
         self.held = self.held.saturating_sub(1);
         if self.held == 0 {
-            let (x, y) = self.at();
-            out.push(Event {
-                kind: Kind::Cancel,
-                x,
-                y,
-                cursor: dev.cursor(),
-            });
+            out.push(ev(Kind::Cancel));
         }
     }
 
@@ -366,7 +399,11 @@ impl Tracker {
             }
         }
         if dev.menu {
+            dev.menu_down = true;
             out.push(ev(Kind::Menu));
+        }
+        if dev.menu_up && std::mem::take(&mut dev.menu_down) {
+            out.push(ev(Kind::MenuUp));
         }
         if dev.back {
             dev.back_down = true;
@@ -496,12 +533,14 @@ impl Open {
         self.file.as_raw_fd()
     }
 
-    /// Whether the left button or a touch is down now, as the kernel
-    /// tracks it.
-    fn button_down(&self) -> Option<bool> {
+    /// The buttons down now, as the kernel tracks them.
+    fn buttons_down(&self) -> Option<Buttons> {
         let mut bits = [0u8; KEY_BYTES];
-        ioctl_into(self.fd(), EVIOCGKEY, &mut bits)
-            .then(|| has(&bits, BTN_LEFT) || has(&bits, BTN_TOUCH))
+        ioctl_into(self.fd(), EVIOCGKEY, &mut bits).then(|| Buttons {
+            left: has(&bits, BTN_LEFT) || has(&bits, BTN_TOUCH),
+            menu: has(&bits, BTN_RIGHT),
+            back: has(&bits, BTN_MIDDLE) || has(&bits, BTN_SIDE) || has(&bits, BTN_BACK),
+        })
     }
 }
 
@@ -610,8 +649,10 @@ impl Pointers {
                 let dropped = e.kind == EV_SYN && e.code == SYN_REPORT && o.dev.dropping;
                 self.tracker.feed(&mut o.dev, e.kind, e.code, e.value, out);
                 // Releases may be lost with the rest: ask the kernel.
-                if dropped && o.dev.down && o.button_down() == Some(false) {
-                    self.tracker.lost(&mut o.dev, out);
+                if dropped && o.dev.holds() {
+                    if let Some(now) = o.buttons_down() {
+                        self.tracker.resync(&mut o.dev, now, out);
+                    }
                 }
             }
             if (n as usize) < size {
@@ -856,7 +897,9 @@ mod tests {
         let out = run(&mut t, &mut d, &[(EV_KEY, BTN_RIGHT, 1), SYN]);
         assert_eq!(kinds(out), [Kind::Menu]);
         let out = run(&mut t, &mut d, &[(EV_KEY, BTN_RIGHT, 0), SYN]);
-        assert!(out.is_empty(), "the release says nothing");
+        assert_eq!(kinds(out), [Kind::MenuUp], "for the shell's hold alone");
+        let out = run(&mut t, &mut d, &[(EV_KEY, BTN_RIGHT, 0), SYN]);
+        assert!(out.is_empty(), "it was not down");
         for b in [BTN_MIDDLE, BTN_SIDE, BTN_BACK] {
             let out = run(&mut t, &mut d, &[(EV_KEY, b, 1), SYN, (EV_KEY, b, 0), SYN]);
             assert_eq!(kinds(out), [Kind::Back, Kind::BackUp], "{b:#x}");
@@ -887,6 +930,9 @@ mod tests {
         assert_eq!(kinds(out), [Kind::Press, Kind::Menu]);
         let out = run(&mut t, &mut d, &[(EV_KEY, BTN_LEFT, 0), SYN]);
         assert_eq!(kinds(out), [Kind::Release]);
+        let mut out = Vec::new();
+        t.lost(&mut d, &mut out);
+        assert_eq!(kinds(out), [Kind::MenuUp], "a hold ends with its mouse");
         // A report lost with the button in it replays nothing.
         let out = run(
             &mut t,
@@ -894,6 +940,40 @@ mod tests {
             &[(EV_KEY, BTN_RIGHT, 1), (EV_SYN, SYN_DROPPED, 0), SYN],
         );
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_release_lost_with_dropped_events_still_lets_go() {
+        let mut t = Tracker::new(320, 170);
+        let mut d = mouse();
+        let kinds = |out: Vec<Event>| out.iter().map(|e| e.kind).collect::<Vec<_>>();
+        let down = [
+            (EV_KEY, BTN_LEFT, 1),
+            (EV_KEY, BTN_RIGHT, 1),
+            (EV_KEY, BTN_MIDDLE, 1),
+            SYN,
+        ];
+        run(&mut t, &mut d, &down);
+        assert!(d.holds());
+        // The middle's release went with the drop: the kernel says so.
+        run(
+            &mut t,
+            &mut d,
+            &[(EV_KEY, BTN_MIDDLE, 0), (EV_SYN, SYN_DROPPED, 0), SYN],
+        );
+        let still = Buttons {
+            left: true,
+            menu: true,
+            back: false,
+        };
+        let mut out = Vec::new();
+        t.resync(&mut d, still, &mut out);
+        assert_eq!(kinds(out), [Kind::BackUp], "a hold never outlives it");
+        // The rest are still held, and come up as they do.
+        let mut out = Vec::new();
+        t.resync(&mut d, Buttons::default(), &mut out);
+        assert_eq!(kinds(out), [Kind::MenuUp, Kind::Cancel]);
+        assert!(!d.holds());
     }
 
     #[test]

@@ -44,8 +44,9 @@ pub fn pointer_message(e: &crate::pointer::Event) -> Vec<String> {
         Kind::Cancel => "cancel",
         Kind::Menu => "menu",
         Kind::Back => "back",
-        // The shell keeps it: no app is sent one.
+        // The shell keeps them: no app is sent one.
         Kind::BackUp => "back-up",
+        Kind::MenuUp => "menu-up",
     };
     let mut m = vec![
         "pointer".to_string(),

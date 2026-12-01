@@ -770,6 +770,71 @@ fn the_middle_button_held_closes_any_app_as_esc_held_does() {
 }
 
 #[test]
+fn any_mouse_button_held_closes_a_stock_app_and_a_finger_never_does() {
+    // A stock app hears no click, so a two-button mouse holds either.
+    let stock = |name: &str, keys: &str| {
+        let s = Sim::new(name);
+        s.app(
+            "rec",
+            "Voice",
+            "",
+            "",
+            &["trap".into(), "wait 20000".into()],
+        );
+        s.run_v(keys, "none")
+    };
+    // The left button: let go early, then held to the end.
+    let keys = "wait 600\nenter\nwait 800\nclick 100 80\nwait 300\n\
+                press 100 80\nwait 1500\nrelease 100 80\nwait 2000\n\
+                press 100 80\nwait 3400\nrelease 100 80\nwait 300\n";
+    let (log, shell) = stock("left-stock", keys);
+    assert_eq!(
+        strips(&shell)[..3],
+        ["Hold to close Voice", "hidden", "Hold to close Voice"],
+        "a click shows nothing: {shell}"
+    );
+    assert!(!log.contains("got pointer"), "{log}");
+    assert!(strips(&shell).contains(&"Closing Voice\u{2026}"), "{shell}");
+    let gone = shell.find("strip hidden").unwrap();
+    let again = shell.rfind("strip says Hold").unwrap();
+    let idle = shell[gone..again].matches("wake at").count();
+    assert!(idle <= 2, "{idle} wakes between the holds:\n{shell}");
+
+    // The right button, and a mouse pulled out mid-hold.
+    let keys = "wait 600\nenter\nwait 800\nrclick 100 80\nwait 300\n\
+                press 100 80\nwait 1500\ncancel\nwait 2500\n\
+                rdown 100 80\nwait 3400\nrup 100 80\nwait 300\n";
+    let (_, shell) = stock("right-stock", keys);
+    assert_eq!(
+        strips(&shell)[..3],
+        ["Hold to close Voice", "hidden", "Hold to close Voice"],
+        "{shell}"
+    );
+    assert!(strips(&shell).contains(&"Closing Voice\u{2026}"), "{shell}");
+
+    // A finger held is the app's own business.
+    let keys = "wait 600\nenter\nwait 800\ntouch press 100 80\nwait 3600\n\
+                touch release 100 80\nwait 300\n";
+    let (_, shell) = stock("touch-stock", keys);
+    assert!(strips(&shell).is_empty(), "{shell}");
+
+    // A linked app keeps its left and right buttons: a long press there
+    // is a drag or the menu, never the close.
+    let s = Sim::new("left-linked");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["trap".into(), "wait 20000".into()],
+    );
+    let keys = "wait 600\nenter\nwait 800\npress 100 80\nwait 3600\nrelease 100 80\n\
+                rdown 100 80\nwait 3600\nrup 100 80\nwait 300\n";
+    let (_, shell) = s.run_v(keys, "5");
+    assert!(strips(&shell).is_empty(), "{shell}");
+}
+
+#[test]
 fn a_linked_apps_first_page_esc_shows_the_strip_and_a_let_go_wakes_nothing() {
     let s = Sim::new("esc-hint");
     // The app says Esc reached its first page: the strip shows at once,

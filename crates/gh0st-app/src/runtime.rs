@@ -1195,7 +1195,7 @@ impl Runtime {
             Kind::Menu => return self.context_menu(x, y, now),
             // A tap: the shell times the hold that closes the app.
             Kind::Back => return self.tap(keys_code::ESC, now),
-            Kind::BackUp => return,
+            Kind::BackUp | Kind::MenuUp => return,
         };
         if kind == PointerKind::Move && self.drag.is_none() {
             return;

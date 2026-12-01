@@ -282,7 +282,7 @@ On entry it says once how Esc works.
 | Keys | Does |
 |---|---|
 | Esc | back one step: out of a sheet, out of the menu, up a page |
-| Esc, held 3 s | close the app: the one gesture, for every app. A mouse's middle button held is the same |
+| Esc, held 3 s | close the app: the one gesture, for every app. A mouse's middle button held is the same, and over a stock app any of its buttons |
 | Enter | open, or the main thing |
 | Tab | the next field |
 | 5, 6, 7 | the chips |
@@ -308,7 +308,7 @@ close Notes": a mouse has no Esc to name.
 
 The menu's last row, Close app, is the same close as a command, for a
 mouse or a touch. It asks first, then the app stops as it does at SIGTERM.
-Stock apps have no such row: the held button closes them.
+Stock apps have no such row: any mouse button held over one closes it.
 
 An Esc on an app's first page has no page to go back to, so the app asks
 the shell to show the strip at once, with its line empty, for 2 s. The Esc
