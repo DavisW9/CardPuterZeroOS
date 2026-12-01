@@ -2066,6 +2066,17 @@ impl Shell {
         self.tasks.front().is_some()
     }
 
+    /// The clock and battery show: on the shell's own lit screens, and in
+    /// the bar the shell lays over an app. The wake's deadline and its
+    /// work both ask this, so a deadline never stays in the past.
+    fn shows_status(&self) -> bool {
+        self.app_bar.is_some() || (!self.app_front() && self.screen != Screen::Off)
+    }
+
+    fn polls_battery(&self) -> bool {
+        self.shows_status() && self.screen != Screen::Off && self.battery_dir.is_some()
+    }
+
     fn run(&mut self) -> i32 {
         let mut steps = Vec::new();
         let mut moved = Vec::new();
@@ -2094,9 +2105,8 @@ impl Shell {
             let deadline = rt::earliest([
                 self.root_go.iter().map(|g| g.until).min(),
                 // An app's bar of ours keeps the clock and battery too.
-                (shell || self.app_bar.is_some()).then_some(self.clock_at),
-                ((shell || self.app_bar.is_some()) && self.battery_dir.is_some())
-                    .then_some(self.battery_at),
+                self.shows_status().then_some(self.clock_at),
+                self.polls_battery().then_some(self.battery_at),
                 // Over an app no shell key repeats, so no repeat wakeups.
                 (!app).then(|| self.kb.repeat_at()).flatten(),
                 self.toast.as_ref().map(|t| t.1),
@@ -2507,6 +2517,13 @@ impl Shell {
             self.rescan_at = None;
             self.rescan();
         }
+        // Before the app's timers: the bar over an app shows them too.
+        if now >= self.clock_at {
+            self.refresh_status();
+        }
+        if self.polls_battery() && now >= self.battery_at {
+            self.poll_battery(now);
+        }
         if app {
             self.app_timers(now);
             return;
@@ -2526,15 +2543,8 @@ impl Shell {
         } else if self.screen == Screen::Switcher && self.stats_at.is_some_and(|t| now >= t) {
             self.sample_usage(now);
         }
-        if now >= self.clock_at {
-            self.refresh_status();
-        }
         if self.screen != Screen::Off {
             self.guard_background();
-        }
-        // After the guard, which skips a frame already dirty.
-        if self.screen != Screen::Off && self.battery_dir.is_some() && now >= self.battery_at {
-            self.poll_battery(now);
         }
         if self.tab_down.is_some_and(|t| now >= t + LOCK_HOLD_MS) {
             self.tab_down = None;
