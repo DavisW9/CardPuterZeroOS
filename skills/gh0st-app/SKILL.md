@@ -111,8 +111,12 @@ its own engine or an LVGL port, follows the rules by hand:
    Both need `dpkg-deb`.
 4. On the device: `sudo apt install ./your-app_0.1.0_arm64.deb`, then
    open it from the home screen. Check the list below.
-5. Submit the `.deb` to M5's Store as its guide says. Gh0st's Store lists
-   every app in M5's catalog.
+5. List it in M5's catalog: an `app-builder.json` with a `store`
+   section, then `czdev publish` or the upload page at
+   [dev.cardputer.cc](https://dev.cardputer.cc). The first release needs
+   a video of the app on a device. Gh0st's Store lists every app in that
+   catalog. `reference/packaging.md`, Getting into M5's Store, has the
+   steps and the fields.
 
 ## Before you ship
 
@@ -129,6 +133,8 @@ its own engine or an LVGL port, follows the rules by hand:
       inside the `.deb` (linked static, or the `.so` beside the code).
 - [ ] Every dependency is in `Depends:` and in Debian trixie arm64.
 - [ ] Screenshots for the Store are 320x170 PNGs under 2 MB.
+- [ ] `Maintainer` in `DEBIAN/control` is you, not the starter's.
+- [ ] M5's `store.permissions` and `X-Gh0st-Permissions` say the same.
 
 ## More
 
