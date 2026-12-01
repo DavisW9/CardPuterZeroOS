@@ -1737,7 +1737,8 @@ To add without breaking:
   a `_` arm: `Key`, `Action`, `Edit`, `Answer`, `Step`, `JobEvent`,
   `Size`, `Target`, `PointerKind`, `PickMode`, `helper::Outcome`,
   `helper::HeldEvent`, `secret::Lookup`, `Sound`, and in `gfx` `Tone`,
-  `Look`, `Visual`, `IconSize` and `Syntax`. `Pointer` and `Handler`,
+  `Look`, `Visual`, `IconSize` and `Syntax`, and in `dbus` `Error` and
+  `Addr`. `Pointer` and `Handler`,
   which a page only receives, may gain fields.
 - A few stay closed, because what they name is fixed: `Nav`, the four
   arrows; `KeyState`, the kernel's press, repeat and release; and in

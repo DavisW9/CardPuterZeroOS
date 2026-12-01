@@ -46,5 +46,6 @@ What changed on the way to v1:
 - Enums that may grow are `#[non_exhaustive]`: `Key`, `Action`, `Edit`,
   `Answer`, `Step`, `JobEvent`, `Size`, `Target`, `PointerKind`,
   `PickMode`, `Outcome`, `HeldEvent`, `Lookup`, `Sound`, `Tone`, `Look`,
-  `Visual`, `IconSize` and `Syntax`. Match them with a `_` arm. `Pointer`
+  `Visual`, `IconSize`, `Syntax`, and `dbus::Error` and `dbus::Addr`.
+  Match them with a `_` arm. `Pointer`
   and `Handler` may gain fields.
