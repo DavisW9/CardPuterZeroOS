@@ -80,7 +80,7 @@ Every app runs in a sandbox of its own: it can't read your SSH keys or your
 passwords, change what your terminal runs, or see other apps. Each keeps
 its network, camera and microphone until you turn one off in Settings >
 Apps > the app. Settings, the terminal, Files, Text and the other system
-apps run outside, as do apps that ask for root.
+apps run outside. No app gets root: one that asks for it fails.
 
 ## Updates
 
