@@ -108,9 +108,9 @@ fn main_loop(
             let path = fb::find();
             let fb = Framebuffer::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let size = (fb.width, fb.height);
-            let kb = evdev::find().ok_or("no keyboard found")?;
-            let dev = evdev::Device::open(&kb).map_err(|e| format!("{}: {e}", kb.display()))?;
-            (Box::new(fb), Input::Keyboard(Some(dev), kb), size)
+            // Opened once the shell has said whether it types for us.
+            let kb = evdev::find().unwrap_or_else(|| evdev::DEFAULT_DEVICE.into());
+            (Box::new(fb), Input::Keyboard(None, kb), size)
         }
     };
     let mut rt_ = Runtime::new(page, None, size);
@@ -124,11 +124,20 @@ fn main_loop(
     // Under --sim too when a test hands one over.
     rt_.link = Link::from_env();
     if let Some(l) = &rt_.link {
-        l.send(&["hello", &gh0st_core::link::VERSION.to_string()]);
+        let v = gh0st_core::link::VERSION.to_string();
+        l.send(&["hello", &v, gh0st_core::link::OFFERS_KEYS]);
         // The shell says hello first, as it starts the app: know its
         // version before a page can ask it for anything.
         if let Some(m) = l.wait_msg("hello", 0) {
             rt_.hello(&m);
+        }
+    }
+    // Keys come from the shell when it types for us: no other program can
+    // read them then. Without it, the device's keyboard, as on stock.
+    if let Input::Keyboard(dev, path) = &mut input {
+        if !rt_.shell_keys {
+            let d = evdev::Device::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            *dev = Some(d);
         }
     }
 
@@ -244,7 +253,9 @@ fn main_loop(
                     }
                     Some("resume") => {
                         if let Input::Keyboard(dev, path) = &mut input {
-                            *dev = evdev::Device::open(path).ok();
+                            if !rt_.shell_keys {
+                                *dev = evdev::Device::open(path).ok();
+                            }
                         }
                         rt_.resume_input(now);
                         full = true;
@@ -255,6 +266,7 @@ fn main_loop(
                     }
                     Some("hello") => rt_.hello(&m),
                     Some("pointer") => rt_.link_pointer(&m, now),
+                    Some("key") => rt_.link_key(&m, now),
                     Some("action") => {
                         if let (Some(tag), Some(id)) = (m.get(1), m.get(2)) {
                             rt_.notice_action(tag, id, now);
@@ -283,6 +295,12 @@ fn main_loop(
             // The shell is gone: run on alone rather than spin on its socket.
             if rt_.link.as_ref().is_some_and(|l| l.closed()) {
                 rt_.shell_gone(now);
+                // Nobody types for us now: read the keyboard again.
+                if let Input::Keyboard(dev @ None, path) = &mut input {
+                    if !rt_.paused {
+                        *dev = evdev::Device::open(path).ok();
+                    }
+                }
             }
         }
         if portal_at.is_some_and(|i| fds[i].revents != 0) {

@@ -537,6 +537,15 @@ impl Driver {
         self
     }
 
+    /// The shell types a key: `key <code> <value>`.
+    pub fn shell_key(&mut self, code: u16, value: i32) -> &mut Driver {
+        let m = gh0st_core::link::key_message(code, value);
+        self.now += 30;
+        self.rt.link_key(&m, self.now);
+        self.rt.tick(self.now);
+        self
+    }
+
     /// Several `pointer` messages read in one wake, as after a slow frame:
     /// no frame is drawn between them.
     pub fn shell_burst(&mut self, messages: &[&[&str]]) -> &mut Driver {

@@ -28,6 +28,31 @@ pub const OFFERS_POINTER: &str = "pointer";
 /// front: the app's menu then has a Home row, for a finger or a mouse.
 pub const OFFERS_HOME: &str = "home";
 
+/// What the shell's `hello` adds when it can type into the app: the app's
+/// `hello` answers with the same word when it reads no keyboard of its own
+/// and takes `key` messages instead. The shell then holds the keyboard
+/// while the app is in front, so no other program reads what is typed.
+pub const OFFERS_KEYS: &str = "keys";
+
+/// `key <code> <value>`: a key of the device's keyboard, as evdev gives it:
+/// 1 down, 0 up, 2 a repeat.
+pub fn key_message(code: u16, value: i32) -> [String; 3] {
+    ["key".into(), code.to_string(), value.to_string()]
+}
+
+/// A `key` message's code and value.
+pub fn key_of(m: &[String]) -> Option<(u16, i32)> {
+    match m {
+        [verb, code, value] if verb == "key" => {
+            let value: i32 = value.parse().ok()?;
+            (0..=2)
+                .contains(&value)
+                .then_some((code.parse().ok()?, value))
+        }
+        _ => None,
+    }
+}
+
 /// `pointer <verb> <x> <y> [more]`: a pointer event on the app's page, in
 /// its screen pixels. The verbs are `press`, `release`, `move`, `wheel`
 /// (with its notches), `cancel`, `menu` (the right button) and `back` (the
@@ -397,6 +422,17 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_survives_the_trip_and_nothing_else_reads_as_one() {
+        let m = key_message(30, 2);
+        assert_eq!(key_of(&m), Some((30, 2)));
+        let bad = |w: &[&str]| key_of(&w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(bad(&["key", "30", "3"]), None);
+        assert_eq!(bad(&["key", "70000", "1"]), None);
+        assert_eq!(bad(&["key", "30"]), None);
+        assert_eq!(bad(&["pointer", "30", "1"]), None);
+    }
 
     #[test]
     fn a_bar_survives_the_trip_and_tabs_in_a_title_do_not_split_it() {

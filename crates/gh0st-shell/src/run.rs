@@ -2294,6 +2294,11 @@ impl Shell {
                 // Over an app the shell only listens: Tab reaches the app too.
                 if self.app_front() {
                     self.tab_hold.key(c, v, now, self.held.len() == 1);
+                    // One the shell types into gets every key, as it would
+                    // from the device.
+                    if let Some(t) = self.tasks.front() {
+                        t.type_key(c, v);
+                    }
                 }
                 if let Some(k) = self.kb.event(c, v, now) {
                     self.on_key(k, now);
@@ -2820,6 +2825,7 @@ impl Shell {
             m.push(link::OFFERS_POINTER.into());
         }
         m.push(link::OFFERS_HOME.into());
+        m.push(link::OFFERS_KEYS.into());
         m
     }
 
@@ -2966,7 +2972,7 @@ impl Shell {
                 self.go_dark();
             }
             Err(_) => {
-                self.input.grab(false);
+                self.sync_grab();
                 self.keep_front_on(now);
             }
         }
@@ -2994,7 +3000,7 @@ impl Shell {
                 self.enter_locked(now);
             }
             Err(name) => {
-                self.input.grab(false);
+                self.sync_grab();
                 self.tab_hold.reset();
                 self.sync_strip(now);
                 if let Some(name) = name {
@@ -3440,6 +3446,7 @@ impl Shell {
         let mut lock = false;
         let mut unlock: Option<Vec<u8>> = None;
         let mut close_hint = false;
+        let mut regrab = false;
         if let Some(t) = self.tasks.iter_mut().find(|t| t.pgid == pgid) {
             let front = t.state == tasks::State::Front;
             while let Some(mut m) = t.link.as_ref().and_then(|l| l.recv()) {
@@ -3461,6 +3468,9 @@ impl Shell {
                     Some("hello") => {
                         t.linked = true;
                         t.link_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+                        t.takes_keys =
+                            t.link_v >= 5 && m.iter().skip(2).any(|w| w == link::OFFERS_KEYS);
+                        regrab = true;
                     }
                     Some("toast") => toasts.extend(m.get(1).cloned()),
                     Some("bar") => t.bar = link::Bar::parse(&m).flatten(),
@@ -3504,8 +3514,13 @@ impl Shell {
                 t.link = None;
                 t.awake = false;
                 t.takes_mouse = false;
+                regrab |= std::mem::take(&mut t.takes_keys);
                 released |= std::mem::take(&mut t.in_use);
             }
+        }
+        // It types through the shell now, or reads the keyboard again.
+        if regrab {
+            self.sync_grab();
         }
         // In use until now: the Lock after count starts again from here.
         if released && self.dark_since.is_some() && !self.apps_locked {
@@ -5445,6 +5460,7 @@ impl Shell {
             argv
         };
         let sandboxed = self.on_device && iso.sandbox;
+        let mut keyboard = None;
         let argv = if sandboxed {
             let user = notify::user_dir();
             let own = sandbox::notice_dir(&user, &stem);
@@ -5457,9 +5473,30 @@ impl Shell {
                 .map(PathBuf::from)
                 .unwrap_or_default();
             let host = sandbox::Host::read(&home, &runtime);
+            // Its own keyboard, the only input device it sees: no app in a
+            // sandbox reads or types into another's keys. Fail closed, as
+            // for the sandbox: without one it would see the device's.
+            let (kb, node) = match app_keyboard() {
+                Ok(k) => k,
+                Err(e) => {
+                    eprintln!("gh0st shell: app keyboard: {e}");
+                    self.sound(Sound::Error);
+                    self.toast(format!("Couldn't open {}: no keyboard", app.entry.name));
+                    return;
+                }
+            };
+            keyboard = Some(kb);
+            let input = gh0st_core::uinput::sandbox_input(&node);
+            let extra = sandbox::Extra {
+                empty: &input.empty,
+                dirs: &input.dirs,
+                devices: &input.devices,
+                symlinks: &input.symlinks,
+                ..sandbox::Extra::default()
+            };
             // Fail closed: an app the user expects isolated never starts
             // outside its sandbox.
-            match sandbox::argv(&host, iso.grants, &stem, &user, &argv)
+            match sandbox::argv_with(&host, iso.grants, &stem, &user, &argv, &extra)
                 .filter(|_| Path::new(sandbox::BWRAP).exists())
             {
                 Some(a) => a,
@@ -5518,7 +5555,10 @@ impl Shell {
             keymap: keys::SYM_MAP_PATH,
         };
         let pause = app.entry.terminal && app.entry.sysplause;
-        self.input.grab(false);
+        // An app with a keyboard of its own never sees the device's: the
+        // shell keeps it. Any other may read it until its `hello` says it
+        // takes keys from the shell.
+        self.input.grab(keyboard.is_some());
         self.display.suspend();
         let (link, app_end) = match Link::pair() {
             Ok((l, a)) => (Some(l), Some(a)),
@@ -5605,6 +5645,8 @@ impl Shell {
             in_use: false,
             bar: None,
             takes_mouse: false,
+            takes_keys: false,
+            keyboard,
         });
         self.esc = EscHold::default();
         self.toast = None;
@@ -5682,10 +5724,18 @@ impl Shell {
         let device = self.bar_key(link::Bar::default());
         let t_theme = self.t;
         let mut frame = self.canvas_for_overlay();
+        let held = self.held.clone();
         let Some(t) = self.tasks.front_mut() else {
             self.spare = Some(frame);
             return Err(None);
         };
+        // Its own keyboard lets go of what is held, as the device's would
+        // for a reader that stopped: no key stays down behind.
+        if t.keyboard.is_some() {
+            for &c in &held {
+                t.type_key(c, 0);
+            }
+        }
         // An app that declares it but never joined the link can't be told
         // to pause, so it runs behind only if the user said so.
         let background = apps::runs_behind(&self.config, &t.id, t.background && t.linked);
@@ -5761,6 +5811,7 @@ impl Shell {
         t.mem_kb = None;
         t.keeps_on = false;
         let pgid = t.pgid;
+        let typed = t.typed_into();
         if std::mem::take(&mut t.sound_parked) {
             audio(self.audio_exe.as_deref(), "unpark", Some(pgid));
         }
@@ -5768,8 +5819,12 @@ impl Shell {
         if self.debug {
             eprintln!("gh0st shell: resumed {} at {}", t.name, now - self.t0);
         }
-        self.input.grab(false);
-        self.input.flush_readers();
+        if typed {
+            self.input.grab(true);
+        } else {
+            self.input.grab(false);
+            self.input.flush_readers();
+        }
         child::cont(pgid);
         self.esc = EscHold::default();
         self.esc_down = false;
@@ -5821,11 +5876,17 @@ impl Shell {
 
     /// The keyboard is the shell's alone while it is in front and some app
     /// is paused, so a paused app queues none of the shell's keys, and while
-    /// locked or dark, so no app behind reads the password.
+    /// locked or dark, so no app behind reads the password. Over an app the
+    /// shell types into, it is the shell's too: no other program reads what
+    /// is typed there (`docs/isolation.md`). Only an app that reads the
+    /// device's keyboard itself, a stock app outside a sandbox, has it.
     fn sync_grab(&mut self) {
-        let want = !self.app_front()
-            && (self.tasks.any_paused()
-                || matches!(self.screen, Screen::Locked | Screen::Off | Screen::Prompt));
+        let want = if self.app_front() {
+            self.tasks.front().is_some_and(|t| t.typed_into())
+        } else {
+            self.tasks.any_paused()
+                || matches!(self.screen, Screen::Locked | Screen::Off | Screen::Prompt)
+        };
         if !self.input.grab(want) && want && self.screen == Screen::Prompt {
             // Another program holds the keyboard: it would read the password.
             self.refuse_prompts("The keyboard is taken: can't ask");
@@ -6266,6 +6327,41 @@ impl Shell {
     }
 }
 
+/// A keyboard for one sandboxed app, from root's helper: the descriptor
+/// the shell types into and the node the sandbox shows. About 0.1 s, once
+/// per start.
+fn app_keyboard() -> Result<(std::os::fd::OwnedFd, PathBuf), String> {
+    use std::os::unix::net::UnixStream;
+    let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
+    let mut child = std::process::Command::new("pkexec")
+        .args(["/usr/libexec/gh0st-helper", "app-keyboard"])
+        .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(
+            theirs,
+        )))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("pkexec: {e}"))?;
+    let got = gh0st_core::fdpass::recv(ours.as_raw_fd(), APP_KEYBOARD_MS);
+    if got.is_err() {
+        let _ = child.kill();
+    }
+    // It ends once it has sent, or was killed: never left to the reaper.
+    let _ = child.wait();
+    let (msg, fd) = got.map_err(|e| format!("helper: {e}"))?;
+    let fd = fd.ok_or("helper sent no keyboard")?;
+    gh0st_core::uinput::cloexec(&fd);
+    let msg = String::from_utf8_lossy(&msg);
+    let node = msg
+        .strip_prefix("node ")
+        .and_then(gh0st_core::uinput::node_of)
+        .ok_or_else(|| format!("helper said {msg:?}"))?;
+    if !gh0st_core::uinput::wait_node(&node, APP_KEYBOARD_NODE_MS) {
+        return Err(format!("{}: never made", node.display()));
+    }
+    Ok((fd, node))
+}
+
 /// `gh0st audio VERB [PGID]` as a child, since pactl can take a while.
 /// Says, as a notice that stays, that app `id` may have failed for want of
 /// what its sandbox keeps out. Enter opens Settings.
@@ -6289,6 +6385,12 @@ fn sandbox_hint(id: &str, name: &str) {
     };
     let _ = notify::post(&notify::user_dir(), &n);
 }
+
+/// How long root's helper may take to make an app's keyboard: a cold
+/// pkexec took 0.4 s on the device.
+const APP_KEYBOARD_MS: u64 = 3000;
+/// How long udev may take to make its node.
+const APP_KEYBOARD_NODE_MS: u64 = 1000;
 
 /// A sandboxed app that fails sooner than this after its start gets a
 /// hint that its sandbox may be why.

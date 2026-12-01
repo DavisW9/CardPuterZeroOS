@@ -252,6 +252,9 @@ pub(crate) struct Runtime {
     pub shell_bar: bool,
     /// The shell takes `home`: the menu has a Home row.
     shell_home: bool,
+    /// The shell types into the app (`key` messages): it reads no keyboard
+    /// of its own.
+    pub shell_keys: bool,
     /// The `bar` message sent last, so an unchanged bar sends nothing.
     bar_sent: Option<Vec<String>>,
     /// Files the app was started with, for [`Page::opened`] after start.
@@ -341,6 +344,7 @@ impl Runtime {
             shell_v: 0,
             shell_bar: false,
             shell_home: false,
+            shell_keys: false,
             bar_sent: None,
             files: Vec::new(),
             open_log: Vec::new(),
@@ -1343,6 +1347,7 @@ impl Runtime {
     pub fn hello(&mut self, m: &[String]) {
         self.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
         self.shell_home = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_HOME);
+        self.shell_keys = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_KEYS);
         let offered =
             self.shell_v >= 4 && m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_BAR);
         if offered != self.shell_bar {
@@ -1357,10 +1362,22 @@ impl Runtime {
         }
     }
 
+    /// The shell's `key` message: a key it typed for the app. Heard only
+    /// once its `hello` offered `keys`; the app reads no keyboard then.
+    pub fn link_key(&mut self, m: &[String], now: u64) {
+        if !self.shell_keys || self.paused {
+            return;
+        }
+        if let Some((code, value)) = gh0st_core::link::key_of(m) {
+            self.raw_key(code, value, now);
+        }
+    }
+
     /// The shell is gone: the app draws its own bar from now on.
     pub fn shell_gone(&mut self, now: u64) {
         self.link = None;
         self.shell_home = false;
+        self.shell_keys = false;
         if std::mem::take(&mut self.shell_bar) {
             let h24 = self.h24();
             self.bar.refresh(h24, now);

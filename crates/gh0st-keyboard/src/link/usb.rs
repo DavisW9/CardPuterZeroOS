@@ -1,7 +1,8 @@
 //! The USB keyboard. Root builds the gadget (`gh0st-helper usb-hid hold`)
 //! and holds it while this side keeps the helper's stdin open; the helper
-//! prints each function's device node and the controller's state. Reports
-//! go to the nodes the helper made ours.
+//! sends each function's device node open, over a socket, and the
+//! controller's state. The nodes stay root's, so no other program of the
+//! user writes to the host; reports go to the descriptors the helper sent.
 //!
 //! A node takes one report until the host collects it, so each keeps a
 //! queue, drained on a short timer only while it isn't empty: a press and
@@ -9,9 +10,9 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 
 use super::{Cable, Event, UsbState};
 use crate::hid::report::Report;
@@ -76,7 +77,11 @@ pub struct Usb {
     hub: PathBuf,
     state: UsbState,
     stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
+    /// Our end of the helper's stdout, a socket.
+    stdout: Option<OwnedFd>,
+    /// A node line without a descriptor opens its path: a test's stand-in
+    /// helper, never the real one, whose nodes only root opens.
+    by_path: bool,
     pid: Option<i32>,
     /// Spawned, and not yet handed to the SDK to reap.
     fresh: Option<i32>,
@@ -94,10 +99,13 @@ impl Usb {
     /// The USB keyboard on the device.
     pub fn new() -> Usb {
         let argv = ["pkexec", HELPER, "usb-hid", "hold"];
-        Usb::with(
-            argv.iter().map(|s| s.to_string()).collect(),
-            PathBuf::from(HUB),
-        )
+        Usb {
+            by_path: false,
+            ..Usb::with(
+                argv.iter().map(|s| s.to_string()).collect(),
+                PathBuf::from(HUB),
+            )
+        }
     }
 
     /// With another helper command and hub path: for tests.
@@ -108,6 +116,7 @@ impl Usb {
             state: UsbState::Off,
             stdin: None,
             stdout: None,
+            by_path: true,
             pid: None,
             fresh: None,
             line: Vec::new(),
@@ -137,10 +146,18 @@ impl Usb {
         let Some((cmd, args)) = self.argv.split_first() else {
             return;
         };
+        let (ours, theirs) = match socket_pair() {
+            Ok(p) => p,
+            Err(e) => {
+                self.state = UsbState::Failed;
+                self.why = Some(e.to_string());
+                return;
+            }
+        };
         let child = Command::new(cmd)
             .args(args)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::from(theirs))
             .stderr(Stdio::null())
             .spawn();
         let mut child = match child {
@@ -151,12 +168,9 @@ impl Usb {
                 return;
             }
         };
-        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-        if let Some(out) = &stdout {
-            let _ = gh0st_core::rt::set_nonblock_cloexec(out.as_raw_fd());
-        }
-        self.stdin = stdin;
-        self.stdout = stdout;
+        let _ = gh0st_core::rt::set_nonblock_cloexec(ours.as_raw_fd());
+        self.stdin = child.stdin.take();
+        self.stdout = Some(ours);
         let pid = child.id() as i32;
         self.pid = Some(pid);
         self.fresh = Some(pid);
@@ -196,7 +210,7 @@ impl Usb {
         };
     }
 
-    fn line(&mut self, line: &str) {
+    fn line(&mut self, line: &str, fd: Option<OwnedFd>) {
         let mut w = line.splitn(3, ' ');
         match (w.next(), w.next(), w.next()) {
             (Some("node"), Some(name), Some(path)) => {
@@ -206,7 +220,12 @@ impl Usb {
                     "consumer" => CONSUMER,
                     _ => return,
                 };
-                match open(Path::new(path)) {
+                let node = match fd {
+                    Some(fd) => Ok(std::fs::File::from(fd)),
+                    None if self.by_path => open(Path::new(path)),
+                    None => Err(std::io::Error::other("sent without its node")),
+                };
+                match node {
                     Ok(f) => {
                         self.ports[i] = Some(Port {
                             node: Box::new(f),
@@ -227,19 +246,23 @@ impl Usb {
     }
 
     fn read_helper(&mut self) {
-        let Some(out) = &mut self.stdout else { return };
-        let mut buf = [0u8; 512];
-        loop {
-            match out.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => self.line.extend_from_slice(&buf[..n]),
-                Err(_) => break,
+        let Some(out) = self.stdout.as_ref().map(|o| o.as_raw_fd()) else {
+            return;
+        };
+        // A node comes as one message with its descriptor; the states as
+        // lines. Read with recvmsg only: a plain read drops descriptors.
+        while let Ok((bytes, fd)) = gh0st_core::fdpass::recv(out, 0) {
+            if let Some(fd) = fd {
+                let s = String::from_utf8_lossy(&bytes);
+                self.line(s.trim_end_matches('\n'), Some(fd));
+                continue;
             }
+            self.line.extend_from_slice(&bytes);
         }
         while let Some(i) = self.line.iter().position(|&b| b == b'\n') {
             let l: Vec<u8> = self.line.drain(..=i).collect();
             let s = String::from_utf8_lossy(&l[..l.len() - 1]).into_owned();
-            self.line(&s);
+            self.line(&s, None);
         }
     }
 
@@ -273,6 +296,22 @@ impl Default for Usb {
     fn default() -> Self {
         Usb::new()
     }
+}
+
+/// The helper's stdout. On Linux each message is a packet of its own, so a
+/// node's descriptor never rides with another line.
+fn socket_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    #[cfg(target_os = "linux")]
+    let kind = libc::SOCK_SEQPACKET;
+    #[cfg(not(target_os = "linux"))]
+    let kind = libc::SOCK_STREAM;
+    let mut fds = [0; 2];
+    // SAFETY: socketpair fills two descriptors into a local array.
+    if unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: both were just made, and are ours alone.
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
 fn open(path: &Path) -> std::io::Result<std::fs::File> {
@@ -377,5 +416,25 @@ impl Cable for Usb {
     fn stop(&mut self) {
         self.close();
         self.state = UsbState::Off;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_real_keyboard_opens_no_node_by_its_path() {
+        let d = std::env::temp_dir().join(format!("gh0st-kb-path-{}", std::process::id()));
+        std::fs::write(&d, b"").unwrap();
+        let mut u = Usb::new();
+        u.line(&format!("node keyboard {}", d.display()), None);
+        assert!(u.ports[KEYBOARD].is_none(), "a path alone opens nothing");
+        assert!(u.why.is_some());
+        // A test's stand-in helper may name one.
+        let mut t = Usb::with(Vec::new(), PathBuf::new());
+        t.line(&format!("node keyboard {}", d.display()), None);
+        assert!(t.ports[KEYBOARD].is_some());
+        let _ = std::fs::remove_file(&d);
     }
 }

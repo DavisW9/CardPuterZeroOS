@@ -907,3 +907,29 @@ fn a_linked_apps_first_page_esc_shows_the_strip_and_a_let_go_wakes_nothing() {
     let after = shell[gone..].matches("wake at").count();
     assert!(after <= 1, "{after} wakes after the let go:\n{shell}");
 }
+
+#[test]
+fn the_shell_types_into_an_app_that_takes_keys_and_into_no_other() {
+    let s = Sim::new("keys");
+    s.app(
+        "rec",
+        "Voice",
+        "",
+        "",
+        &["send hello\t5\tkeys".into(), "wait 20000".into()],
+    );
+    let (log, _) = s.run_v("wait 600\nenter\nwait 800\ntype a\nwait 600\n", "5");
+    assert!(
+        log.contains("rec got hello 5 bar pointer home keys"),
+        "{log}"
+    );
+    assert!(log.contains("rec got key 30 1"), "{log}");
+    assert!(log.contains("rec got key 30 0"), "{log}");
+    // One that never answers `keys` reads the keyboard itself: no key
+    // comes over the link.
+    let s = Sim::new("nokeys");
+    s.app("rec", "Voice", "", "", &["wait 20000".into()]);
+    let (log, _) = s.run_v("wait 600\nenter\nwait 800\ntype a\nwait 600\n", "5");
+    assert!(log.contains("rec got hello"), "{log}");
+    assert!(!log.contains("got key"), "{log}");
+}

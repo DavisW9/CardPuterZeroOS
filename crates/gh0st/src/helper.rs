@@ -19,6 +19,7 @@
 //!     gh0st-helper rfkill bluetooth|wlan on|off
 //!     gh0st-helper usb-power on|off
 //!     gh0st-helper usb-hid hold                  until stdin closes
+//!     gh0st-helper app-keyboard
 //!     gh0st-helper bt-classic on|off
 //!     gh0st-helper wifi-powersave on|off
 //!     gh0st-helper hotspot on|off
@@ -43,10 +44,19 @@
 //!     gh0st-helper setup-finish                  setup only
 //!     gh0st-helper files-worker                  password, never in setup
 //!
-//! `usb-hid hold` builds the Keyboard app's USB gadget, prints `node NAME
-//! PATH` for each function and `state WORD` as the host takes it, and
-//! takes it down when stdin closes. The app keeps the pipe, so however it
-//! ends, the host sees the keyboard unplugged and lets go of every key.
+//! `usb-hid hold` builds the Keyboard app's USB gadget, sends `node NAME
+//! PATH` with the node open for each function and prints `state WORD` as
+//! the host takes it, and takes it down when stdin closes. Its stdout must
+//! be a socket: the nodes stay root's alone, so no other program of the
+//! user, sandboxed or not, writes to the host. The app keeps the pipe, so
+//! however it ends, the host sees the keyboard unplugged and lets go of
+//! every key.
+//!
+//! `app-keyboard` makes a virtual keyboard with the device keyboard's keys
+//! and sends `node eventN` on stdin, a socket, with the device's uinput
+//! descriptor: the shell types into it for one sandboxed app, which sees no
+//! other input device (`docs/isolation.md`). The device goes when the
+//! shell closes it.
 //!
 //! `files-worker` is Files' root mode, and the one verb that is not a
 //! fixed job: it hands the caller a root Files worker, as much power as
@@ -130,6 +140,8 @@ pub enum Verb {
     UsbPower(bool),
     /// The Keyboard app's USB gadget, held while stdin is open.
     UsbHid,
+    /// A virtual keyboard for one sandboxed app, handed to the shell.
+    AppKeyboard,
     /// Files' root worker: exec'd, with the caller's socket on fd 3.
     FilesWorker,
     VerifyPassword,
@@ -209,6 +221,9 @@ impl Verb {
             // A keyboard that needs a cable and the side switch, typing
             // only what the app that holds it sends.
             | Verb::UsbHid
+            // A keyboard only its holder types into, which udev keeps off
+            // every seat. Outside a sandbox the caller reads the real one.
+            | Verb::AppKeyboard
             // The radio the user already turned on, one half of it.
             | Verb::BtClassic(_)
             | Verb::Power(_)
@@ -262,6 +277,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["rfkill", "wlan", s] => Verb::Rfkill(Radio::Wlan, on(s)?),
         ["usb-power", s] => Verb::UsbPower(on(s)?),
         ["usb-hid", "hold"] => Verb::UsbHid,
+        ["app-keyboard"] => Verb::AppKeyboard,
         ["files-worker"] => Verb::FilesWorker,
         ["verify-password"] => Verb::VerifyPassword,
         ["bt-classic", s] => Verb::BtClassic(on(s)?),
@@ -516,6 +532,10 @@ fn bt_classic(on: bool) -> Result<(), String> {
 /// Builds the USB keyboard, binds it, and holds it until stdin closes.
 fn usb_hid_hold() -> Result<(), String> {
     use gh0st_core::hidgadget::{self, Real};
+    use std::os::fd::AsRawFd;
+    if !fd_is_socket(1) {
+        return Err("usb-hid hold wants a socket on stdout".into());
+    }
     let _ = run(&["modprobe", "libcomposite"]);
     if !Path::new(hidgadget::CONFIGFS).exists() {
         run(&["mount", "-t", "configfs", "none", "/sys/kernel/config"])?;
@@ -530,19 +550,24 @@ fn usb_hid_hold() -> Result<(), String> {
         hidgadget::teardown(&mut fs, &root);
         return Err(format!("usb gadget: {e}"));
     }
-    // The nodes are the user's alone, not every member of a group's.
-    let uid: Option<u32> = std::env::var("PKEXEC_UID")
-        .ok()
-        .and_then(|u| u.parse().ok());
+    // The nodes stay root's: the caller gets each one open, and no other
+    // program of the user can write to the host.
     for (name, node) in hidgadget::nodes(&root, Path::new(hidgadget::HIDG_CLASS)) {
-        if let (Some(uid), Ok(c)) = (uid, CString::new(node.as_os_str().as_encoded_bytes())) {
+        if let Ok(c) = CString::new(node.as_os_str().as_encoded_bytes()) {
             // SAFETY: chown and chmod on a path we own as root.
             unsafe {
-                libc::chown(c.as_ptr(), uid, u32::MAX);
+                libc::chown(c.as_ptr(), 0, 0);
                 libc::chmod(c.as_ptr(), 0o600);
             }
         }
-        say(&format!("node {name} {}\n", node.display()));
+        let sent = open_rw(&node).and_then(|f| {
+            let line = format!("node {name} {}\n", node.display());
+            gh0st_core::fdpass::send(1, line.as_bytes(), f.as_raw_fd())
+        });
+        if let Err(e) = sent {
+            hidgadget::teardown(&mut fs, &root);
+            return Err(format!("{}: {e}", node.display()));
+        }
     }
     let state = std::fs::File::open(Path::new(hidgadget::UDC_CLASS).join(&udc).join("state"))
         .map_err(|e| format!("udc state: {e}"))?;
@@ -809,11 +834,38 @@ fn files_worker() -> i32 {
 }
 
 fn stdin_is_socket() -> bool {
-    // SAFETY: fstat into a zeroed stat struct on fd 0.
+    fd_is_socket(0)
+}
+
+fn fd_is_socket(fd: i32) -> bool {
+    // SAFETY: fstat into a zeroed stat struct.
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
-        libc::fstat(0, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK
+        libc::fstat(fd, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK
     }
+}
+
+fn open_rw(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// A virtual keyboard like the device's, sent to the caller on stdin with
+/// its event node's name. The caller holds the device from here.
+fn app_keyboard() -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    if !stdin_is_socket() {
+        return Err("app-keyboard wants a socket on stdin".into());
+    }
+    let like = gh0st_core::evdev::find().ok_or("no device keyboard")?;
+    let (fd, event) =
+        gh0st_core::uinput::keyboard_like(&like).map_err(|e| format!("/dev/uinput: {e}"))?;
+    gh0st_core::fdpass::send(0, format!("node {event}").as_bytes(), fd.as_raw_fd())
+        .map_err(|e| format!("send: {e}"))
 }
 
 /// Puts the socket on fd 3, nothing on 0 and 1, and execs the worker with
@@ -1101,6 +1153,7 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::Rfkill(radio, on) => rfkill::set(radio, !on).map_err(|e| format!("/dev/rfkill: {e}")),
         Verb::UsbPower(on) => usb_power(on),
         Verb::UsbHid => usb_hid_hold(),
+        Verb::AppKeyboard => app_keyboard(),
         // main runs it before auth, as it reads its own line.
         Verb::FilesWorker => Err("files-worker runs from main".into()),
         Verb::VerifyPassword => Ok(()),
@@ -1297,7 +1350,7 @@ pub fn main(args: &[String]) -> i32 {
              regdom XX | cpu balanced|power-saver|performance | hostname NAME | swap MB | \
              swap-comp zstd|lz4|lzo-rle | swappiness 0..200 | set-time EPOCH | ntp on|off | \
              dhcp-hostname on|off | \
-             ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | bt-classic on|off | \
+             ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | app-keyboard | bt-classic on|off | \
              wifi-powersave on|off | hotspot on|off | hotspot name NAME | hotspot password | \
              hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | root-place STEM PID | root-grant STEM on|off | \
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
@@ -1370,6 +1423,13 @@ mod tests {
         assert!(!Verb::UsbHid.gated());
         assert_eq!(parse(&args("usb-hid")), None);
         assert_eq!(parse(&args("usb-hid hold now")), None);
+    }
+
+    #[test]
+    fn an_app_keyboard_takes_no_arguments_and_no_password() {
+        assert_eq!(parse(&args("app-keyboard")), Some(Verb::AppKeyboard));
+        assert!(!Verb::AppKeyboard.gated());
+        assert_eq!(parse(&args("app-keyboard event3")), None);
     }
 
     #[test]
