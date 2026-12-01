@@ -4,6 +4,7 @@
 #   build-image.sh fetch          download and verify every pinned input
 #   build-image.sh debs           build our packages, index both local repos
 #   build-image.sh camd           build the camera helper into /out/camd
+#   build-image.sh sdk            the SDK v1 kit for C, C++ and Python into /out/sdk
 #   build-image.sh image VARIANT  rootfs, partitions, disk image (release)
 #   build-image.sh check VARIANT  tier 1 checks on the last image
 #   build-image.sh smoke          first boot of the release image in QEMU
@@ -300,6 +301,9 @@ case ${1:-} in
     camd) build_camd && mkdir -p /out/camd && cp "$WORK/camd/gh0st-camd" /out/camd/ ;;
     # And the media helper, for scripts/deploy.sh media.
     mediad) build_mediad && mkdir -p /out/mediad && cp "$WORK/mediad/gh0st-mediad" /out/mediad/ ;;
+    # libgh0st_app against trixie's glibc, with the headers and the Python
+    # package: what a C, C++ or Python app builds on (docs/sdk-c.md).
+    sdk) "$SRC/crates/gh0st-app-c/kit.sh" /out/sdk ;;
     # The drivers alone, staged into os/out/modules, to try on a device.
     modules) install_kernel_headers && rm -rf /out/modules &&
         "$OS/packages/gh0st-panel-modules/stage.sh" /out/modules ;;
