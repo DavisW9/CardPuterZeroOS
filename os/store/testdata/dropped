@@ -1,4 +1,5 @@
-bash	named like a Debian or Gh0st OS package
+badver	bad version
 evil	deb URL not on M5's GitHub release
-needsfoo	needs foo (>= 2)
-takeover	takes over coreutils
+oldarch	architecture armhf
+renamed	the deb is other
+twice	listed twice

@@ -6,24 +6,42 @@
 /// set, since removing a kernel rewrites `/boot/firmware`.
 const KEEP: &[&str] = &["^gh0st", "^linux-image-", "^raspi-firmware$"];
 
-/// apt options that keep [`KEEP`] and `also`, by exact name, out of
-/// autoremove. apt keeps what a kept package needs too.
-pub fn keep_args(also: &[String]) -> Vec<String> {
+/// apt options that keep [`KEEP`] out of autoremove. apt keeps what a
+/// kept package needs too.
+pub fn keep_args() -> Vec<String> {
     KEEP.iter()
-        .map(|p| p.to_string())
-        .chain(also.iter().map(|n| format!("^{}$", escape(n))))
         .flat_map(|p| ["-o".to_string(), format!("APT::NeverAutoRemove::={p}")])
         .collect()
 }
 
-/// A package name as a regex that matches only it: `.` and `+` are its
-/// only characters with a meaning there.
-fn escape(name: &str) -> String {
-    name.chars()
-        .flat_map(|c| match c {
-            '.' | '+' => vec!['\\', c],
-            c => vec![c],
-        })
+/// Every package the Store ever installed beside an app that used it
+/// without asking (mirror.py's TOOLS and MODULES, which were the only
+/// source). The new ones went in marked auto, kept from autoremove by
+/// the installed apps' catalog lines, which no longer name them.
+#[rustfmt::skip]
+const OLD_EXTRAS: &[&str] = &[
+    "7zip", "alsa-utils", "bc", "bzip2", "cpio", "curl", "dirmngr", "dos2unix", "espeak-ng",
+    "ethtool", "exfatprogs", "fbset", "gdisk", "gettext-base", "git", "gpg", "gpgv",
+    "inotify-tools", "iputils-arping", "iw", "jq", "lsb-release", "mpg123", "net-tools", "ntfs-3g",
+    "parted", "patch", "pciutils", "python-is-python3", "python3-aiohttp", "python3-bleak",
+    "python3-bs4", "python3-cairo", "python3-cryptography", "python3-dbus", "python3-evdev",
+    "python3-flask", "python3-gi", "python3-gpiozero", "python3-jinja2", "python3-lgpio",
+    "python3-libcamera", "python3-lxml", "python3-netifaces", "python3-numpy", "python3-opencv",
+    "python3-paho-mqtt", "python3-pexpect", "python3-picamera2", "python3-pil", "python3-pip",
+    "python3-psutil", "python3-pulsectl", "python3-pyaudio", "python3-pygame", "python3-pyte",
+    "python3-pyudev", "python3-qrcode", "python3-requests", "python3-rich", "python3-rpi-lgpio",
+    "python3-serial", "python3-smbus", "python3-smbus2", "python3-spidev", "python3-tqdm",
+    "python3-urllib3", "python3-venv", "python3-virtualenv", "python3-websockets", "python3-yaml",
+    "socat", "sox", "sqlite3", "unzip", "v4l-utils", "wget", "whiptail", "wireless-tools",
+    "xdg-utils", "xmlstarlet", "xz-utils", "zip", "zstd",
+];
+
+/// Of what autoremove would take, the Store's old extras.
+pub fn old_extras(removes: &[(String, String)]) -> Vec<String> {
+    removes
+        .iter()
+        .filter(|(n, _)| OLD_EXTRAS.contains(&n.as_str()))
+        .map(|(n, _)| n.clone())
         .collect()
 }
 
@@ -62,14 +80,18 @@ mod tests {
     }
 
     #[test]
-    fn kept_names_match_only_themselves() {
-        let args = keep_args(&["libstdc++6".into(), "python3.13".into()]);
-        assert_eq!(args.len(), 2 * (KEEP.len() + 2));
-        assert!(
-            args.iter()
-                .all(|a| a == "-o" || a.starts_with("APT::NeverAutoRemove::="))
+    fn only_the_stores_old_extras_are_kept() {
+        let r = |n: &str| (n.to_string(), "1".to_string());
+        assert_eq!(
+            old_extras(&[r("zstd"), r("libfoo1"), r("python3-numpy")]),
+            ["zstd", "python3-numpy"]
         );
-        assert!(args.contains(&"APT::NeverAutoRemove::=^libstdc\\+\\+6$".to_string()));
-        assert!(args.contains(&"APT::NeverAutoRemove::=^python3\\.13$".to_string()));
+        assert!(
+            OLD_EXTRAS.windows(2).all(|w| w[0] < w[1]),
+            "sorted, no twice"
+        );
+        let args = keep_args();
+        assert_eq!(args.len(), 2 * KEEP.len());
+        assert!(args.contains(&"APT::NeverAutoRemove::=^gh0st".to_string()));
     }
 }

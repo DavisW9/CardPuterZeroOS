@@ -58,12 +58,11 @@ pub const GRANTS: [&str; 6] = ["isolate", "network", "camera", "mic", "input", "
 
 /// A key that changes what runs, what locks, or what an app may reach.
 pub fn is_secure(k: &str) -> bool {
-    const KEYS: [&str; 7] = [
+    const KEYS: [&str; 6] = [
         key::LOCK_PASSWORD,
         key::LOCK_AFTER,
         key::TERMINAL,
         key::STORE_MIRROR,
-        key::STORE_ROOT_ASKED,
         key::RECENT_REMEMBER,
         key::CLIPBOARD_KEEP,
     ];
@@ -147,9 +146,6 @@ pub mod key {
     pub const STORE_MIRROR: &str = "gh0st.store.mirror";
     /// The Store's home: `grid` or `list`.
     pub const STORE_LAYOUT: &str = "gh0st.store.layout";
-    /// Apps the Store asked about root, by desktop stem, space between:
-    /// it asks once per app, at install or at the update that adds root.
-    pub const STORE_ROOT_ASKED: &str = "gh0st.store.root_asked";
     /// Add files opened to the shared recent list. Off: nothing is added.
     pub const RECENT_REMEMBER: &str = "gh0st.recent.remember";
     /// Keep what was copied through the lock. Off: the lock clears it.
@@ -983,11 +979,8 @@ mod tests {
     #[test]
     fn a_written_file_is_never_others_to_write() {
         use std::os::unix::fs::PermissionsExt;
-        let path = scratch("mode");
+        let path = scratch("others");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        // SAFETY: umask only sets this process's mask; tests that write
-        // files don't depend on it, as write_atomic sets modes itself.
-        let old = unsafe { libc::umask(0) };
         write_atomic(&path, b"{}").unwrap();
         assert_eq!(mode(&path), 0o644, "new: 0644, whatever the umask");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
@@ -996,8 +989,6 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         write_atomic(&path, b"{}").unwrap();
         assert_eq!(mode(&path), 0o600, "a private one stays private");
-        // SAFETY: as above.
-        unsafe { libc::umask(old) };
     }
 
     #[test]

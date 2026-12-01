@@ -126,8 +126,8 @@ impl Sim {
     }
 
     /// The catalog of [`publish`](Sim::publish), with a deb on the site that
-    /// matches it and `extras` as the line's last field.
-    fn publish_deb(&self, extras: &str) {
+    /// matches it. `old_extras` is an older catalog's last field, if any.
+    fn publish_deb(&self, old_extras: &str) {
         let deb = b"not really a deb";
         std::fs::write(self.dir.join("site/a.deb"), deb).unwrap();
         let text = self.publish(now() - 60, "acidzero\tA synth.\n");
@@ -135,7 +135,9 @@ impl Sim {
         let mut f: Vec<String> = line.split('\t').map(String::from).collect();
         f[3] = deb.len().to_string();
         f[4] = sha256(deb);
-        f.push(extras.into());
+        if !old_extras.is_empty() {
+            f.push(old_extras.into());
+        }
         let text = text.replace(line, &f.join("\t"));
         std::fs::write(self.dir.join("site/catalog"), text).unwrap();
     }
@@ -169,7 +171,6 @@ impl Sim {
             .env("GH0ST_POWER_SUPPLY", self.dir.join("power"))
             .env("GH0ST_NOTIFY_SYSTEM", self.dir.join("notify"))
             .env("GH0ST_DPKG_STATUS", self.dir.join("status"))
-            .env("GH0ST_STORE_PINS", self.dir.join("pins"))
             .output()
             .unwrap();
         assert!(
@@ -331,40 +332,6 @@ fn a_deb_that_doesnt_match_never_reaches_apt() {
 }
 
 #[test]
-fn a_pinned_app_keeps_debians_package_of_its_name_out_while_installed() {
-    let sim = Sim::new("pin");
-    let text = sim.publish(now() - 60, "acidzero\tA synth.\n");
-    let text = text.replace("\napp\t", "\napp-pin\t");
-    std::fs::write(sim.dir.join("site/catalog"), text).unwrap();
-    sim.job("refresh\nmirror auto\n");
-    let pins = || std::fs::read_to_string(sim.dir.join("pins")).ok();
-    let status = |v: &str| {
-        let s = format!("Package: acidzero\nStatus: install ok installed\nVersion: {v}\n");
-        std::fs::write(sim.dir.join("status"), s).unwrap();
-    };
-
-    // Debian's acidzero, newer than the app: the user put it there.
-    status("9.9-1");
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert!(st.detail.contains("Debian's acidzero"), "{}", st.detail);
-    assert_eq!(pins(), None);
-
-    // The pin lands before the download, which fails here (no deb), and
-    // goes again with the failure.
-    std::fs::write(sim.dir.join("status"), "").unwrap();
-    sim.job("install acidzero\nmirror github\n");
-    assert_eq!(pins(), None, "{}", sim.log());
-
-    // Installed and pinned, as a good install leaves it.
-    status("0.2.0");
-    let pin = gh0st_core::store::pins_text(&["acidzero"]);
-    std::fs::write(sim.dir.join("pins"), pin).unwrap();
-    // Removed: the pin goes with it.
-    sim.job("remove acidzero\nmirror auto\n");
-    assert_eq!(pins(), None, "{}", sim.log());
-}
-
-#[test]
 fn an_app_that_changed_since_the_user_looked_is_not_installed() {
     let sim = Sim::new("seen");
     sim.publish(now() - 60, "acidzero\tA synth.\n");
@@ -418,50 +385,10 @@ fn a_held_lock_reads_as_locked() {
 }
 
 #[test]
-fn extras_the_device_lacks_install_with_the_app_and_are_marked_auto() {
-    let sim = Sim::new("extras");
-    sim.publish_deb("gpg,zstd");
+fn an_app_installs_alone() {
+    let sim = Sim::new("alone");
+    sim.publish_deb("");
     sim.job("refresh\nmirror auto\n");
-    // gpg is there already: naming it to apt would mark it manual.
-    std::fs::write(
-        sim.dir.join("status"),
-        "Package: gpg\nStatus: install ok installed\nVersion: 2.4.7\n\n",
-    )
-    .unwrap();
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let log = sim.log();
-    let install = log
-        .lines()
-        .find(|l| l.starts_with("apt-get install -y"))
-        .unwrap();
-    assert!(install.ends_with(".deb zstd"), "{install}");
-    assert!(log.contains("apt-mark auto zstd\n"), "{log}");
-}
-
-#[test]
-fn an_extra_that_would_remove_something_is_left_out() {
-    let sim = Sim::new("extras-remove");
-    sim.publish_deb("evil,zstd");
-    sim.job("refresh\nmirror auto\n");
-    sim.set("removes-evil", true);
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let install = sim
-        .log()
-        .lines()
-        .find(|l| l.starts_with("apt-get install -y"))
-        .map(String::from)
-        .unwrap();
-    assert!(install.ends_with(".deb"), "{install}");
-}
-
-#[test]
-fn an_extra_apt_cant_install_never_stops_the_app() {
-    let sim = Sim::new("extras-broken");
-    sim.publish_deb("nope,zstd");
-    sim.job("refresh\nmirror auto\n");
-    sim.set("broken-nope", true);
     let st = sim.job("install acidzero\nmirror github\n");
     assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
     let log = sim.log();
@@ -474,23 +401,34 @@ fn an_extra_apt_cant_install_never_stops_the_app() {
 }
 
 #[test]
-fn an_installed_app_gets_extras_it_gained_with_the_next_updates() {
-    let sim = Sim::new("extras-topup");
-    sim.publish_deb("zstd");
+fn an_older_catalogs_pins_and_extras_change_nothing() {
+    let sim = Sim::new("old-lines");
+    sim.publish_deb("gpg,zstd");
+    let text = std::fs::read_to_string(sim.dir.join("site/catalog")).unwrap();
+    std::fs::write(
+        sim.dir.join("site/catalog"),
+        text.replace("\napp\t", "\napp-pin\t"),
+    )
+    .unwrap();
+    sim.job("refresh\nmirror auto\n");
+    let st = sim.job("install acidzero\nmirror github\n");
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+    let log = sim.log();
+    let install = log
+        .lines()
+        .find(|l| l.starts_with("apt-get install -y"))
+        .unwrap();
+    assert!(install.ends_with(".deb"), "{install}");
+    assert!(!log.contains("apt-mark"), "{log}");
+
+    // Up to date: an upgrade installs nothing.
     std::fs::write(
         sim.dir.join("status"),
         "Package: acidzero\nStatus: install ok installed\nVersion: 0.2.0\n\n",
     )
     .unwrap();
-    sim.job("refresh\nmirror auto\n");
-    // A refresh installs nothing: the user didn't ask.
-    assert!(!sim.log().contains("apt-get install"), "{}", sim.log());
+    std::fs::write(sim.dir.join("log"), "").unwrap();
     let st = sim.job("upgrade\nmirror auto\n");
     assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let log = sim.log();
-    assert!(
-        log.contains("--no-remove -o APT::Status-Fd=3 -o DPkg::Lock::Timeout=120 zstd\n"),
-        "{log}"
-    );
-    assert!(log.contains("apt-mark auto zstd\n"), "{log}");
+    assert!(!sim.log().contains("apt-get install"), "{}", sim.log());
 }
