@@ -36,7 +36,7 @@ cargo test --workspace
 |---|---|
 | `s`, `enter`, `fn+z` | Taps a key, with a modifier held |
 | `type notes` | Taps each character |
-| `down esc`, `up esc` | Presses a key and holds it, or lets it go |
+| `down esc`, `up esc` | Presses a key and holds it, or lets it go. Alone, `down` and `up` tap the arrows |
 | `wait 3500` | Lets time pass, in ms |
 | `move 40 60` | Moves the pointer to x 40, y 60, in screen pixels |
 | `click 40 60` | Moves there, presses the button and lets it go |

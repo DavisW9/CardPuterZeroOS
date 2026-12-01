@@ -865,6 +865,8 @@ built from these takes a pointer with no code of its own:
 | A drag over the menu or Help | Steps it as the wheel does, a line for each one passed, so a finger can scroll them. The press clicks nothing |
 | Motion with the button down, elsewhere | Comes to `Page::pointer` as a drag; nothing else |
 | A cancel: the mouse pulled out mid-press | A key the press held goes up, nothing opens, and `Page::pointer` hears `PointerKind::Cancel` to drop a drag |
+| The menu, Help or a dialog comes over a held press | The same cancel: the release will land on the cover, so the page drops its drag now |
+| A press or a release read before the frame it changed is drawn | Nothing. A second click queued behind the one that opened a page, the menu or a dialog was aimed at the frame before: it is never that dialog's Enter |
 
 A page that draws its own marks a spot with `ui.hit(rect, Target::Raw(id))`,
 `Target::Command(id)` to run a command on a press, or `Target::Key(code)` to
@@ -945,6 +947,8 @@ in front what lands on its page over the link (`pointer`, version 5,
 `apps.md`). The SDK routes those as above. On stock M5 OS, and with no
 shell, there is no pointer. Under `--sim` the script's pointer lines stand
 in for it, and `Driver::shell_pointer` sends the link's message.
+`Driver::shell_burst` sends several with no frame between, as a slow frame
+leaves them.
 
 `cx.takes_mouse(true)` says the app's own session reads every mouse, as
 the Desktop's sway does: the shell then reads none. Our own apps only.
@@ -1472,7 +1476,9 @@ itself uses it too, so the card is the same in every app.
 A run of pages the user walks in order, as first-boot setup is, goes in
 `Steps`. It is a page that opens one step at a time above itself, so each step
 is an ordinary page and its timers, jobs and dialogs end when it closes. A
-step calls `cx.done()` to go on; Esc goes to the step before.
+step calls `cx.done()` to go on; Esc goes to the step before. The first step's
+bar shows no back arrow, since Esc makes it again (`Page::back_over`, which
+a page that stands unseen under others answers the same way).
 
 Each step is made as it opens, from a maker that gets its label for the top
 bar. A maker that returns `None` is skipped, in whichever direction the user
@@ -1576,8 +1582,8 @@ assert!(d.quit());
 
 Key names follow the sim's script format (`gh0st_core::script`): `enter`,
 `esc`, `x`, `fn+z`, `6`, `type hello`, `wait 500`. In scripts, `down esc`
-holds a key and `up esc` releases it, so use `fn+f` and `fn+x`, or bare `f`
-and `x`, for the arrows.
+holds a key and `up esc` releases it. Alone on a line, `down` and `up` are
+the arrows, as `fn+f` and `fn+x` are.
 
 `d.jobs(ms)` runs the real loop until every job the page spawned has ended,
 or `ms` of wall time has passed: lines and exit codes arrive as on the

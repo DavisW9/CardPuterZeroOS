@@ -665,6 +665,11 @@ fn an_app_that_asks_for_home_is_paused_as_by_the_home_key() {
     let (log, shell) = s.run_v("wait 600\nenter\nwait 1800\n", "5");
     assert!(log.contains("rec got hello 5 bar pointer home"), "{log}");
     assert!(shell.contains("paused Voice"), "{log}\n{shell}");
+    // One that asks nothing stays in front.
+    let s = Sim::new("nohome");
+    s.app("rec", "Voice", "", "", &["wait 20000".into()]);
+    let (log, shell) = s.run_v("wait 600\nenter\nwait 1800\n", "5");
+    assert!(!shell.contains("paused Voice"), "{log}\n{shell}");
 }
 
 /// What the strip said, in order, and "hidden" where it went.

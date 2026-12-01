@@ -265,7 +265,10 @@ pub trait Page {
     /// list's row selects it and the release opens it (Enter), a chip
     /// runs as its key, a command runs, and the wheel moves as Up and
     /// Down. Mark what the page draws itself with
-    /// [`Ui::hit`](crate::Ui::hit).
+    /// [`Ui::hit`](crate::Ui::hit). A press the page holds ends in a
+    /// release or in [`PointerKind::Cancel`](crate::PointerKind::Cancel):
+    /// the mouse went, the app was paused, or the menu, Help or a dialog
+    /// came over the page. Stop a drag's timer on either.
     fn pointer(&mut self, e: &crate::hit::Pointer, cx: &mut Cx) -> bool {
         let _ = (e, cx);
         false
