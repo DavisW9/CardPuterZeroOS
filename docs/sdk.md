@@ -23,7 +23,7 @@ difference.
 
 ```toml
 [dependencies]
-gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS" }
+gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", tag = "sdk-v1" }
 ```
 
 `src/main.rs`:
@@ -72,11 +72,13 @@ Type=Application
 Name=Hello
 Exec=/usr/bin/hello
 Icon=gh0st:info
+X-Gh0st-SDK=1
 ```
 
 Put the `.desktop` file in `/usr/share/APPLaunch/applications`. The other
 folder, `/usr/share/gh0st/applications`, is for the OS's own apps.
-`apps.md` lists every key the file can have.
+`apps.md` lists every key the file can have. `X-Gh0st-SDK=1` says the
+app is built on SDK v1 (Versions, below).
 
 ## The screen
 
@@ -1704,6 +1706,45 @@ device. `d.pump(ms)` does the same for watched fds and adopted children.
 
 A mockup that draws its own bars hands a page's body a `Ui` with
 `testing::draw(&mut canvas, &theme, area, |ui| ..)`.
+
+## Versions
+
+The SDK has its own version, apart from Gh0st OS's. This is SDK v1, and
+`gh0st_app::SDK` is 1. Releases are git tags: `sdk-v1`, then `sdk-v1.1`
+and on for what each adds. `crates/gh0st-app/CHANGELOG.md` says what each
+one changed.
+
+A v1.x release never breaks an app built on v1. It may only add. The
+promise covers every public item: the crate root, `prelude`, every
+module, and in `gfx`, `rt` and `dbus` each item they name (`gfx` is
+not all of `gh0st-ui`, the crate underneath). It covers what a page
+sees too: the bars, chips, dialogs, lists and key meanings `design.md`
+sets. `tests/surface.rs` names every item, so taking one away breaks
+the build.
+
+To add without breaking:
+
+- Read-only structs a page only receives (`Theme`, `Palette`, `Metrics`,
+  `Fonts`, `CellGrid`, `rt::Local`, `testing::Notice`) may gain fields.
+  Read them; never build or match them whole.
+- Build `Post` and `Options` with `..Default::default()`: they may gain
+  fields too.
+- A new `Page` method always has a default.
+
+One item is public and outside the promise: `Settings::config`, hidden
+from these docs, hands our own apps the OS's config reader. It may change
+in any release; read your keys with `get_str`, `get_int` and `get_bool`.
+
+A deprecated item stays until SDK v2. `Page::resume`, now `uncovered`,
+is one.
+
+SDK v1 speaks shell link 5 (`apps.md`, Shell link) and names its major in
+its `hello`, as `sdk=1`. A newer shell keeps speaking to it as SDK v1
+expects: one table in the OS maps each major to the link it gets. Say it
+in the `.desktop` file too, `X-Gh0st-SDK=1`: the shell then knows before
+the app starts, and a Gh0st OS older than the SDK an app needs says so
+instead of opening it. On stock firmware, with no shell, the SDK draws
+its own bars.
 
 ## Rules
 

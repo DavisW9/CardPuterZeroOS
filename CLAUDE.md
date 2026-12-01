@@ -45,10 +45,13 @@ are in `docs/hardware-facts.md`.
 - `crates/gh0st-session`: `gh0st session`, Notifications, ScreenSaver, the
   XDG portal and the clipboard on the session bus. It also connects paired
   Bluetooth audio devices when the adapter powers on.
-- `crates/gh0st-app`: the app SDK. Pages, OS bars, soft keys, lists, jobs,
-  a sim backend and a test driver. Apps depend on it alone. The guide is
-  `docs/sdk.md`, which is also the crate's rustdoc, so its examples compile in
-  `cargo test`.
+- `crates/gh0st-app`: the app SDK, SDK v1. Pages, OS bars, soft keys,
+  lists, jobs, a sim backend and a test driver. It keeps its own version,
+  apart from the OS (`CHANGELOG.md`), and promises every public item
+  (`tests/surface.rs`). A third-party app depends on it alone; ours also
+  use `gh0st-ui` and `gh0st-core` for what it doesn't promise. The guide
+  is `docs/sdk.md`, which is also the crate's rustdoc, so its examples
+  compile in `cargo test`.
 - `crates/gh0st-settings`: Settings, an SDK app with its own binary. The page
   model is in `src/model`, the controller in `src/app.rs`.
   `examples/mockups.rs` renders every page into `mockups/settings`.
@@ -122,6 +125,8 @@ are in `docs/hardware-facts.md`.
   renders its pictures.
 - `docs/apps.md`: what the shell gives an app, and the shell link. Everything past
   home is an app built to it, ours and stock alike.
+- `docs/lifecycle.md`: a page's and an app's life in the SDK: start,
+  covered, uncovered, front, pause, resume and stop, in order.
 - `docs/updates.md`: the update engine, the Updates app, notifications and
   our apt repo on GitHub Pages (`os/repo/publish.sh`).
 - `docs/testing.md`: the test layers, the design lint, and what a change

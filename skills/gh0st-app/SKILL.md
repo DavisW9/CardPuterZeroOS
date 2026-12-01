@@ -84,8 +84,16 @@ device.
    every app in M5's catalog.
 
 The starter is Python with Pillow. Any language works if it follows the
-rules. For an app in Rust with the full Gh0st look, see the SDK guide,
-[docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md).
+rules. For an app in Rust with the full Gh0st look, use SDK v1, the
+`gh0st-app` crate. The guide is
+[docs/sdk.md](https://github.com/therezor/CardPuterZeroOS/blob/main/docs/sdk.md),
+and the dependency is:
+
+```toml
+gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", tag = "sdk-v1" }
+```
+
+Add `X-Gh0st-SDK=1` to its `.desktop` file.
 
 ## Before you ship
 
