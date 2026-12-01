@@ -109,6 +109,9 @@ are in `docs/hardware-facts.md`.
   program. `gh0st update` is the update engine and `gh0st store` the
   Store's, both run as root by systemd. `gh0st audio` parks a paused
   app's streams on a null sink, run by the shell.
+- `skills/gh0st-app`: the guide for third-party app developers, also a
+  drop-in AI skill. Rules, the contract in short, packaging, a Python
+  starter (`starter/`), and Quartermaster and RaspyJack reviewed.
 - `os/store/mirror.py`: CI's mirror of M5's registry, the Store's signed
   catalog on our Pages (`os/build.sh store`).
 - `assets/`: Inter, JetBrains Mono and Terminus (OFL; the Terminus BDFs are

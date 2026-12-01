@@ -73,8 +73,8 @@ Exec=/usr/bin/hello
 Icon=gh0st:info
 ```
 
-Put the `.desktop` file in `/usr/share/gh0st/applications`, or in
-`/usr/share/APPLaunch/applications` to show under the stock launcher too.
+Put the `.desktop` file in `/usr/share/APPLaunch/applications`. The other
+folder, `/usr/share/gh0st/applications`, is for the OS's own apps.
 `apps.md` lists every key the file can have.
 
 ## The screen

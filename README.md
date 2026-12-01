@@ -179,6 +179,7 @@ device's apps.
 - 📘 [docs/sdk.md](docs/sdk.md): write an app with the Gh0st SDK.
 - 🎨 [docs/design.md](docs/design.md): the design system.
 - 📦 [docs/apps.md](docs/apps.md): what the shell gives any app.
+- 🧩 [skills/gh0st-app](skills/gh0st-app): build an app for stock and Gh0st, in any language. A drop-in skill for AI agents too.
 - 🔄 [docs/updates.md](docs/updates.md): the update engine and the apt repo.
 - 🖥️ [docs/panel-driver.md](docs/panel-driver.md): how a frame reaches the panel.
 - 🤝 [CONTRIBUTING.md](CONTRIBUTING.md): send a pull request (to `dev`).

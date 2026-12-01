@@ -3,7 +3,8 @@
 This page is the contract between the shell and every app, stock or ours.
 Everything past the home screen is an app, Settings and the terminal included.
 Rust apps get all of it through the SDK (`sdk.md`). Apps in other languages
-use this page directly.
+use this page directly. `skills/gh0st-app` is the short guide for app
+developers, with a starter app and a skill for AI agents.
 
 The `gh0st` package provides `applaunch`, the stock launcher's package
 name, so a Store app that depends on it installs. Nothing of the stock
@@ -124,8 +125,8 @@ An entry without a field code opens no files.
   - While either kind is in front, the shell holds the device's keyboard
     (`EVIOCGRAB`), so no other program reads it. It reads every key there
     itself, for Fn+K, Esc held, the volume keys and the screen timeout.
-  - Only a stock app outside a sandbox (Isolation off, or one that runs as
-    root) reads the device's keyboard itself: the shell lets go of it then.
+  - Only a stock app outside a sandbox (Isolation off) or with Direct
+    keyboard reads the device's keyboard itself: the shell lets go of it then.
     That app must not grab it, or those keys stop working.
   - The shell holds the keyboard too once the app has left the front:
     paused, dark or locked (see Pausing).
