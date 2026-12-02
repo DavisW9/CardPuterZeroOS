@@ -31,15 +31,17 @@ device.
    That is where the launcher looks for apps. `/usr/share/gh0st/` is the
    OS's own: never install there.
 2. **`Exec` starts with an absolute path, or with `python3`, `sh` or
-   `bash`.** No `sudo`. None of `| & ; < > $ \` or backticks. The launcher
-   hides an entry that breaks this. Give it an `Icon=` too: stock hides an
-   entry without one.
+   `bash`.** None of `| & ; < > $ \` or backticks. The launcher hides an
+   entry that breaks this, so a bare `sudo` hides it too. Any `sudo` fails
+   in the sandbox. Give it an `Icon=` too: stock hides an entry without
+   one.
 3. **Find the screen from the environment.** Open `$LV_LINUX_FBDEV_DEVICE`,
    or `/dev/fb_lcd` if it is unset. Ask the driver for the size and the row
    stride (`FBIOGET_VSCREENINFO`, `FBIOGET_FSCREENINFO`). The fb number
    changes between boots and setups, and a TV gives other sizes.
 4. **Find the keyboard from the environment.** Open
-   `$LV_LINUX_KEYBOARD_DEVICE`, or `/dev/input/cardputer-zero-internal`.
+   `$LV_LINUX_KEYBOARD_DEVICE`, or `/dev/input/cardputer-zero-internal`
+   and then `/dev/input/by-path/platform-3f804000.i2c-event`.
    Never pick `/dev/input/eventN` by number or by name. In the sandbox that
    path is your app's own keyboard, and it is the only input device there.
 5. **Never grab the keyboard** (`EVIOCGRAB`). The OS needs to see Esc held,
@@ -120,10 +122,10 @@ target once, `rustup target add aarch64-unknown-linux-musl`, then
 `starter/rust` has all of it.
 
 An SDK app says `X-Gh0st-SDK=1` in its `.desktop` file. Start new apps
-on the SDK: in Python, from `starter/python`. An app that must draw
-every pixel itself, such as a game on its own engine or an LVGL port,
-follows the rules by hand: `starter/plain-python` draws with Pillow and
-shows how. On a PC it needs `pip install pillow` first.
+on the SDK: in Python, from `starter/python`. Some apps must draw
+every pixel themselves, such as a game on its own engine or an LVGL
+port. They follow the rules by hand: `starter/plain-python` draws with
+Pillow and shows how. On a PC it needs `pip install pillow` first.
 
 ## Steps
 

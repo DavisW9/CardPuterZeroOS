@@ -17,7 +17,7 @@ usr/share/doc/myapp/gh0st-app-NOTICES.txt     an SDK app: the SDK's licences
 Each starter's `build-deb.sh` builds this tree, from `Package`,
 `Version` and `Architecture` in `DEBIAN/control`. An SDK app in Python
 keeps the SDK in its code folder (`apps/myapp/vendor/gh0st_app`, with
-`libgh0st_app.so.1`); one in C, C++ or Rust links it into the binary,
+`libgh0st_app.so.1`). One in C, C++ or Rust links it into the binary,
 which goes in `bin/` itself. Every SDK app ships the SDK's notices: its
 fonts, icons and code are under OFL, ISC, MIT and Apache-2.0 (`docs/sdk.md`,
 Licences). The app's own licence can be any.
@@ -78,7 +78,7 @@ Not fine:
 
 ## Need a privilege? Ship a helper
 
-Gh0st gives no app root, and the user may run your app in a sandbox. If
+Gh0st gives no app root, and every app runs in a sandbox. If
 the app needs raw sockets, monitor mode, a USB reset or similar, split it:
 
 - **The app** runs as the user, draws, reads keys, and asks the helper.

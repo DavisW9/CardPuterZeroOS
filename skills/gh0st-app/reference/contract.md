@@ -20,7 +20,7 @@ Put it in `/usr/share/APPLaunch/applications/<name>.desktop`. Only the
 | `Comment` | One line about the app |
 | `TryExec` | A program that must exist, or the entry is hidden |
 | `Terminal` | `true` runs `Exec` inside the terminal |
-| `Sysplause` | With `Terminal=true`: wait for a key after the command ends |
+| `Sysplause` | With `Terminal=true`: wait for a key after the command ends. On by default; `false` closes at once |
 | `MimeType` | File types the app opens, `;` between them. `Exec` then takes `%f`, `%F`, `%u` or `%U` |
 | `NoDisplay` | `true` keeps it off the home screen; it can still open files |
 | `Hidden` | `true` drops the entry |
@@ -59,9 +59,10 @@ exec python3 /usr/share/APPLaunch/apps/myapp/main.py "$@"
 | `PULSE_PROP` | Gh0st only: names your sound streams |
 
 The working directory is `/usr/share/APPLaunch`. Stdin is `/dev/null`.
-Stdout and stderr go to the journal. On Gh0st OS read them with
-`journalctl --user -u gh0st -f`, on stock with
-`sudo journalctl -u APPLaunch -f`.
+Stdout and stderr go to the journal. On Gh0st OS the journal keeps
+nothing until you turn on Settings > Privacy > Logs; then read it with
+`journalctl --user -u gh0st -f`. On stock use
+`journalctl --user -u APPLaunch -f`.
 
 No variable gives the screen size. Ask the driver.
 
@@ -75,7 +76,7 @@ No variable gives the screen size. Ask the driver.
   `line_length` (the row stride) with `FBIOGET_FSCREENINFO`. Write rows at
   the stride.
 - `mmap` the device and write into it. The driver sends what changed to the
-  panel about 4 ms later. No `fsync` needed.
+  panel about 4 ms later on Gh0st OS, 50 ms later on stock. No `fsync` needed.
 - You draw all 170 rows. Gh0st may lay a strip over your top 18 rows (Esc
   or Tab held, low battery) and toasts above the bottom bar. Draw as if
   they weren't there: the OS puts your pixels back when they go.
@@ -137,7 +138,7 @@ Every app runs in a bubblewrap sandbox of its own.
 |---|---|
 | User | UID 1000 with its groups (`video`, `audio`, `gpio`, `i2c`, `spi`, `dialout` and more) |
 | Root | None. `sudo`, `pkexec` and `doas` fail |
-| Files | `/usr`, `/etc`, `/tmp` as the system has them, with normal permissions. Home is writable |
+| Files | The whole filesystem as the system has it, with normal permissions. Home is writable |
 | Home, locked | Shell start files, `~/bin`, `~/.local/bin`, user units and other apps' `gh0st-*` folders are read-only. `~/.ssh` and `~/.gnupg` look empty |
 | Other processes | Only your own |
 | Input | One keyboard of your own (see Keys) |
