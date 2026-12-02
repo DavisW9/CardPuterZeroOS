@@ -549,9 +549,9 @@ fn the_right_button_opens_home_s_menu_as_8_does_and_a_row_click_runs_it() {
     let s = many("rmenu", 3);
     let t = theme();
     let (x, y) = tile(1);
-    // The menu fills the body, as key 8 opens it. The second row is Layout.
+    // The menu fills the body, as key 8 opens it. The third row is Layout.
     let body = gh0st_ui::widgets::body(&t);
-    let ly = body.y + t.m.menu_row_h + t.m.menu_row_h / 2;
+    let ly = body.y + 2 * t.m.menu_row_h + t.m.menu_row_h / 2;
     let keys = format!("wait 600\nrclick {x} {y}\nwait 200\nclick 40 {ly}\nwait 300\n");
     let (_, shell) = s.run(&keys);
     assert!(shell.contains(&format!("home menu at {x} {y}")), "{shell}");
@@ -567,6 +567,93 @@ fn the_right_button_opens_home_s_menu_as_8_does_and_a_row_click_runs_it() {
         "wait 600\nrclick {x} {y}\nwait 200\nrclick {x} {y}\nwait 200\nenter\nwait 800\n"
     ));
     assert!(log.contains("a01 argv"), "the right click picked it: {log}");
+}
+
+/// Three apps: A00 on home, A01 in Media, A02 in Tools.
+fn foldered(name: &str) -> Sim {
+    let s = Sim::with(
+        name,
+        "\"app\": {\"a01_desktop\": {\"folder\": \"Media\"}, \
+         \"a02_desktop\": {\"folder\": \"Tools\"}}, ",
+    );
+    for i in 0..3 {
+        s.app(
+            &format!("a{i:02}"),
+            &format!("A{i:02}"),
+            "",
+            "",
+            &["exit".into()],
+        );
+    }
+    s
+}
+
+/// Each app's folder, from the config file.
+fn folders(s: &Sim) -> Vec<String> {
+    let c = gh0st_core::config::Config::load(&s.dir.join("home/.config/cardputerzero/config.json"));
+    (0..3)
+        .map(|i| gh0st_core::apps::folder(&c, &format!("a{i:02}.desktop")))
+        .collect()
+}
+
+/// The menu holds the app it opened on: the first step moves A00 into
+/// Media, where home's selection follows to the folder's tile, and the
+/// second still moves A00, on to Tools.
+#[test]
+fn the_menu_s_folder_row_steps_the_same_app_through_the_folders() {
+    let s = foldered("folderstep");
+    let (_, shell) =
+        s.run("wait 600\n8\nwait 100\ndown\nright\nwait 200\nright\nwait 200\nesc\nwait 200\n");
+    assert_eq!(folders(&s), ["Tools", "Media", "Tools"], "{shell}");
+    assert!(shell.contains("toast In Media on home"), "{shell}");
+    assert!(shell.contains("toast In Tools on home"), "{shell}");
+    // Left from no folder wraps to the last, Tools, then Media.
+    let s = foldered("folderleft");
+    s.run("wait 600\n8\nwait 100\ndown\nleft\nwait 200\nleft\nwait 200\n");
+    assert_eq!(folders(&s), ["Media", "Media", "Tools"]);
+}
+
+/// A02 alone in Tools: a step out empties Tools, and its tile goes, but
+/// the menu still steps back into it.
+#[test]
+fn a_folder_emptied_by_a_step_is_still_there_to_step_back_to() {
+    let s = foldered("folderlone");
+    let (_, shell) = s.run(
+        "wait 600\nright\nright\nenter\nwait 300\n8\nwait 100\ndown\n\
+         right\nwait 200\nleft\nwait 200\nesc\nwait 200\n",
+    );
+    assert!(shell.contains("toast On home, in no folder"), "{shell}");
+    assert_eq!(folders(&s), ["", "Media", "Tools"], "{shell}");
+}
+
+/// O held opens the card and types nothing: the repeats are the key that
+/// opened it.
+#[test]
+fn o_held_opens_the_card_without_typing_o() {
+    let s = foldered("folderheld");
+    let (_, shell) =
+        s.run("wait 600\nright\nenter\nwait 300\ndown o\nwait 900\nup o\nenter\nwait 300\n");
+    assert_eq!(folders(&s), ["", "Media", "Tools"], "{shell}");
+}
+
+/// O names a new folder on a card; Esc steps back to the menu, and an
+/// empty name takes the app out of its folder.
+#[test]
+fn the_folder_card_names_a_new_folder_and_esc_changes_nothing() {
+    let s = foldered("foldercard");
+    let (_, shell) = s.run("wait 600\no\nwait 100\ntype Games\nenter\nwait 300\n");
+    assert_eq!(folders(&s), ["Games", "Media", "Tools"], "{shell}");
+    let s = foldered("foldercancel");
+    s.run("wait 600\n8\nwait 100\no\ntype Games\nesc\nwait 100\nesc\nwait 100\nenter\nwait 800\n");
+    assert_eq!(folders(&s), ["", "Media", "Tools"], "Esc saved nothing");
+    // A01 in Media: open the folder, then clear the name.
+    let s = foldered("folderclear");
+    let (_, shell) = s.run(
+        "wait 600\nright\nenter\nwait 300\n8\nwait 100\no\n\
+         backspace\nbackspace\nbackspace\nbackspace\nbackspace\nenter\nwait 300\n",
+    );
+    assert_eq!(folders(&s), ["", "", "Tools"], "{shell}");
+    assert!(shell.contains("toast On home, in no folder"), "{shell}");
 }
 
 #[test]

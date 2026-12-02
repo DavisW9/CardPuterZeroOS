@@ -495,11 +495,17 @@ menu, then the page.
 
 ![Home](design/36-home.png)
 
-Home: 4 Apps, 6 Find, 8 the home menu (pin, layout, notifications, lock,
-power). Enter opens the app. A tile carries a count from its app's notice:
-how many updates, or how many notices.
+Home: 4 Apps, 6 Find, 8 the home menu (pin, folder, layout, find,
+notifications, lock, power). The menu scrolls where its rows don't fit,
+with a bar in the right margin, as an app's does. Pin and Folder act on
+what was selected when it opened. Enter opens the app. A tile carries a
+count from its app's notice: how many updates, or how many notices.
 
-An app can sit in a folder, named in Settings > Apps > Folder. Home shows
+An app can sit in a folder, picked in Settings > Apps > Folder or in
+home's menu. The menu's Folder row steps the selected app through no folder
+and the folders home has. Enter, or O, opens a card to type a name. An
+empty name takes the app out. The app moves at once and home selects it
+where it went: its folder's tile, or itself. Home shows
 one tile for the folder, where its first app would be, with its first four
 apps' pictures. Enter opens it. Esc or Back on 4 closes it, at once, with
 no power hint. Its count adds up its apps'. Find on home searches every

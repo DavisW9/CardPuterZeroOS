@@ -372,8 +372,9 @@ fn password(reason: &str) -> Kind {
     }
 }
 
-/// Home's menu with Lock selected.
-fn home_menu(t: &Theme, stock: Option<&Path>) -> Canvas {
+/// Home's menu with row `sel` selected, scrolled to show it, and the
+/// folder's card over it when `card` names one.
+fn home_menu(t: &Theme, stock: Option<&Path>, sel: usize, card: Option<&str>) -> Canvas {
     let mut c = home(t, stock, Layout::Grid, None);
     let row = |label, choice, count, keys| home::MenuRow {
         label,
@@ -384,13 +385,18 @@ fn home_menu(t: &Theme, stock: Option<&Path>) -> Canvas {
     };
     let rows = [
         row("Pin Store", None, None, "p"),
+        row("Folder", Some("None"), None, "o"),
         row("Layout", Some("Grid"), None, "l"),
         row("Find", None, None, "s"),
         row("Notifications", None, Some("2"), ""),
         row("Lock", None, None, "Tab"),
         row("Power", None, None, "Esc"),
     ];
-    home::draw_menu(&mut c, t, &rows, 4);
+    let top = home::menu_top(home::menu_fit(t), rows.len(), sel, 0);
+    home::draw_menu(&mut c, t, &rows, sel, top);
+    if let Some(name) = card {
+        gh0st_shell::folder_card::FolderCard::new("store.desktop", "Store", name).draw(&mut c, t);
+    }
     c
 }
 
@@ -627,7 +633,9 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     "lock-notices",
                     lock(&t, None, true, Some((Tone::Info, "2 notifications"))),
                 ),
-                ("home-menu-lock", home_menu(&t, stock)),
+                ("home-menu-lock", home_menu(&t, stock, 5, None)),
+                ("home-menu-folder", home_menu(&t, stock, 1, None)),
+                ("home-folder-card", home_menu(&t, stock, 1, Some("Tools"))),
                 ("home-power", power(&t, false)),
                 ("home-power-hold", power(&t, true)),
                 ("bye-off", bye(&t, false, false)),

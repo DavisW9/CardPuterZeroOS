@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod drives;
+pub mod folder_card;
 pub mod hold;
 pub mod home;
 pub mod lock;

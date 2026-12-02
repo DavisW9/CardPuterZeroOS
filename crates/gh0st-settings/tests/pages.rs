@@ -38,6 +38,7 @@ fn pages() -> Vec<PageId> {
         PageId::Pictures,
         PageId::NetInfo,
         PageId::Choose(Choice::Palette),
+        PageId::AppFolder("none.desktop".into()),
     ]
 }
 

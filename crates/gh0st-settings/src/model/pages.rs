@@ -712,7 +712,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
                             } else {
                                 a.folder.clone()
                             }),
-                            Act::Run(Command::AppFolder(f())),
+                            Act::Open(PageId::AppFolder(f())),
                         ),
                     ]
                     .into_iter()
@@ -807,6 +807,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
                 vec![],
             )
         }
+        PageId::AppFolder(file) => ("Folder", Body::List(app_folders(s, file)), vec![]),
         PageId::Choose(c) => (
             match c {
                 Choice::GpuMem => "GPU memory",
@@ -1757,6 +1758,41 @@ fn cpu_note(m: CpuMode) -> &'static str {
     }
 }
 
+/// An app's folder choices: none, each folder home has, the current one
+/// checked, and a new one.
+fn app_folders(s: &State, file: &str) -> Vec<Item> {
+    let now = s
+        .apps
+        .iter()
+        .find(|a| a.file == file)
+        .map_or("", |a| a.folder.as_str());
+    let mut names: Vec<&str> = s
+        .apps
+        .iter()
+        .map(|a| a.folder.as_str())
+        .filter(|f| !f.is_empty())
+        .collect();
+    names.sort_by_cached_key(|n| n.to_lowercase());
+    names.dedup();
+    let row = |label: &str, name: &str| Item {
+        icon: Some(if name == now { "check" } else { "" }),
+        label: label.into(),
+        value: Value::None,
+        act: Act::Run(Command::SetAppFolder(file.into(), name.into())),
+        danger: false,
+    };
+    std::iter::once(row("No folder", ""))
+        .chain(names.into_iter().map(|n| row(n, n)))
+        .chain(std::iter::once(Item {
+            icon: Some("plus"),
+            label: "New folder\u{2026}".into(),
+            value: Value::None,
+            act: Act::Run(Command::AppFolder(file.into())),
+            danger: false,
+        }))
+        .collect()
+}
+
 /// A choice's options, the current one checked.
 fn options(s: &State, c: Choice) -> Vec<Item> {
     let row = |label: String, note: &str, word: String, here: bool| Item {
@@ -2428,6 +2464,15 @@ mod tests {
             ..AppRow::default()
         }];
         let id = PageId::App("zsynth.desktop".into());
+        let p = build(&id, &s);
+        let folder = (0..p.len())
+            .filter_map(|i| p.item(i))
+            .find(|it| it.label == "Folder")
+            .unwrap();
+        assert_eq!(
+            folder.act,
+            Act::Open(PageId::AppFolder("zsynth.desktop".into()))
+        );
         let labels = |s: &State| {
             let p = build(&id, s);
             (0..p.len())
@@ -2649,5 +2694,44 @@ mod tests {
         assert_eq!(p.item(0).unwrap().label, "London");
         assert_eq!(p.item(0).unwrap().icon, Some("check"));
         assert_eq!(p.item(1).unwrap().act, Act::Open(PageId::TimeZone(None)));
+    }
+
+    #[test]
+    fn the_folder_page_offers_none_home_s_folders_and_a_new_one() {
+        let mut s = State::default();
+        let app = |file: &str, folder: &str| AppRow {
+            file: file.into(),
+            name: file.into(),
+            folder: folder.into(),
+            ..AppRow::default()
+        };
+        s.apps = vec![
+            app("a.desktop", "tools"),
+            app("b.desktop", "Media"),
+            app("c.desktop", "Media"),
+            app("d.desktop", ""),
+        ];
+        let p = build(&PageId::AppFolder("b.desktop".into()), &s);
+        let rows: Vec<(&str, Option<&str>)> = (0..p.len())
+            .filter_map(|i| p.item(i))
+            .map(|it| (it.label.as_str(), it.icon))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("No folder", Some("")),
+                ("Media", Some("check")),
+                ("tools", Some("")),
+                ("New folder\u{2026}", Some("plus")),
+            ]
+        );
+        assert_eq!(
+            p.item(2).unwrap().act,
+            Act::Run(Command::SetAppFolder("b.desktop".into(), "tools".into()))
+        );
+        assert_eq!(
+            p.item(3).unwrap().act,
+            Act::Run(Command::AppFolder("b.desktop".into()))
+        );
     }
 }

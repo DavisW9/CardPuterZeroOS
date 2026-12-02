@@ -7,6 +7,7 @@
 //! top slot, its clicks on its own screens, and what lands on a linked
 //! app's page forwarded over the link (`mouse.rs`, docs/apps.md).
 
+use crate::folder_card::{self, FolderCard};
 use crate::hold::{HeldKey, LOCK_HOLD_MS, TabHold};
 use crate::home::{self, Entry, Home, Icon, Layout, Mode, Picture, Size};
 use crate::lock::{self, Lock};
@@ -457,8 +458,8 @@ struct Shell {
     tab_down: Option<u64>,
     enter_armed: bool,
     esc_armed: bool,
-    /// Home's menu, open on 8: the selected row.
-    home_menu: Option<usize>,
+    /// Home's menu, open on 8.
+    home_menu: Option<HomeMenu>,
     /// Every notice shown, newest first: posted and not dismissed.
     notices: Vec<Notice>,
     /// Ids and times already seen, so only a new post toasts.
@@ -4029,18 +4030,44 @@ impl Shell {
         self.dirty = true;
     }
 
-    fn draw_menu(&mut self, sel: usize) {
+    fn draw_menu(&mut self) {
         let t = self.t;
+        let Some(m) = &self.home_menu else {
+            return;
+        };
+        let (sel, top) = (m.sel, m.top);
         let rows = self.menu_rows();
-        let view = menu_view(&rows, self.home.selected().is_some());
-        home::draw_menu(&mut self.canvas, &t, &view, sel);
+        let view = menu_view(&rows);
+        home::draw_menu(&mut self.canvas, &t, &view, sel, top);
+        if let Some(card) = self.home_menu.as_ref().and_then(|m| m.card.as_ref()) {
+            card.draw(&mut self.canvas, &t);
+        }
     }
 
     /// Where home's menu lies on screen now.
     fn menu_place(&self) -> home::MenuPlace {
         let rows = self.menu_rows();
-        let view = menu_view(&rows, self.home.selected().is_some());
-        home::menu_place(&self.t, &view)
+        let top = self.home_menu.as_ref().map_or(0, |m| m.top);
+        home::menu_place(&self.t, &menu_view(&rows), top)
+    }
+
+    /// Opens home's menu on row `sel`, for what is selected.
+    fn open_menu(&mut self, sel: usize) {
+        let target = self.home.selected().map(|e| MenuTarget {
+            pin: home::pin_key(e),
+            name: e.name.clone(),
+            app: (!e.is_folder).then(|| e.id.clone()),
+        });
+        let mut m = HomeMenu {
+            sel: 0,
+            top: 0,
+            target,
+            folders: self.home.folders(),
+            card: None,
+        };
+        m.select(sel, &self.t, MenuAct::ALL.len());
+        self.home_menu = Some(m);
+        self.dirty = true;
     }
 
     fn draw_lock(&mut self, clock: &str) {
@@ -4679,7 +4706,7 @@ impl Shell {
             self.home.select(i);
             self.sound(Sound::Move);
         }
-        self.home_menu = Some(0);
+        self.open_menu(0);
         if self.debug {
             eprintln!("gh0st shell: home menu at {x} {y}");
         }
@@ -4842,11 +4869,22 @@ impl Shell {
         }
         match self.screen {
             // A row of the menu: selected now, run on the release.
+            // On the folder's card a press does nothing; off it, it cancels.
+            Screen::Home if self.menu_card() && self.power.is_none() => {
+                if let Some(key) = FolderCard::hint_at(&self.t, x, y) {
+                    self.pointer_tap(key, now);
+                } else if !FolderCard::rect(&self.t).contains(x, y) {
+                    self.pointer_tap(code::ESC, now);
+                }
+                Press::Nothing
+            }
             Screen::Home if self.home_menu.is_some() && self.power.is_none() => {
-                let place = self.menu_place();
-                if let Some(i) = place.rows.iter().position(|r| r.contains(x, y)) {
-                    if self.home_menu != Some(i) {
-                        self.home_menu = Some(i);
+                if let Some(i) = self.menu_place().row_at(x, y) {
+                    let t = self.t;
+                    if let Some(m) = self.home_menu.as_mut()
+                        && m.sel != i
+                    {
+                        m.select(i, &t, MenuAct::ALL.len());
                         self.dirty = true;
                     }
                     return Press::MenuRow(i);
@@ -4958,12 +4996,13 @@ impl Shell {
             }
             Press::MenuRow(i) => {
                 let open = self.screen == Screen::Home && !self.app_front() && self.power.is_none();
-                let on = self
-                    .menu_place()
-                    .rows
-                    .get(i)
-                    .is_some_and(|r| r.contains(x, y));
-                if open && on && self.home_menu == Some(i) {
+                let on = self.menu_place().row_at(x, y) == Some(i);
+                let sel = self
+                    .home_menu
+                    .as_ref()
+                    .filter(|m| m.card.is_none())
+                    .map(|m| m.sel);
+                if open && on && sel == Some(i) {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
@@ -5013,9 +5052,14 @@ impl Shell {
         };
         let code = mouse::wheel_key(n, across);
         // The arrows wrap home's menu; a wheel stops at its ends.
-        let room = match self.home_menu.filter(|_| self.screen == Screen::Home) {
-            Some(sel) if n > 0 => MENU_ROWS.saturating_sub(sel + 1),
-            Some(sel) => sel,
+        let room = match self
+            .home_menu
+            .as_ref()
+            .filter(|_| self.screen == Screen::Home)
+        {
+            Some(m) if m.card.is_some() => 0,
+            Some(m) if n > 0 => MenuAct::ALL.len().saturating_sub(m.sel + 1),
+            Some(m) => m.sel,
             None => usize::MAX,
         };
         for _ in 0..(n.unsigned_abs() as usize).min(16).min(room) {
@@ -5027,6 +5071,7 @@ impl Shell {
     /// key. Not where they type: search, the lock, a prompt.
     fn chips_are_keys(&self) -> bool {
         match self.screen {
+            Screen::Home if self.menu_card() => false,
             Screen::Home => self.home.mode() == Mode::Nav || self.home_menu.is_some(),
             Screen::Switcher | Screen::Notices => true,
             _ => false,
@@ -5228,11 +5273,12 @@ impl Shell {
                 let at = 0;
                 self.open_switcher(Back::Home, at);
             }
-            Some('8') => {
-                self.home_menu = Some(0);
-                self.dirty = true;
-            }
+            Some('8') => self.open_menu(0),
             Some('p') => self.toggle_pin(),
+            Some('o') if self.home.selected().is_some_and(|e| !e.is_folder) => {
+                self.open_menu(MenuAct::Folder.row());
+                self.open_folder_card();
+            }
             Some('l') => self.step_layout(1),
             // The keys over the chips are theirs; the rest open tiles.
             Some(d @ '1'..='3') if self.home.select_on_screen(d as usize - '1' as usize) => {
@@ -5242,69 +5288,113 @@ impl Shell {
         }
     }
 
-    /// Home's menu rows: what each does, its label, its value, its keys.
-    fn menu_rows(&self) -> [(MenuAct, String, String, &'static str); MENU_ROWS] {
-        let name = self
-            .home
-            .selected()
-            .map(|e| e.name.clone())
-            .unwrap_or_default();
-        let pinned = self
-            .home
-            .selected()
-            .is_some_and(|e| self.pins.contains(&home::pin_key(e)));
-        let pin = if pinned { "Unpin" } else { "Pin" };
-        let layout = self.home.layout().label();
-        [
-            (MenuAct::Pin, format!("{pin} {name}"), String::new(), "p"),
-            (MenuAct::Layout, "Layout".into(), layout.into(), "l"),
-            (MenuAct::Find, "Find".into(), String::new(), "s"),
-            (
-                MenuAct::Notices,
-                "Notifications".into(),
-                match self.notices.len() {
-                    0 => String::new(),
-                    n => n.to_string(),
-                },
-                "",
-            ),
-            (MenuAct::Lock, "Lock".into(), String::new(), "Tab"),
-            (MenuAct::Power, "Power".into(), String::new(), "Esc"),
-        ]
+    /// Home's menu rows, in [`MenuAct::ALL`]'s order.
+    fn menu_rows(&self) -> Vec<MenuLine> {
+        let target = self.home_menu.as_ref().and_then(|m| m.target.as_ref());
+        let pin = match target {
+            Some(t) if self.pins.contains(&t.pin) => format!("Unpin {}", t.name),
+            Some(t) => format!("Pin {}", t.name),
+            None => "Pin".into(),
+        };
+        let app = target.and_then(|t| t.app.as_deref());
+        MenuAct::ALL
+            .iter()
+            .map(|&act| {
+                let (label, value, keys) = match act {
+                    MenuAct::Pin => (pin.clone(), String::new(), "p"),
+                    MenuAct::Folder => (
+                        "Folder".into(),
+                        match app.map(|f| apps::folder(&self.config, f)) {
+                            Some(f) if !f.is_empty() => f,
+                            _ => "None".into(),
+                        },
+                        "o",
+                    ),
+                    MenuAct::Layout => ("Layout".into(), self.home.layout().label().into(), "l"),
+                    MenuAct::Find => ("Find".into(), String::new(), "s"),
+                    MenuAct::Notices => (
+                        "Notifications".into(),
+                        match self.notices.len() {
+                            0 => String::new(),
+                            n => n.to_string(),
+                        },
+                        "",
+                    ),
+                    MenuAct::Lock => ("Lock".into(), String::new(), "Tab"),
+                    MenuAct::Power => ("Power".into(), String::new(), "Esc"),
+                };
+                let dim = match act {
+                    MenuAct::Pin => target.is_none(),
+                    MenuAct::Folder => app.is_none(),
+                    _ => false,
+                };
+                MenuLine {
+                    act,
+                    label,
+                    value,
+                    keys,
+                    dim,
+                }
+            })
+            .collect()
+    }
+
+    fn menu_card(&self) -> bool {
+        self.home_menu.as_ref().is_some_and(|m| m.card.is_some())
     }
 
     fn menu_key(&mut self, k: Key) {
+        if self.menu_card() {
+            self.folder_card_key(&k);
+            return;
+        }
         if k.state != State::Press && k.state != State::Repeat {
             return;
         }
-        let Some(sel) = self.home_menu else {
+        let Some(sel) = self.home_menu.as_ref().map(|m| m.sel) else {
             return;
         };
-        let n = MENU_ROWS;
+        let n = MenuAct::ALL.len();
+        let here = MenuAct::ALL[sel];
+        let t = self.t;
+        let mut go = |to: usize| {
+            if let Some(m) = self.home_menu.as_mut() {
+                m.select(to, &t, n);
+            }
+        };
         let act = match k.nav(true) {
             Some(keys::Nav::Up) => {
-                self.home_menu = Some((sel + n - 1) % n);
+                go((sel + n - 1) % n);
                 None
             }
             Some(keys::Nav::Down) => {
-                self.home_menu = Some((sel + 1) % n);
+                go((sel + 1) % n);
                 None
             }
-            Some(keys::Nav::Left) if sel == 1 => {
+            Some(keys::Nav::Left) if here == MenuAct::Layout => {
                 self.step_layout(-1);
                 None
             }
-            Some(keys::Nav::Right) if sel == 1 => Some(MenuAct::Layout),
+            Some(keys::Nav::Right) if here == MenuAct::Layout => Some(MenuAct::Layout),
+            Some(keys::Nav::Left) if here == MenuAct::Folder => {
+                self.step_folder(-1);
+                None
+            }
+            Some(keys::Nav::Right) if here == MenuAct::Folder => {
+                self.step_folder(1);
+                None
+            }
             Some(_) => None,
             None if k.state == State::Repeat => None,
             None if k.is(code::ESC) || k.ch == Some('8') => {
                 self.home_menu = None;
                 None
             }
-            None if k.is(code::ENTER) => Some(self.menu_rows()[sel].0),
+            None if k.is(code::ENTER) => Some(here),
             None if k.is(code::TAB) => Some(MenuAct::Lock),
             None => match k.ch {
                 Some('p') => Some(MenuAct::Pin),
+                Some('o') => Some(MenuAct::Folder),
                 Some('l') => Some(MenuAct::Layout),
                 Some('s') => Some(MenuAct::Find),
                 _ => None,
@@ -5314,19 +5404,116 @@ impl Shell {
         let Some(act) = act else {
             return;
         };
-        // A setting changes in place; an action closes the menu first.
-        if act != MenuAct::Layout {
+        // A setting changes in place, the folder's name on a card over the
+        // menu; an action closes the menu first.
+        let target = self.home_menu.as_ref().and_then(|m| m.target.clone());
+        if act != MenuAct::Layout && act != MenuAct::Folder {
             self.home_menu = None;
         }
         match act {
-            MenuAct::Pin if self.home.selected().is_none() => {}
-            MenuAct::Pin => self.toggle_pin(),
+            MenuAct::Pin => {
+                if let Some(t) = target {
+                    self.toggle_pin_of(&t.pin, &t.name);
+                }
+            }
+            MenuAct::Folder => {
+                let t = self.t;
+                if let Some(m) = self.home_menu.as_mut() {
+                    m.select(MenuAct::Folder.row(), &t, n);
+                }
+                self.open_folder_card();
+            }
             MenuAct::Layout => self.step_layout(1),
             MenuAct::Find => self.home.start_search(),
             MenuAct::Notices => self.open_notices(Screen::Home),
             MenuAct::Lock => self.lock_now(rt::now_ms()),
             MenuAct::Power => self.power = Some(Power::default()),
         }
+    }
+
+    /// The menu's app, if it is one: its desktop file and name.
+    fn menu_app(&self) -> Option<(String, String)> {
+        let t = self.home_menu.as_ref()?.target.as_ref()?;
+        Some((t.app.clone()?, t.name.clone()))
+    }
+
+    /// The card that names the menu's app's folder, over the menu.
+    fn open_folder_card(&mut self) {
+        let Some((file, name)) = self.menu_app() else {
+            return;
+        };
+        let now = apps::folder(&self.config, &file);
+        if let Some(m) = self.home_menu.as_mut() {
+            m.card = Some(FolderCard::new(&file, &name, &now));
+        }
+        self.dirty = true;
+    }
+
+    fn folder_card_key(&mut self, k: &Key) {
+        let Some(card) = self.home_menu.as_mut().and_then(|m| m.card.as_mut()) else {
+            return;
+        };
+        match card.key(k) {
+            folder_card::Action::None => {}
+            folder_card::Action::Redraw => self.dirty = true,
+            // Back to the menu, on the Folder row.
+            folder_card::Action::Cancel => {
+                if let Some(m) = self.home_menu.as_mut() {
+                    m.card = None;
+                }
+                self.dirty = true;
+            }
+            folder_card::Action::Save(name) => {
+                let file = card.file.clone();
+                self.home_menu = None;
+                self.set_folder(&file, &name);
+            }
+        }
+    }
+
+    /// The menu's app into the next folder on home (`d` 1) or the one
+    /// before, None among them.
+    fn step_folder(&mut self, d: i32) {
+        let Some((file, _)) = self.menu_app() else {
+            return;
+        };
+        let mut options = vec![String::new()];
+        options.extend(
+            self.home_menu
+                .iter()
+                .flat_map(|m| m.folders.iter().cloned()),
+        );
+        if options.len() == 1 && apps::folder(&self.config, &file).is_empty() {
+            self.toast("No folders yet: Enter names one");
+            return;
+        }
+        let now = apps::folder(&self.config, &file);
+        let at = options.iter().position(|f| *f == now).unwrap_or(0);
+        let to = (at as i32 + d).rem_euclid(options.len() as i32) as usize;
+        let name = options[to].clone();
+        self.set_folder(&file, &name);
+    }
+
+    /// Puts app `file` in home folder `name`, or in none when empty, as
+    /// Settings > Apps > Folder does, and selects it where it went.
+    fn set_folder(&mut self, file: &str, name: &str) {
+        let key = apps::folder_key(file);
+        let name = name.trim();
+        self.save_config(|c| {
+            if name.is_empty() {
+                c.remove(&key);
+            } else {
+                c.set_str(&key, name);
+            }
+        });
+        self.rescan();
+        self.home.select_app(file);
+        if name.is_empty() {
+            self.toast("On home, in no folder");
+        } else {
+            self.toast(format!("In {name} on home"));
+        }
+        self.dirty = true;
     }
 
     /// The next layout (`d` 1) or the one before: Grid, List, Row.
@@ -5384,14 +5571,18 @@ impl Shell {
 
     /// Pins the selected app or folder, or unpins it.
     fn toggle_pin(&mut self) {
-        let Some((key, name)) = self
+        if let Some((key, name)) = self
             .home
             .selected()
             .map(|e| (home::pin_key(e), e.name.clone()))
-        else {
-            return;
-        };
-        match apps::toggle_pin(&key) {
+        {
+            self.toggle_pin_of(&key, &name);
+        }
+    }
+
+    /// Pins the app or folder with pin key `key`, or unpins it.
+    fn toggle_pin_of(&mut self, key: &str, name: &str) {
+        match apps::toggle_pin(key) {
             Ok((pins, on)) => {
                 self.pins = pins;
                 self.toast(format!("{} {name}", if on { "Pinned" } else { "Unpinned" }));
@@ -6205,11 +6396,8 @@ impl Shell {
             }
             _ => self.home.draw(&mut self.canvas, &t, &status, now),
         }
-        if self.screen == Screen::Home
-            && self.power.is_none()
-            && let Some(sel) = self.home_menu
-        {
-            self.draw_menu(sel);
+        if self.screen == Screen::Home && self.power.is_none() {
+            self.draw_menu();
         }
         drop(dock);
         drop(cards);
@@ -6904,9 +7092,10 @@ mod tests {
 }
 
 /// What a row of home's menu does.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAct {
     Pin,
+    Folder,
     Layout,
     Find,
     /// Switch apps left the menu for this: it has 4 and Fn+K.
@@ -6915,21 +7104,71 @@ enum MenuAct {
     Power,
 }
 
-const MENU_ROWS: usize = 6;
+impl MenuAct {
+    /// The rows, top to bottom.
+    const ALL: [MenuAct; 7] = [
+        MenuAct::Pin,
+        MenuAct::Folder,
+        MenuAct::Layout,
+        MenuAct::Find,
+        MenuAct::Notices,
+        MenuAct::Lock,
+        MenuAct::Power,
+    ];
+
+    fn row(self) -> usize {
+        MenuAct::ALL.iter().position(|&a| a == self).unwrap_or(0)
+    }
+}
+
+/// Home's menu, open on 8.
+struct HomeMenu {
+    sel: usize,
+    /// The first row shown: on the panel the last row scrolls into view.
+    top: usize,
+    /// What Pin and Folder act on, fixed as the menu opens: a folder move
+    /// rescans, and the selection may land on the folder's tile.
+    target: Option<MenuTarget>,
+    /// Home's folders as the menu opened, so one emptied by a step is
+    /// still there to step back to.
+    folders: Vec<String>,
+    /// The folder's name, typed on a card over the menu.
+    card: Option<FolderCard>,
+}
+
+impl HomeMenu {
+    fn select(&mut self, sel: usize, t: &Theme, total: usize) {
+        self.sel = sel;
+        self.top = home::menu_top(home::menu_fit(t), total, sel, self.top);
+    }
+}
+
+#[derive(Clone)]
+struct MenuTarget {
+    pin: String,
+    name: String,
+    /// The app's desktop file. None: a folder.
+    app: Option<String>,
+}
+
+/// A row of home's menu, before `home` draws it.
+struct MenuLine {
+    act: MenuAct,
+    label: String,
+    value: String,
+    keys: &'static str,
+    dim: bool,
+}
 
 /// Home's menu rows as `home` draws them.
-fn menu_view<'a>(
-    rows: &'a [(MenuAct, String, String, &'static str)],
-    has_app: bool,
-) -> Vec<home::MenuRow<'a>> {
+fn menu_view(rows: &[MenuLine]) -> Vec<home::MenuRow<'_>> {
     rows.iter()
-        .map(|(act, label, value, keys)| home::MenuRow {
-            label,
-            choice: (*act == MenuAct::Layout).then_some(value.as_str()),
-            count: (*act == MenuAct::Notices && !value.is_empty()).then_some(value.as_str()),
-            keys,
-            // Nothing selected, nothing to pin.
-            dim: *act == MenuAct::Pin && !has_app,
+        .map(|r| home::MenuRow {
+            label: &r.label,
+            choice: matches!(r.act, MenuAct::Layout | MenuAct::Folder).then_some(r.value.as_str()),
+            count: (r.act == MenuAct::Notices && !r.value.is_empty()).then_some(r.value.as_str()),
+            keys: r.keys,
+            dim: r.dim,
         })
         .collect()
 }

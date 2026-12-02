@@ -27,6 +27,8 @@ pub enum PageId {
     Apps,
     /// One app's settings, by `.desktop` file name.
     App(String),
+    /// The home folder for one app: none, a folder home has, or a new one.
+    AppFolder(String),
     System,
     /// Regions, then the cities of one region.
     TimeZone(Option<String>),
@@ -180,8 +182,10 @@ pub enum Command {
     DnsServers,
     /// Crop a picture in ~/Pictures, by file name, to the wallpaper.
     SetPicture(String),
-    /// Type the home folder app `.0` sits in.
+    /// Type a new home folder for app `.0`.
     AppFolder(String),
+    /// Put app `.0` in home folder `.1`, or in none when empty.
+    SetAppFolder(String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,9 +514,11 @@ pub fn icon(id: &PageId) -> &'static str {
         PageId::Sound => "volume-2",
         PageId::Appearance => "palette",
         PageId::Pictures => "images",
-        PageId::Apps | PageId::App(_) | PageId::DefaultApps | PageId::DefaultFor(_) => {
-            "layout-grid"
-        }
+        PageId::Apps
+        | PageId::App(_)
+        | PageId::AppFolder(_)
+        | PageId::DefaultApps
+        | PageId::DefaultFor(_) => "layout-grid",
         PageId::System | PageId::Advanced | PageId::Swap => "cpu",
         PageId::TimeZone(_) | PageId::CountryZones => "clock",
         PageId::Country => "globe",

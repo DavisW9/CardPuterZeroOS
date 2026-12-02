@@ -884,6 +884,24 @@ impl Settings {
         }
     }
 
+    /// Puts app `file` in home folder `name`, none when empty, and goes
+    /// back to the app's page. Home groups by this name alone: no list of
+    /// folders to keep.
+    fn set_folder(&mut self, cx: &mut Cx, file: &str, name: &str) {
+        let key = apps::folder_key(file);
+        let name = name.trim();
+        if name.is_empty() {
+            cx.settings().remove(&key);
+            cx.toast("On home, in no folder");
+        } else {
+            cx.settings().set_str(&key, name);
+            cx.toast(&format!("In {name} on home"));
+        }
+        self.stack
+            .retain(|(p, _)| !matches!(p, PageId::AppFolder(_)));
+        self.refresh(cx);
+    }
+
     fn app(&self, file: &str) -> Option<&AppRow> {
         self.state.apps.iter().find(|a| a.file == file)
     }
@@ -1278,16 +1296,15 @@ impl Settings {
                 self.choose(cx, c, &word);
                 self.refresh(cx);
             }
+            Command::SetAppFolder(file, name) => self.set_folder(cx, &file, &name),
+            // A new folder: the field starts empty.
             Command::AppFolder(file) => {
-                let (name, folder) = self
-                    .app(&file)
-                    .map(|a| (a.name.clone(), a.folder.clone()))
-                    .unwrap_or_default();
+                let name = self.app(&file).map(|a| a.name.clone()).unwrap_or_default();
                 self.ask(
                     Dialog::Text {
                         title: format!("Folder for {name}"),
                         placeholder: "Name, empty for none",
-                        text: folder,
+                        text: String::new(),
                         masked: false,
                         secret: false,
                     },
@@ -1476,19 +1493,7 @@ impl Settings {
                     self.helper_with_password(cx, call, &mut text);
                 }
             }
-            Ask::AppFolder(file) => {
-                // Home groups by this name alone: no list of folders to keep.
-                let key = apps::folder_key(&file);
-                let name = text.trim();
-                if name.is_empty() {
-                    cx.settings().remove(&key);
-                    cx.toast("On home, in no folder");
-                } else {
-                    cx.settings().set_str(&key, name);
-                    cx.toast(&format!("In {name} on home"));
-                }
-                self.refresh(cx);
-            }
+            Ask::AppFolder(file) => self.set_folder(cx, &file, &text),
             Ask::DeviceName => {
                 let name = text.trim().to_string();
                 if !sysconf::valid_hostname(&name) {

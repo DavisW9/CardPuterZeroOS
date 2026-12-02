@@ -3,9 +3,9 @@
 //! Nav mode moves and opens. Search mode, entered with S, filters as you
 //! type.
 //!
-//! Folders are home's alone: an app's folder (Settings > Apps) groups it
-//! under one tile, which opens to its apps. An app opens the same from a
-//! folder as from home. Search on home finds every app wherever it sits;
+//! Folders are home's alone: an app's folder (Settings > Apps, or home's
+//! menu) groups it under one tile, which opens to its apps. An app opens
+//! the same from a folder as from home. Search on home finds every app wherever it sits;
 //! in a folder, only its apps.
 //!
 //! Motion is short (`gh0st.animations` turns it off): the selection frame
@@ -36,7 +36,7 @@ pub struct MenuRow<'a> {
     /// A count in a tag: how many notifications.
     pub count: Option<&'a str>,
     pub keys: &'a str,
-    /// Can't be used now: Pin with no app selected.
+    /// Can't be used now: Pin with nothing selected, Folder on a folder.
     pub dim: bool,
 }
 
@@ -55,37 +55,85 @@ impl MenuRow<'_> {
     }
 }
 
-/// Where home's menu lies: each row's rect, and the keys column's width.
+/// Where home's menu lies: each shown row's index and rect, and the keys
+/// column's width.
 pub struct MenuPlace {
-    pub rows: Vec<Rect>,
+    pub rows: Vec<(usize, Rect)>,
     keys_w: i32,
+    /// The first row shown, how many fit, and how many there are.
+    top: usize,
+    fit: usize,
+    total: usize,
 }
 
-/// Home's menu laid out over the body, from its top. On the panel six
-/// rows fill it; a taller screen leaves room under them.
-pub fn menu_place(t: &Theme, rows: &[MenuRow]) -> MenuPlace {
+impl MenuPlace {
+    /// The row under `(x, y)`, by its index in the menu.
+    pub fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.rows
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|&(i, _)| i)
+    }
+}
+
+/// How many of home's menu rows fit the body: six on the panel.
+pub fn menu_fit(t: &Theme) -> usize {
+    (widgets::body(t).h / t.m.menu_row_h).max(1) as usize
+}
+
+/// The first row to show so `sel` is in view, moving `top` as little as
+/// it can.
+pub fn menu_top(fit: usize, total: usize, sel: usize, top: usize) -> usize {
+    let top = top.min(total.saturating_sub(fit));
+    if sel < top {
+        sel
+    } else if sel >= top + fit {
+        sel + 1 - fit
+    } else {
+        top
+    }
+}
+
+/// Home's menu laid out over the body, from its top, `top` the first row
+/// shown. Rows that don't fit scroll, with a bar in the right margin.
+pub fn menu_place(t: &Theme, rows: &[MenuRow], top: usize) -> MenuPlace {
     let body = widgets::body(t);
     let keys_w = rows
         .iter()
         .map(|r| widgets::pills_w(t, r.keys))
         .max()
         .unwrap_or(0);
+    let fit = menu_fit(t);
+    let total = rows.len();
+    let top = top.min(total.saturating_sub(fit));
     let h = t.m.menu_row_h;
-    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin);
-    let rows = (0..rows.len() as i32)
-        .map(|i| Rect::new(x, body.y + i * h, w, h))
+    let bar = if total > fit { t.m.scrollbar_w } else { 0 };
+    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin - bar);
+    let rows = (top..total.min(top + fit))
+        .map(|i| (i, Rect::new(x, body.y + (i - top) as i32 * h, w, h)))
         .collect();
-    MenuPlace { rows, keys_w }
+    MenuPlace {
+        rows,
+        keys_w,
+        top,
+        fit,
+        total,
+    }
 }
 
 /// Home's menu over the grid: its rows with their keys, and the menu chip
 /// lit.
-pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
-    let place = menu_place(t, rows);
+pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize, top: usize) {
+    let place = menu_place(t, rows, top);
     c.clear(widgets::body(t), t.c.bg);
     // The chip on 8 says whose menu it is.
-    for (i, (r, rr)) in rows.iter().zip(&place.rows).enumerate() {
-        widgets::menu_row(c, t, *rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
+    for &(i, rr) in &place.rows {
+        let r = &rows[i];
+        widgets::menu_row(c, t, rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
+    }
+    if let (Some(&(_, first)), Some(&(_, last))) = (place.rows.first(), place.rows.last()) {
+        let track = Rect::new(first.x, first.y, first.w, last.bottom() - first.y);
+        widgets::scrollbar(c, t, track, place.top, place.fit, place.total);
     }
     widgets::action_bar(c, t, &chips(true, false));
 }
@@ -582,6 +630,42 @@ impl Home {
                 .position(|&i| self.entries[i].id == id && self.entries[i].is_folder == folder)
         {
             self.select(pos);
+        }
+    }
+
+    /// The folders on home, by name, in letter order.
+    pub fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_folder)
+            .map(|e| e.id.clone())
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Selects app `id` where it now sits: itself on this level, else its
+    /// folder's tile on home. False when neither shows.
+    pub fn select_app(&mut self, id: &str) -> bool {
+        let Some(folder) = self
+            .entries
+            .iter()
+            .find(|e| !e.is_folder && e.id == id)
+            .map(|e| e.folder.clone())
+        else {
+            return false;
+        };
+        let pos = self.shown.iter().position(|&i| {
+            let e = &self.entries[i];
+            (!e.is_folder && e.id == id) || (e.is_folder && e.id == folder)
+        });
+        match pos {
+            Some(p) => {
+                self.select(p);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1275,6 +1359,65 @@ mod tests {
             ["Camera", "Recorder"],
             "a folder's search stays in it"
         );
+    }
+
+    #[test]
+    fn an_app_moved_into_a_folder_is_found_on_its_tile_and_inside() {
+        let mut h = foldered(Layout::Grid);
+        assert_eq!(h.folders(), ["Media"]);
+        let mut all = foldered_entries();
+        all[0].folder = "tools".into();
+        h.replace_entries(all, &[]);
+        assert_eq!(h.folders(), ["Media", "tools"], "letter order, any case");
+        assert!(h.select_app("terminal"));
+        let e = h.selected().unwrap();
+        assert!(
+            e.is_folder && e.id == "tools",
+            "home selects the folder's tile"
+        );
+        h.enter_folder(0);
+        assert!(h.select_app("terminal"));
+        assert_eq!(h.selected().unwrap().id, "terminal");
+        assert!(
+            !h.select_app("camera"),
+            "not in this folder, not on its level"
+        );
+        assert!(!h.select_app("gone"));
+    }
+
+    #[test]
+    fn the_menu_scrolls_on_the_panel_and_fits_a_taller_screen() {
+        let row = || MenuRow {
+            label: "Row",
+            choice: None,
+            count: None,
+            keys: "",
+            dim: false,
+        };
+        let rows: Vec<MenuRow> = (0..7).map(|_| row()).collect();
+        let panel = Theme::default();
+        assert_eq!(menu_fit(&panel), 6);
+        assert_eq!(menu_top(6, 7, 0, 0), 0);
+        assert_eq!(menu_top(6, 7, 6, 0), 1, "the last row scrolls in");
+        assert_eq!(menu_top(6, 7, 3, 1), 1, "a row in view moves nothing");
+        assert_eq!(
+            menu_top(6, 7, 0, 1),
+            0,
+            "wrapping to the first scrolls back"
+        );
+        let p = menu_place(&panel, &rows, 1);
+        let shown: Vec<usize> = p.rows.iter().map(|&(i, _)| i).collect();
+        assert_eq!(shown, [1, 2, 3, 4, 5, 6]);
+        let (_, r) = p.rows[0];
+        assert_eq!(
+            p.row_at(r.x + 1, r.y + 1),
+            Some(1),
+            "a rect maps to its row"
+        );
+        let tall = Theme::sized(gh0st_ui::theme::MINT, 320, 240);
+        let p = menu_place(&tall, &rows, 1);
+        assert_eq!(p.rows.len(), 7, "all fit: nothing scrolls");
+        assert_eq!(p.rows[0].0, 0);
     }
 
     #[test]

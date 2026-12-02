@@ -483,6 +483,10 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                     ),
                 ),
                 ("app", s(PageId::App("music.desktop".into()), 2)),
+                (
+                    "app-folder",
+                    s(PageId::AppFolder("music.desktop".into()), 1),
+                ),
                 // The last row: Input methods, once one is installed.
                 ("app-input", s(PageId::App("music.desktop".into()), 8)),
                 // A root app: why it runs outside, and the grant's switch.
