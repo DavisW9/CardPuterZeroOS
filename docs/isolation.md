@@ -204,8 +204,12 @@ needs the `gh0st-base` of its own build.
   session included, can `ptrace` another outside one: Settings while it
   asks for the password, say. Outside a sandbox is the user.
 - `gh0st-helper` verbs that need no password (power, radios, the hotspot
-  on or off, the USB keyboard and an app's keyboard) are open to any
-  program of the user outside a sandbox. A sandbox can't reach pkexec.
+  on or off, the USB keyboard, an app's keyboard, and mounting or ejecting
+  a USB drive) are open to any program of the user outside a sandbox. A
+  sandbox can't reach pkexec.
+- A mounted USB drive is open to every app, sandboxed or not: a sandbox
+  sees the host's tree, and a drive mounted while an app runs shows in it
+  too.
 - A sandboxed stock app reads no mouse, touchscreen or gamepad of its own:
   its /dev/input holds its keyboard alone. An app that needs one gets
   Direct keyboard. SDK apps get the mouse from the shell (`docs/apps.md`).

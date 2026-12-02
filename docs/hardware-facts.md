@@ -60,8 +60,8 @@ From M5's documentation and device tree (Sources, below), not measured.
 - Fn+Q, W and E send 164 (play or pause), 165 (previous) and 163 (next).
   Nothing on the device acts on them.
 - The only side button is power/boot. It sends no key event.
-- The side switch to Slave drops the hub (Ethernet, USB-A, the other USB-C);
-  back on Host the hub and the Ethernet chip come back in about 2 s. The
+- The side switch to Slave drops the hub (Ethernet, USB-A, the other USB-C)
+  and every USB drive on it; back on Host the hub and the Ethernet chip come back in about 2 s. The
   chip (CoreChips `0fe6:9900`) has no address of its own and takes a random
   one at every plug. Its `enx` name followed it, and NetworkManager's stable
   wired address mixes in the name, so every plug got a new IP. The image
@@ -810,6 +810,7 @@ Checked in a container with trixie's packages, not on a device.
 | `61-gh0st-cpu.rules` | runs after stock's rule, so the governor survives a restart | Advanced |
 | Swap on the image | `zram-size` in `/etc/systemd/zram-generator.conf.d/90-gh0st-swap-size.conf` beats `50-gh0st.conf`; 0 leaves no zram0 | Advanced |
 | Swap compression and swappiness on the image | the same drop-ins work without rpi-swap | Advanced |
+| USB drives | a stick in the USB-A port sits under `.../usb1/...` in sysfs; exFAT and NTFS mount (the modules load on demand); `blkid -p -o export` gives the type and label as root; a card pushed into a plugged reader raises a uevent; mountinfo raises POLLPRI on a mount and nothing else; a mount made after a sandboxed app starts shows inside it; `device/delete` and the USB device's `remove` take the drive off the bus and the hub suspends | `gh0st-helper drive`, Files |
 | NetworkManager secret agent | accepted from UID 1000 with linger and no logind session; `psk-flags 1` calls `SaveSecrets`; registering clears `NO_SECRETS` | Wi-Fi in the keyring |
 
 ## Stock system baseline (`scripts/measure.sh system`)

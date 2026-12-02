@@ -1,7 +1,7 @@
 # Files
 
-Files browses the card, opens archives as folders, and reaches SFTP, FTP,
-FTPS and WebDAV servers. It copies, moves, renames and deletes between any
+Files browses the card and USB drives, opens archives as folders, and
+reaches SFTP, FTP, FTPS and WebDAV servers. It copies, moves, renames and deletes between any
 two of them. It replaces M5's stock Files app.
 
 `cargo run -p gh0st-files --example mockups` draws every screen into
@@ -24,8 +24,8 @@ There are two sides, A and B, each with its own place, folder, selection and
 marks: two places open at once. Tab flips between them, and the top bar
 names the side and its folder: `A · ~/Music`. The clipboard serves both.
 
-Each side's root is **Places**: Home, Card (`/`), Downloads, Recent, Trash,
-every saved server, and Add server. Side A opens at Home, side B at Places.
+Each side's root is **Places**: Home, Card (`/`), each USB drive,
+Downloads, Recent, Trash, every saved server, and Add server. Side A opens at Home, side B at Places.
 
 Every folder starts with a ".." row: Enter on it goes up, as Esc does. A
 folder opens with the cursor on its first entry, one Up below "..". A row
@@ -70,11 +70,11 @@ Esc, which still goes up a folder. They stay on their keys; Paste is grey
 until something waits. An empty folder shows Paste alone, when something
 waits. Inside an
 archive the keys stay put, with Paste and Cut grey. On a server's row in Places: 5 Edit, 7
-Forget, pressed twice.
+Forget, pressed twice. On a drive's row: 6 Eject.
 
 The menu (≡) also has Mark, Clear the clipboard, Compress to zip, Same folder on both sides, Sort by
-(name, size, date, type), Hidden files, Add server, SSH key and Empty the
-Trash.
+(name, size, date, type), Hidden files, Eject the drive (on a drive's row
+or inside one), Add server, SSH key and Empty the Trash.
 Sort and hidden files are kept in `files.sort` and `files.hidden`.
 
 ## Asking first
@@ -118,6 +118,36 @@ it; servers and archives stay with the user's worker.
 - It is as strong as sudo, behind the same password. Any program of the
   user's that runs outside a sandbox could drive Files while root mode is
   on.
+
+## USB drives
+
+A drive in the USB-A port, with the side switch on Host, mounts when it is
+plugged in and the device is unlocked. Plugged in while locked, it waits
+for the unlock. A notice says it is ready; Enter on it opens the drive
+here. Its row in Places shows its name and the space left, or "read only".
+
+- The shell asks `gh0st-helper drive mount` for each new part. The helper
+  takes the kernel name alone, checks the device is on USB and holds no
+  system mount, and probes it with `blkid`. It mounts FAT, exFAT, NTFS,
+  ext2 to ext4, ISO 9660 and UDF under `/run/media/<user>/<label>`,
+  `nosuid,nodev`. Files on FAT, exFAT and NTFS are the user's, readable by
+  the user alone; ext4 keeps the owners it has. Discs mount read only, and
+  so does a drive that won't mount read-write: write protected, or an NTFS
+  drive Windows didn't close.
+- A partition table, swap, an EFI partition or an empty reader shows
+  nothing. Any other format gets a notice that it can't be read.
+- Files lists what is mounted there, from mountinfo, which wakes it only
+  when a mount comes or goes.
+- **Eject** (6) unmounts every part of the drive's disk, then flushes it
+  and takes it off the bus, so the hub can sleep again. The row says
+  "Ejecting…" until the writes are on the drive, which can take a while
+  after a big copy; then "safe to remove". A side inside the drive goes
+  back to Places first. A program with a file open on it holds it: Files
+  names it and offers Try again. Eject waits for Files' own transfers.
+- A delete on a drive is for good: a drive has no Trash.
+- Pulled out without Eject, the drive is unmounted and a notice warns that
+  recent changes may be lost. A side inside it goes back to Places. The
+  side switch on Slave drops the USB hub, which pulls every drive.
 
 ## Servers
 
@@ -261,8 +291,8 @@ you may have open. The top bar says what it does and for whom: `Open ·
 ~/Documents` and `Text`.
 
 - One pane: no second side, no Tab, no clipboard.
-- It shows the card only: Home, Card, Downloads and, to open, Recent. No
-  servers, no Trash, and archives are files.
+- It shows the card and drives only: Home, Card, each USB drive, Downloads
+  and, to open, Recent. No servers, no Trash, and archives are files.
 - **Recent** lists the files opened lately by any app, newest first, of
   the types the app takes. Enter picks one. Files lists it among Places
   too, where Enter opens the file in its app.
@@ -292,6 +322,8 @@ never the newest, and not when it starts as a chooser.
 ## Limits
 
 - No SMB: curl can't list an SMB folder.
+- A drive in another format (btrfs, HFS+, APFS) doesn't mount, and Files
+  can't format a drive.
 - Root mode can't reach servers or archives, and a running delete of a big
   folder finishes even if the page goes: the shell can't signal a root
   worker, which ends when it reads its link closing.
