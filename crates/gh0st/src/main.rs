@@ -7,6 +7,7 @@ use std::path::Path;
 mod audio;
 mod auth;
 mod boot;
+mod drive;
 mod helper;
 mod open;
 mod store;

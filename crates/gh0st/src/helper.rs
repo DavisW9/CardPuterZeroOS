@@ -42,6 +42,7 @@
 //!     gh0st-helper user-create NAME              setup only, the new password
 //!     gh0st-helper setup-finish                  setup only
 //!     gh0st-helper files-worker                  password, never in setup
+//!     gh0st-helper drive mount NAME | drive eject DISK | drive tidy
 //!
 //! `usb-hid hold` builds the Keyboard app's USB gadget, sends `node NAME
 //! PATH` with the node open for each function and prints `state WORD` as
@@ -65,15 +66,19 @@
 //! The worker serves local files only and acts as the user in the user's
 //! own folders (docs/files.md).
 //!
+//! The `drive` verbs mount, eject and tidy USB drives (`drive.rs`).
+//!
 //! A password verb reads the user's password as one line on stdin (see
 //! `auth`). `hotspot password` reads the hotspot's new password the same way. A setup verb runs only for root while setup's marker exists
 //! (docs/setup.md); `user-create` reads the new user's password instead.
 //! Exit codes: 0 done, 1 failed, 2 usage, 10 password required, 11 wrong
-//! password, 12 locked (stderr says for how many seconds), 13 setup only.
+//! password, 12 locked (stderr says for how many seconds), 13 setup only,
+//! 14 a drive in use (stderr names who holds it).
 //! Nothing it prints mentions polkit, so Settings can tell its errors from
 //! pkexec's.
 
 use crate::auth::{self, Auth};
+use gh0st_core::drives;
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::rfkill::{self, Radio};
 use gh0st_core::store::{self, Job, Mirror, Request};
@@ -172,6 +177,10 @@ pub enum Verb {
     StoreUpgrade(Mirror),
     /// An app in its sandbox (on), or taken out of it.
     Isolation(String, bool),
+    /// USB drives (`drive.rs`): a part by kernel name, a disk, or none.
+    DriveMount(String),
+    DriveEject(String),
+    DriveTidy,
 }
 
 /// More apps than this in one install is not a person asking.
@@ -224,6 +233,12 @@ impl Verb {
             | Verb::AppKeyboard
             // The radio the user already turned on, one half of it.
             | Verb::BtClassic(_)
+            // A drive a person plugged in, checked to be on USB and not
+            // the system's, mounted nosuid and nodev. Sandboxed apps can't
+            // reach pkexec.
+            | Verb::DriveMount(_)
+            | Verb::DriveEject(_)
+            | Verb::DriveTidy
             | Verb::Power(_)
             | Verb::UserCreate(_)
             | Verb::SetupFinish
@@ -293,6 +308,9 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["usb-hid", "hold"] => Verb::UsbHid,
         ["app-keyboard"] => Verb::AppKeyboard,
         ["files-worker"] => Verb::FilesWorker,
+        ["drive", "mount", n] if drives::is_name(n) => Verb::DriveMount(n.to_string()),
+        ["drive", "eject", n] if drives::is_name(n) => Verb::DriveEject(n.to_string()),
+        ["drive", "tidy"] => Verb::DriveTidy,
         ["verify-password"] => Verb::VerifyPassword,
         ["bt-classic", s] => Verb::BtClassic(on(s)?),
         ["wifi-powersave", s] => Verb::WifiPowersave(on(s)?),
@@ -1276,6 +1294,9 @@ fn act(v: Verb) -> Result<(), String> {
             store_job(Job::Remove(p), Mirror::Auto)
         }
         Verb::StoreUpgrade(m) => store_job(Job::Upgrade, m),
+        Verb::DriveMount(_) | Verb::DriveEject(_) | Verb::DriveTidy => {
+            Err("drive verbs run from main".into())
+        }
     }
 }
 
@@ -1363,12 +1384,17 @@ pub fn main(args: &[String]) -> i32 {
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
-             user-create NAME | setup-finish | files-worker"
+             user-create NAME | setup-finish | files-worker | \
+             drive mount NAME | drive eject DISK | drive tidy"
         );
         return 2;
     };
-    if v == Verb::FilesWorker {
-        return files_worker();
+    match &v {
+        Verb::FilesWorker => return files_worker(),
+        Verb::DriveMount(n) => return crate::drive::mount(n),
+        Verb::DriveEject(n) => return crate::drive::eject(n),
+        Verb::DriveTidy => return crate::drive::tidy(),
+        _ => {}
     }
     if v.setup_only() && !in_setup() {
         eprintln!("gh0st-helper: only during setup");
@@ -1434,6 +1460,33 @@ mod tests {
         assert!(!Verb::UsbHid.gated());
         assert_eq!(parse(&args("usb-hid")), None);
         assert_eq!(parse(&args("usb-hid hold now")), None);
+    }
+
+    #[test]
+    fn drive_verbs_take_kernel_names_and_no_password() {
+        assert_eq!(
+            parse(&args("drive mount sda1")),
+            Some(Verb::DriveMount("sda1".into()))
+        );
+        assert_eq!(
+            parse(&args("drive eject sda")),
+            Some(Verb::DriveEject("sda".into()))
+        );
+        assert_eq!(parse(&args("drive tidy")), Some(Verb::DriveTidy));
+        for bad in [
+            "drive mount ../sda1",
+            "drive mount /dev/sda1",
+            "drive mount sda1 x",
+            "drive mount",
+            "drive eject SDA",
+            "drive tidy now",
+            "drive format sda1",
+        ] {
+            assert_eq!(parse(&args(bad)), None, "{bad}");
+        }
+        assert!(!Verb::DriveMount("sda1".into()).gated());
+        assert!(!Verb::DriveEject("sda".into()).gated());
+        assert!(!Verb::DriveTidy.gated());
     }
 
     #[test]
