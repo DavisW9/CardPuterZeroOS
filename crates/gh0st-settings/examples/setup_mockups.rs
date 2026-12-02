@@ -399,7 +399,7 @@ fn account(t: &Theme, error: bool) -> Canvas {
     hint_bar(
         &mut c,
         t,
-        &[("Esc", "back"), ("Tab", "next field"), ("Enter", "next")],
+        &[("Esc", "back"), ("Alt", "show"), ("Enter", "next")],
     );
     c
 }
@@ -420,7 +420,7 @@ fn account_again(t: &Theme, differ: bool) -> Canvas {
     hint_bar(
         &mut c,
         t,
-        &[("Esc", "back"), ("Tab", "show"), ("Enter", "next")],
+        &[("Esc", "back"), ("Alt", "show"), ("Enter", "next")],
     );
     c
 }
@@ -642,7 +642,7 @@ const SCREENS: &[Screen] = &[
     ("26-account-short", "an error under the field", |t| {
         account(t, true)
     }),
-    ("27-again", "once more, Tab shows it", |t| {
+    ("27-again", "once more, Alt shows it", |t| {
         account_again(t, false)
     }),
     ("28-again-differ", "they differ", |t| account_again(t, true)),

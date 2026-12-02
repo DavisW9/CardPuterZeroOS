@@ -420,7 +420,7 @@ fn chip_states(t: &Theme) -> Canvas {
             (n("chevron-left", "Prev"), "z"),
             (n("chevron-right", "Next"), "c"),
             (n("search", "Find"), "s"),
-            (n("eye", "Show"), "Tab"),
+            (n("eye", "Show"), "Alt"),
             (n("copy", "Copy"), "y"),
         ],
     ];
@@ -655,7 +655,7 @@ fn dialog_typing(t: &Theme) -> Canvas {
     let note = "Password for a WPA2 network";
     let nr = Rect::new(fr.x, fr.bottom() + t.m.card_gap, fr.w, 15);
     text_in(&mut c, t.f.small, nr, note, t.c.muted);
-    let h = hints(&[("Esc", "cancel"), ("Tab", "show"), ("Enter", "join")]);
+    let h = hints(&[("Esc", "cancel"), ("Alt", "show"), ("Enter", "join")]);
     widgets::hint_bar(&mut c, t, &h, Some(HELP));
     c
 }

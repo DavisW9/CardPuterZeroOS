@@ -132,7 +132,7 @@ impl Command {
         self
     }
 
-    /// A short word for the hint bar while typing: `("Tab", "show")`.
+    /// A short word for the hint bar while typing: `("Alt", "show")`.
     pub fn hint(mut self, label: &'static str) -> Command {
         self.hint = label;
         self

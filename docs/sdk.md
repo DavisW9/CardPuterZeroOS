@@ -336,7 +336,7 @@ Close app: the Home key as a row (`home`), and the shell pauses the app. `cx.qui
 | `Key::Soft(4)` to `Key::Soft(7)` | Number keys 4 to 7, under a chip the page shows |
 | `Key::Char(c)` | Any key that types, with Shift, Caps and the Sym layer applied |
 | `Key::Ctrl(c)`, `Key::Alt(c)` | Ctrl or Alt with a letter or digit |
-| `Key::Other(code)` | Anything else, by Linux input code (`gh0st_app::codes`) |
+| `Key::Other(code)` | Anything else, by Linux input code (`gh0st_app::codes`). Alt on its own comes here while the page types: a form shows a password on it |
 
 8 opens the app menu and Fn+H opens Help; neither reaches a page. While the
 page types, 8 types. Fn+Esc goes back as Esc does, except on a raw-key page,
@@ -728,8 +728,8 @@ impl Page for Rename {
 
 Two or more fields on a page go in a `Form`. Each has a label above it, Tab
 moves between them, and one that is wrong gets a red edge and a line under it
-until the user types in it. A form with a single password field uses Tab to
-show and hide it instead. `hints` names Tab's job for you:
+until the user types in it. Alt shows and hides the password with focus.
+`hints` names Tab's job for you, or Alt's on a password:
 
 ```rust
 use gh0st_app::prelude::*;
@@ -823,7 +823,7 @@ impl Page for File {
 | Dialog | Asks |
 |---|---|
 | `Dialog::text(title, placeholder)` | One line, up to 255 bytes. A long one shows its end while typing |
-| `Dialog::password(title)` | A password: dots, and Tab shows it |
+| `Dialog::password(title)` | A password: dots, and Alt shows it |
 | `Dialog::device_password()` | The user's own password, before a root change or a secret shows. One card in every app |
 | `Dialog::confirm(title, line)` | A question to read before deciding |
 

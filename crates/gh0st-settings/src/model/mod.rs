@@ -326,7 +326,7 @@ pub enum Dialog {
         placeholder: &'static str,
         text: String,
         masked: bool,
-        /// A password: Tab shows or hides it.
+        /// A password: Alt shows or hides it.
         secret: bool,
     },
     /// The user's own password, as every app asks it.

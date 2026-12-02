@@ -508,7 +508,7 @@ void gh0st_cx_hold_screen(gh0st_cx *cx, bool hold);
 enum {
     GH0ST_DIALOG_CONFIRM = 0,         /* title and line */
     GH0ST_DIALOG_TEXT = 1,            /* one line; placeholder, value */
-    GH0ST_DIALOG_PASSWORD = 2,        /* dots, and Tab shows it */
+    GH0ST_DIALOG_PASSWORD = 2,        /* dots, and Alt shows it */
     GH0ST_DIALOG_DEVICE_PASSWORD = 3, /* the user's own password */
 };
 

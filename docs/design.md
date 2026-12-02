@@ -285,6 +285,7 @@ On entry it says once how Esc works.
 | Esc, held 3 s | close the app: the one gesture, for every app. A mouse's middle button held is the same, and over a stock app any of its buttons |
 | Enter | open, or the main thing |
 | Tab | the next field |
+| Alt | show or hide a password |
 | 5, 6, 7 | the chips |
 | 8 | the menu |
 | f x z c, or Fn and F X Z C | up, down, left, right (letters only when not typing) |
@@ -322,7 +323,7 @@ line is `critical`: closing loses what the app has not saved, the same act
 as a held red chip. A Tab hold over an app (`info`) and the battery's
 countdown use it too; the battery's line drains with the count.
 
-Key pills name keys as the keycaps print them: Esc, Enter, Tab, Fn, Sym.
+Key pills name keys as the keycaps print them: Esc, Enter, Tab, Alt, Fn, Sym.
 Letters are lowercase; an uppercase letter means Shift and that letter.
 
 ## Lists and rows

@@ -46,7 +46,7 @@ pub(crate) struct Field {
     pub text: String,
     pub placeholder: String,
     pub masked: bool,
-    /// A password: Tab shows or hides it.
+    /// A password: Alt shows or hides it.
     pub secret: bool,
 }
 
@@ -91,7 +91,7 @@ impl Dialog {
         }
     }
 
-    /// A password: dots, and Tab shows it.
+    /// A password: dots, and Alt shows it.
     pub fn password(title: &str) -> Dialog {
         Dialog {
             field: Some(Field {
@@ -205,7 +205,7 @@ impl Dialog {
     pub fn hints(&self) -> Vec<(&str, &str)> {
         let mut h = vec![("Esc", self.no.as_str())];
         if let Some(f) = self.field.as_ref().filter(|f| f.secret) {
-            h.push(("Tab", if f.masked { "show" } else { "hide" }));
+            h.push(("Alt", if f.masked { "show" } else { "hide" }));
         }
         if !self.hold {
             h.push(("Enter", self.yes.as_str()));
@@ -236,7 +236,9 @@ impl Dialog {
             return Out::Nothing;
         };
         match k.code {
-            code::TAB if f.secret && k.state == State::Press => f.masked = !f.masked,
+            code::LEFTALT | code::RIGHTALT if f.secret && k.state == State::Press && !k.ctrl => {
+                f.masked = !f.masked
+            }
             code::BACKSPACE => {
                 f.text.pop();
                 self.error = None;
@@ -397,6 +399,23 @@ mod tests {
         assert_eq!(d.error.as_deref(), Some("No spaces"));
         d.key(&typed('x'));
         assert_eq!(d.error, None);
+    }
+
+    #[test]
+    fn alt_shows_and_hides_a_password_and_tab_does_not() {
+        let mut d = Dialog::password("Password");
+        let key = |code| RawKey {
+            code,
+            ch: None,
+            text: None,
+            ..typed('a')
+        };
+        d.key(&key(code::TAB));
+        assert_eq!(d.hints()[1], ("Alt", "show"));
+        d.key(&key(code::LEFTALT));
+        assert_eq!(d.hints()[1], ("Alt", "hide"));
+        d.key(&key(code::RIGHTALT));
+        assert_eq!(d.hints()[1], ("Alt", "show"));
     }
 
     #[test]

@@ -43,7 +43,8 @@ pub enum Key {
     /// Alt and a letter or digit.
     Alt(char),
     /// Any other key, by Linux input code. The brightness and volume keys
-    /// arrive here after the OS has acted on them.
+    /// arrive here after the OS has acted on them, and Alt on its own while
+    /// the page is typing: it shows or hides a password.
     Other(u16),
 }
 
@@ -54,7 +55,14 @@ pub use gh0st_core::keys::code as codes;
 /// characters; `chips` says which of keys 4 to 7 have a chip. Without one,
 /// 4 is Back, as in the template.
 pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key> {
-    if raw.state == State::Release || is_modifier(raw.code) {
+    if raw.state == State::Release {
+        return None;
+    }
+    if matches!(raw.code, code::LEFTALT | code::RIGHTALT) {
+        let bare = raw.state == State::Press && !raw.ctrl && !raw.fn_;
+        return (typing && bare).then_some(Key::Other(raw.code));
+    }
+    if is_modifier(raw.code) {
         return None;
     }
     let repeat = raw.state == State::Repeat;
@@ -110,6 +118,16 @@ mod tests {
 
     fn press(kb: &mut Keyboard, c: u16) -> keys::Key {
         kb.event(c, 1, 0).unwrap()
+    }
+
+    #[test]
+    fn alt_alone_reaches_a_typing_page_only() {
+        let mut kb = Keyboard::new(Vec::new());
+        let alt = press(&mut kb, code::LEFTALT);
+        assert_eq!(map(&alt, true, [false; 4]), Some(Key::Other(code::LEFTALT)));
+        assert_eq!(map(&alt, false, [false; 4]), None);
+        let x = press(&mut kb, code::X);
+        assert_eq!(map(&x, true, [false; 4]), Some(Key::Alt('x')));
     }
 
     #[test]

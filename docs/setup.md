@@ -96,9 +96,8 @@ Rules for the account step:
 
 - The name matches `^[a-z][-a-z0-9_]{0,31}$` and is not an existing user or group:
   `useradd -U` fails on a name like `video`.
-- The password has at least 4 characters. Tab moves between the two fields. On the
-  "Again" screen Tab shows what was typed. A field that is wrong gets a red edge and says
-  why under it.
+- The password has at least 4 characters. Tab moves between the two fields. Alt shows
+  or hides a password. A field that is wrong gets a red edge and says why under it.
 
 ## How it runs
 
@@ -213,7 +212,7 @@ chips, hint bar, menu, help and dialogs came with the design system.
 - `run_with(page, Options { closable: false })`: no Close app, no strip asked of the
   shell, the last page stays. `cx.quit()` and SIGTERM still end it. Setup's `HOME` gives it its own
   config, so no path option is needed.
-- `Form`: labelled fields, Tab between them, an error line under one, Tab shows a lone
+- `Form`: labelled fields, Tab between them, an error line under one, Alt shows a
   password. Zeroed when dropped.
 - `testing::Driver::jobs` runs jobs to the end, so tests see their lines and codes.
 
