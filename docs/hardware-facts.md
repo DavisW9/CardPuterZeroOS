@@ -350,6 +350,12 @@ averaged over 10 to 20 s. Each change was reverted after its run.
 - After a restart of Gh0st OS the Ethernet chip reads `power/control=auto`
   from the image's rule, the hub and root hub are suspended, and dwc2 fired
   no IRQ in 10 s.
+- A USB stick in the USB-A port sits under `usb1/1-1/1-1.2` in sysfs, on
+  port 2 of the hub. A FAT stick mounts after the unlock, owned by the user.
+  Eject removes the mount and its folder, and the USB device's `remove`
+  takes the stick off the bus: it leaves `lsusb`. A process with its cwd on
+  the drive holds it, and the helper names that process. Turning the port
+  off and on (`1-1-port2/disable`) brings the stick back as a new plug.
 
 ## Stock current, measured by others
 
@@ -810,7 +816,7 @@ Checked in a container with trixie's packages, not on a device.
 | `61-gh0st-cpu.rules` | runs after stock's rule, so the governor survives a restart | Advanced |
 | Swap on the image | `zram-size` in `/etc/systemd/zram-generator.conf.d/90-gh0st-swap-size.conf` beats `50-gh0st.conf`; 0 leaves no zram0 | Advanced |
 | Swap compression and swappiness on the image | the same drop-ins work without rpi-swap | Advanced |
-| USB drives | a stick in the USB-A port sits under `.../usb1/...` in sysfs; exFAT and NTFS mount (the modules load on demand); `blkid -p -o export` gives the type and label as root; a card pushed into a plugged reader raises a uevent; mountinfo raises POLLPRI on a mount and nothing else; a mount made after a sandboxed app starts shows inside it; `device/delete` and the USB device's `remove` take the drive off the bus and the hub suspends; a label with a space and a non-ASCII letter comes through `blkid` export intact; a Mac's GPT stick prints `PART_ENTRY_TYPE` and its EFI part is skipped; Enter on the ready notice opens Files in the drive; the free space of a large FAT32 stick reads fast on the first Places load | `gh0st-helper drive`, Files |
+| USB drives | exFAT and NTFS mount (the modules load on demand); `blkid -p -o export` gives the type and label as root; a card pushed into a plugged reader raises a uevent; mountinfo raises POLLPRI on a mount and nothing else; a mount made after a sandboxed app starts shows inside it; the hub suspends after Eject; a label with a space and a non-ASCII letter comes through `blkid` export intact; a Mac's GPT stick prints `PART_ENTRY_TYPE` and its EFI part is skipped; Enter on the ready notice opens Files in the drive; the free space of a large FAT32 stick reads fast on the first Places load | `gh0st-helper drive`, Files |
 | NetworkManager secret agent | accepted from UID 1000 with linger and no logind session; `psk-flags 1` calls `SaveSecrets`; registering clears `NO_SECRETS` | Wi-Fi in the keyring |
 
 ## Stock system baseline (`scripts/measure.sh system`)
