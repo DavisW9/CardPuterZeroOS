@@ -126,6 +126,16 @@ if mdir -b -i "$build/boot.vfat" ::/ | grep -qiE 'initramfs|2712|start4'; then
 else
     ok "boot files are CM0 only"
 fi
+# The Wi-Fi node has a country map, or brcmfmac never sends the country to
+# the firmware. M5's overlay gets it from os/kernel/m5-patches.
+wifi=/soc/mmcnr@7e300000/wifi@1
+if fdtoverlay -i "$build/bootfs/bcm2710-rpi-cm0.dtb" -o "$build/cm0-v5.dtb" \
+        "$build/bootfs/overlays/cardputerzero-v5-overlay.dtbo" 2>/dev/null &&
+   fdtget "$build/cm0-v5.dtb" "$wifi" brcm,ccode-map-trivial >/dev/null 2>&1; then
+    ok "the Wi-Fi node has a country map"
+else
+    bad "the Wi-Fi node has no country map"
+fi
 
 # The rest needs the tree: extract it once.
 tree=$build/tree
