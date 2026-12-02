@@ -21,6 +21,8 @@ pub enum PageId {
     Bluetooth,
     Display,
     Sound,
+    /// USB drives and the built-in Ethernet chip's power.
+    Usb,
     Appearance,
     Apps,
     /// One app's settings, by `.desktop` file name.
@@ -113,6 +115,8 @@ pub enum Setting {
     DarkWifi,
     /// The built-in Ethernet chip may suspend.
     UsbPower,
+    /// The shell mounts a USB drive when it is plugged in.
+    DriveAutomount,
     /// The daily update check's timer.
     UpdateDaily,
     /// Stable or Edge.

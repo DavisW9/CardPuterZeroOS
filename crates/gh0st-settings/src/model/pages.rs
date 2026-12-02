@@ -357,6 +357,8 @@ pub struct State {
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
     pub usb_power: Option<bool>,
+    /// `gh0st.drives.automount`: the shell mounts drives as they plug in.
+    pub drive_automount: bool,
     /// The local date and time, "2026-11-21 14:32", when System opened.
     pub now: String,
     /// `gpu_mem` in config.txt, and what the firmware runs with now.
@@ -738,6 +740,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
+        PageId::Usb => ("USB", Body::List(usb(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -876,6 +879,7 @@ fn root(s: &State) -> Vec<Item> {
         link("bluetooth", "Bluetooth", on_off(s.bt_on), PageId::Bluetooth),
         link("sun", "Display", pct(s.brightness), PageId::Display),
         link("volume-2", "Sound", sound, PageId::Sound),
+        link("usb", "USB", String::new(), PageId::Usb),
         link(
             "palette",
             "Appearance",
@@ -1583,6 +1587,24 @@ fn system(s: &State) -> Vec<Item> {
     ]
 }
 
+fn usb(s: &State) -> Vec<Item> {
+    let mut out = vec![Item::new(
+        "hard-drive",
+        "Auto-mount drives",
+        Value::Toggle(s.drive_automount),
+        Act::Set(Setting::DriveAutomount),
+    )];
+    if let Some(on) = s.usb_power {
+        out.push(Item::new(
+            "usb",
+            "USB power saving",
+            Value::Toggle(on),
+            Act::Set(Setting::UsbPower),
+        ));
+    }
+    out
+}
+
 fn advanced(s: &State) -> Vec<Item> {
     let pick = |c| Act::Open(PageId::Choose(c));
     let gpu = match s.gpu_mem {
@@ -1641,14 +1663,6 @@ fn advanced(s: &State) -> Vec<Item> {
             Act::Run(Command::DeviceName),
         ),
     ];
-    if let Some(on) = s.usb_power {
-        out.push(Item::new(
-            "usb",
-            "USB power saving",
-            Value::Toggle(on),
-            Act::Set(Setting::UsbPower),
-        ));
-    }
     // Last, so the rows above keep their places when it comes and goes.
     if s.restart_needed() {
         out.push(Item::new(
@@ -1973,11 +1987,25 @@ mod tests {
     #[test]
     fn root_links_every_page_and_shows_the_network() {
         let p = build(&PageId::Root, &state());
-        assert_eq!(p.len(), 12);
+        assert_eq!(p.len(), 13);
         assert_eq!(
             p.item(0).unwrap().value,
             Value::TextChevron("HomeNet".into())
         );
+    }
+
+    #[test]
+    fn usb_has_mounting_and_the_ethernet_chips_power() {
+        let mut s = state();
+        s.drive_automount = true;
+        let p = build(&PageId::Usb, &s);
+        assert_eq!(p.len(), 1);
+        let row = p.item(0).unwrap();
+        assert_eq!(row.value, Value::Toggle(true));
+        assert_eq!(row.act, Act::Set(Setting::DriveAutomount));
+        s.usb_power = Some(false);
+        let p = build(&PageId::Usb, &s);
+        assert_eq!(p.item(1).unwrap().act, Act::Set(Setting::UsbPower));
     }
 
     #[test]
@@ -2461,6 +2489,7 @@ mod tests {
             PageId::Sound,
             PageId::Appearance,
             PageId::Advanced,
+            PageId::Usb,
         ];
         let mut seen: Vec<(Act, &PageId)> = Vec::new();
         for id in &pages {

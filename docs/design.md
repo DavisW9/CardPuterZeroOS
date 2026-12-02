@@ -608,7 +608,7 @@ Two more savers, each its own setting:
   The radio goes off that long into the dark and comes back on wake, so SSH
   and downloads stop meanwhile. About 28 mA. It never turns on a radio the
   user left off.
-- **USB power saving** (System > Advanced, on by default). The built-in
+- **USB power saving** (Settings > USB, on by default). The built-in
   Ethernet chip suspends while it has no work, and with it the whole USB
   bus: about 93 mA, with the screen on too. A USB device that can't suspend
   keeps the bus awake, so unplug dongles that aren't in use.

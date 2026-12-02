@@ -19,6 +19,7 @@ fn pages() -> Vec<PageId> {
         PageId::Bluetooth,
         PageId::Display,
         PageId::Sound,
+        PageId::Usb,
         PageId::Appearance,
         PageId::Apps,
         PageId::DefaultApps,

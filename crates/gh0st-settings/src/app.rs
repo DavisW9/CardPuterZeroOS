@@ -381,7 +381,9 @@ impl Settings {
 
     /// What Settings knows without asking a helper.
     fn fill_local(&mut self, cx: &mut Cx) {
-        let config = Config::load(&config::default_path());
+        // The file again, as the shell or a stock app may have changed it,
+        // at the SDK's path, which a test points at its own folder.
+        let config = Config::load(cx.settings().config().path());
         let s = &mut self.state;
         s.brightness = self
             .backlight
@@ -407,6 +409,7 @@ impl Settings {
         s.animations = config.animations();
         s.clipboard_keep = config.get_bool(key::CLIPBOARD_KEEP).unwrap_or(false);
         s.recent_remember = config.get_bool(key::RECENT_REMEMBER).unwrap_or(true);
+        s.drive_automount = config.drive_automount();
         s.recent_count = std::env::var_os("HOME")
             .map(|h| {
                 gh0st_core::recent::list(std::path::Path::new(&h), gh0st_core::recent::KEEP).len()
@@ -536,7 +539,10 @@ impl Settings {
         if matches!(id, PageId::NetInfo | PageId::SavedWifi) {
             self.query_net(cx, false);
         }
-        if matches!(id, PageId::System | PageId::Advanced | PageId::Swap) {
+        if matches!(
+            id,
+            PageId::System | PageId::Advanced | PageId::Swap | PageId::Usb
+        ) {
             self.query_advanced(cx);
         }
         if id == PageId::Country {
@@ -669,6 +675,10 @@ impl Settings {
             Setting::ClipboardKeep => {
                 cx.settings()
                     .set_bool(key::CLIPBOARD_KEEP, !self.state.clipboard_keep);
+            }
+            Setting::DriveAutomount => {
+                cx.settings()
+                    .set_bool(key::DRIVE_AUTOMOUNT, !self.state.drive_automount);
             }
             Setting::RecentRemember => {
                 cx.settings()

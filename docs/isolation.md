@@ -179,7 +179,7 @@ adds two small processes, about 0.4 MB PSS.
   than start outside its sandbox.
 
 The switches and the security keys (the terminal command, the lock, the
-Store's mirror, recent files, the clipboard) live in
+Store's mirror, recent files, the clipboard, mounting drives) live in
 `~/.config/gh0st/settings.json`, which a sandbox can read but not write.
 Stock apps write `config.json`, so a value one writes there for these keys
 is ignored. The shell moves them out of `config.json` once.
@@ -209,7 +209,7 @@ needs the `gh0st-base` of its own build.
   sandbox can't reach pkexec.
 - A mounted USB drive is open to every app, sandboxed or not: a sandbox
   sees the host's tree, and a drive mounted while an app runs shows in it
-  too.
+  too. Settings > USB > Auto-mount drives off keeps new drives unmounted.
 - A sandboxed stock app reads no mouse, touchscreen or gamepad of its own:
   its /dev/input holds its keyboard alone. An app that needs one gets
   Direct keyboard. SDK apps get the mouse from the shell (`docs/apps.md`).

@@ -1,6 +1,7 @@
 //! USB drives end to end: the real shell under `--sim` over a fake sysfs
 //! tree, with a stand-in helper that logs each call. A drive plugged into
-//! a locked device mounts only after the unlock, once, with a notice.
+//! a locked device mounts only after the unlock, once, with a notice; with
+//! mounting on insert off it doesn't mount at all.
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -24,15 +25,13 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-#[test]
-fn a_drive_mounts_after_the_unlock_with_a_notice() {
-    let dir = std::env::temp_dir().join(format!("gh0st-drives-sim-{}", std::process::id()));
+/// Plugs a stick into a locked shell under `config`, unlocks, and gives
+/// the helper's log and the notice, if any.
+fn plug_and_unlock(name: &str, config: &str) -> (Vec<String>, String) {
+    let dir = std::env::temp_dir().join(format!("gh0st-drives-sim-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
-    write(
-        &home.join(".config/cardputerzero/config.json"),
-        "{\"gh0st\": {\"lock\": {\"password\": true}}}",
-    );
+    write(&home.join(".config/cardputerzero/config.json"), config);
     for d in ["frames", "ours", "stock", "icons"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
@@ -82,10 +81,25 @@ fn a_drive_mounts_after_the_unlock_with_a_notice() {
     }
     child.wait().unwrap();
     let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
-    let lines: Vec<&str> = log.lines().collect();
-    assert_eq!(lines, ["chkpwd", "helper drive mount sda1"], "{log}");
     let notice = std::fs::read_to_string(home.join(".local/state/gh0st/notify/gh0st.drive-sda1"))
         .unwrap_or_default();
-    assert!(notice.contains("title=STICK is ready"), "{notice}");
     let _ = std::fs::remove_dir_all(&dir);
+    (log.lines().map(String::from).collect(), notice)
+}
+
+#[test]
+fn a_drive_mounts_after_the_unlock_with_a_notice() {
+    let (log, notice) = plug_and_unlock("on", "{\"gh0st\": {\"lock\": {\"password\": true}}}");
+    assert_eq!(log, ["chkpwd", "helper drive mount sda1"]);
+    assert!(notice.contains("title=STICK is ready"), "{notice}");
+}
+
+#[test]
+fn with_mounting_on_insert_off_nothing_mounts() {
+    let (log, notice) = plug_and_unlock(
+        "off",
+        "{\"gh0st\": {\"lock\": {\"password\": true}, \"drives\": {\"automount\": false}}}",
+    );
+    assert_eq!(log, ["chkpwd"]);
+    assert_eq!(notice, "");
 }

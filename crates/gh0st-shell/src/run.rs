@@ -1029,7 +1029,10 @@ impl Shell {
         let present = |n: &str| src.present(n);
         // Not behind a password: a drive plugged into a locked device
         // waits for whoever unlocks it.
-        let can_mount = !self.lock_secure && !self.apps_locked && self.dark_since.is_none();
+        let can_mount = !self.lock_secure
+            && !self.apps_locked
+            && self.dark_since.is_none()
+            && self.config.drive_automount();
         let acts = self.drives.plan(
             &crate::drives::Seen {
                 parts: &parts,
@@ -5862,6 +5865,8 @@ impl Shell {
         // Settings and stock apps may have changed config.json and the pins,
         // and the app may have installed or removed apps (the Store does).
         self.reload_config();
+        // Settings may have turned mounting on insert back on.
+        self.scan_drives();
         // And the volume and mute, which system sounds follow.
         if !self.sim {
             self.start_job(
