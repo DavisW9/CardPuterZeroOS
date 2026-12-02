@@ -125,7 +125,7 @@ A drive in the USB-A port, with the side switch on Host, mounts when it is
 plugged in and the device is unlocked. Plugged in while locked, it waits
 for the unlock. Settings > USB > Auto-mount drives turns this off: a drive
 plugged in then stays unmounted, and what is mounted stays until Eject.
-Turned back on, it mounts what is plugged in. A notice says it is ready; Enter on it opens the drive
+Turned back on, it mounts what is plugged in once Settings is left. A notice says it is ready; Enter on it opens the drive
 here. Its row in Places shows its name and the space left, or "read only".
 
 - The shell asks `gh0st-helper drive mount` for each new part. The helper
