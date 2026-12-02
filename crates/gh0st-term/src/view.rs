@@ -186,16 +186,13 @@ impl View {
         }
     }
 
-    /// How far back the view is, from 0 (live) to 1 (oldest line), for the
-    /// scroll mark.
-    pub fn depth(&self, t: &Terminal) -> Option<f32> {
+    /// The history line at the top of the view, oldest 0, for the scroll
+    /// mark. None while the view is live.
+    pub fn history_line(&self, t: &Terminal) -> Option<usize> {
         let h = &t.history;
         match clamp(self.top, h) {
             Pos::Grid(_) => None,
-            Pos::Hist(id, _) => {
-                let n = h.len().max(1) as f32;
-                Some(1.0 - (id - h.id(0)) as f32 / n)
-            }
+            Pos::Hist(id, _) => Some((id - h.id(0)) as usize),
         }
     }
 }

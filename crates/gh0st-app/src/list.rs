@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 /// What a key did to a [`List`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action {
     /// Enter on row `i`.
     Open(usize),
@@ -58,6 +59,21 @@ impl List {
         self.selected.set(i);
     }
 
+    /// The first row on screen at the last draw: where a digit counts from
+    /// when it picks a row.
+    pub fn first(&self) -> usize {
+        self.first.get()
+    }
+
+    /// The row count, for a page whose rows change before the next draw:
+    /// a key pressed in between then moves over the new rows. The
+    /// selection stays on them.
+    pub fn set_len(&mut self, len: usize) {
+        self.len.set(len);
+        self.selected
+            .set(self.selected.get().min(len.saturating_sub(1)));
+    }
+
     /// Moves on Up and Down, wrapping unless [`List::stopping`], and a
     /// screen at a time on PgUp and PgDn (Fn+L and Fn+M). End goes to the
     /// last row. Returns what Enter, Left or Right asked of the selected row.
@@ -82,6 +98,12 @@ impl List {
             _ => {}
         }
         None
+    }
+
+    /// A drag scrolled the list to start at row `first`: the next layout
+    /// keeps it there while the selection shows.
+    pub(crate) fn scroll_to(&self, first: usize) {
+        self.first.set(first);
     }
 
     /// Records the row count and how many fit, and scrolls so the selection
@@ -149,6 +171,11 @@ impl Grid {
         None
     }
 
+    /// As [`List::scroll_to`], in rows of tiles.
+    pub(crate) fn scroll_to(&self, first_row: usize) {
+        self.first_row.set(first_row);
+    }
+
     /// Records the tile count and the columns, and scrolls by rows so the
     /// selection shows. Returns the first visible tile.
     pub(crate) fn layout(&self, len: usize, cols: usize, rows: usize) -> usize {
@@ -203,7 +230,10 @@ impl Scroll {
         to != first
     }
 
-    pub(crate) fn layout(&self, len: usize, visible: usize) -> usize {
+    /// Records how many lines there are and how many fit, and returns the
+    /// first to draw: for a page that draws its own lines, as
+    /// [`Ui::scroll_text`](crate::Ui::scroll_text) does.
+    pub fn layout(&self, len: usize, visible: usize) -> usize {
         self.len.set(len);
         self.visible.set(visible);
         let first = self.first.get().min(len.saturating_sub(visible));
@@ -253,6 +283,12 @@ pub struct Row<'a> {
     pub(crate) marked: bool,
     /// The icon alone, no tile.
     pub(crate) plain: bool,
+    /// An empty icon column, so the label lines up with rows that have one.
+    pub(crate) blank: bool,
+    /// The icon in the critical colour.
+    pub(crate) danger: bool,
+    /// Waiting for a second press: "Press again" on the right.
+    pub(crate) armed: bool,
 }
 
 impl<'a> Row<'a> {
@@ -266,6 +302,9 @@ impl<'a> Row<'a> {
             note: None,
             marked: false,
             plain: false,
+            blank: false,
+            danger: false,
+            armed: false,
         }
     }
 
@@ -361,6 +400,28 @@ impl<'a> Row<'a> {
         self.dim = true;
         self
     }
+
+    /// No icon, but its column kept, so the label lines up with the rows
+    /// that have one: the options beside the one with a check.
+    pub fn blank(mut self) -> Row<'a> {
+        self.blank = true;
+        self
+    }
+
+    /// The icon in the critical colour, for a row that takes something
+    /// away: Forget, Clear.
+    pub fn danger(mut self) -> Row<'a> {
+        self.danger = true;
+        self
+    }
+
+    /// Waiting for a second press before it acts (design.md, Asking
+    /// first): "Press again" in place of its right side. Any other key
+    /// lets it go; the page keeps which row is armed.
+    pub fn armed(mut self, on: bool) -> Row<'a> {
+        self.armed = on;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -432,6 +493,16 @@ mod tests {
         assert!(!s.key(Key::Down), "lines 2 to 4 show");
         assert!(s.key(Key::Up));
         assert!(!s.key(Key::Enter));
+    }
+
+    #[test]
+    fn a_length_told_before_the_draw_moves_the_keys_over_it() {
+        let mut l = List::stopping();
+        l.select(5);
+        l.set_len(3);
+        assert_eq!(l.selected(), 2, "the selection stays on the rows");
+        l.key(Key::Up);
+        assert_eq!(l.selected(), 1, "a key moves before any draw");
     }
 
     #[test]

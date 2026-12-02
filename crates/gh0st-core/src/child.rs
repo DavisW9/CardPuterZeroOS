@@ -76,6 +76,10 @@ pub struct Extra<'a> {
     pub env: Vec<(&'static str, String)>,
     /// An fd the child keeps across exec, named in `env`.
     pub keep_fd: Option<RawFd>,
+    /// Sent to the child when its parent dies: a parent that may be killed
+    /// outright (the Desktop) ends its apps this way. SIGTERM, so an app
+    /// can still save.
+    pub parent_death: Option<libc::c_int>,
 }
 
 /// As `spawn`, with `extra`.
@@ -124,6 +128,16 @@ pub fn spawn_with<S: AsRef<OsStr>>(
                     libc::write(fd, b"0".as_ptr().cast(), 1);
                     libc::close(fd);
                 }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(sig) = extra.parent_death {
+        // SAFETY: prctl is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, sig, 0, 0, 0);
                 Ok(())
             });
         }
@@ -202,6 +216,28 @@ pub fn group_stopped(pgid: i32, ms: u64) -> bool {
 /// host run) the stop is trusted.
 fn group_has_running(pgid: i32) -> bool {
     crate::procfs::processes().any(|p| p.pgrp == pgid && !matches!(p.state, 'T' | 't' | 'Z' | 'X'))
+}
+
+/// Freezes (`on`) or thaws the cgroup at `cg`. A stop reaches only the
+/// group; a freeze reaches every process the app started, one that left
+/// the group (`setsid`) too. False if the kernel refused.
+pub fn freeze(cg: &std::path::Path, on: bool) -> bool {
+    std::fs::write(cg.join("cgroup.freeze"), if on { "1" } else { "0" }).is_ok()
+}
+
+/// Waits up to `ms` until the cgroup at `cg` reports itself frozen.
+pub fn frozen(cg: &std::path::Path, ms: u64) -> bool {
+    let end = crate::rt::now_ms() + ms;
+    loop {
+        let events = std::fs::read_to_string(cg.join("cgroup.events")).unwrap_or_default();
+        if events.lines().any(|l| l == "frozen 1") {
+            return true;
+        }
+        if crate::rt::now_ms() >= end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 pub fn cont(pgid: i32) {

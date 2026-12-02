@@ -768,10 +768,10 @@ impl Files {
             (None, None) => (String::new(), Tone::Info),
         };
         // As a chooser, the asking app's name says who it is for.
-        if let Some(spec) = self.pick.as_ref().map(|p| &p.spec) {
-            if self.status.is_empty() {
-                self.status = spec.app.clone();
-            }
+        if let Some(spec) = self.pick.as_ref().map(|p| &p.spec)
+            && self.status.is_empty()
+        {
+            self.status = spec.app.clone();
         }
         // Room left beside the clock and the status.
         let room = if self.status.is_empty() {
@@ -976,11 +976,12 @@ impl Files {
         };
         // As root a file shows in the viewer: an app it would open in runs as
         // the user.
-        if let Some(path) = local.filter(|_| self.root.is_none()) {
-            if e.kind == Kind::File && !cx.handlers(&path).is_empty() {
-                cx.open_file(&path);
-                return;
-            }
+        if let Some(path) = local.filter(|_| self.root.is_none())
+            && e.kind == Kind::File
+            && !cx.handlers(&path).is_empty()
+        {
+            cx.open_file(&path);
+            return;
         }
         // On a server or in an archive: a copy in the cache opens instead.
         let elsewhere = matches!(loc, Loc::Remote { .. } | Loc::Archive { .. });
@@ -1195,10 +1196,10 @@ impl Files {
                 }
             }
             Loc::Remote { server, .. } => {
-                if let Some(srv) = self.server(server).cloned() {
-                    if self.told.insert(srv.name.clone()) {
-                        self.send(Request::Server(srv), cx);
-                    }
+                if let Some(srv) = self.server(server).cloned()
+                    && self.told.insert(srv.name.clone())
+                {
+                    self.send(Request::Server(srv), cx);
                 }
                 let id = self.id();
                 self.sides[i].state = State::Loading(id);
@@ -1459,10 +1460,10 @@ impl Files {
                 if self.sides[i].state == State::Loading(id) {
                     let s = &mut self.sides[i];
                     for l in [&mut s.loc, &mut s.base] {
-                        if let Loc::Remote { path: p, .. } = l {
-                            if p == "~" {
-                                *p = path.clone();
-                            }
+                        if let Loc::Remote { path: p, .. } = l
+                            && p == "~"
+                        {
+                            *p = path.clone();
                         }
                     }
                     self.retitle();
@@ -1616,10 +1617,10 @@ impl Files {
     /// A listing failed: a password typed for it was not good; forget it.
     fn failed_password(&mut self, id: Id) {
         self.tried_unlock.remove(&id);
-        if let Some(server) = self.typed_for.remove(&id) {
-            if let Some(pw) = self.typed.remove(&server) {
-                pw.into_bytes().fill(0);
-            }
+        if let Some(server) = self.typed_for.remove(&id)
+            && let Some(pw) = self.typed.remove(&server)
+        {
+            pw.into_bytes().fill(0);
         }
     }
 
@@ -1697,12 +1698,10 @@ impl Files {
         match &ask {
             Ask::Password { server, retry } => {
                 let server = server.clone();
-                if !retry {
-                    if let Some(pw) = self.typed.get(&server).cloned() {
-                        self.typed_for.insert(id, server.clone());
-                        self.reply(id, Some(pw), cx);
-                        return;
-                    }
+                if !retry && let Some(pw) = self.typed.get(&server).cloned() {
+                    self.typed_for.insert(id, server.clone());
+                    self.reply(id, Some(pw), cx);
+                    return;
                 }
                 if *retry {
                     // What was tried is wrong: neither it nor the kept one again.
@@ -1773,10 +1772,10 @@ impl Files {
     }
 
     fn watch_keyring(&mut self, cx: &mut Cx) {
-        if self.kr_watch.is_none() {
-            if let Some(fd) = self.kr.fd() {
-                self.kr_watch = Some(cx.watch(fd));
-            }
+        if self.kr_watch.is_none()
+            && let Some(fd) = self.kr.fd()
+        {
+            self.kr_watch = Some(cx.watch(fd));
         }
     }
 
@@ -2087,7 +2086,7 @@ impl Files {
         let row = match f.list.key(key) {
             Some(Action::Open(i)) => (i, 1),
             Some(Action::Change(i, d)) => (i, d),
-            None => return,
+            _ => return,
         };
         match row {
             (0, d) => {
@@ -2215,10 +2214,10 @@ impl Files {
     }
 
     fn save_servers(&mut self, cx: &mut Cx) {
-        if let Some(p) = self.servers_path() {
-            if servers::save(&p, &self.servers).is_err() {
-                cx.toast_tone(Tone::Critical, "Couldn't save the server list");
-            }
+        if let Some(p) = self.servers_path()
+            && servers::save(&p, &self.servers).is_err()
+        {
+            cx.toast_tone(Tone::Critical, "Couldn't save the server list");
         }
     }
 
@@ -2253,7 +2252,7 @@ impl Files {
                     self.side_mut().list.select(0);
                     return;
                 }
-                None => {}
+                _ => {}
             }
         }
         if let Key::Soft(n) = key {
@@ -2585,10 +2584,8 @@ impl Page for Files {
                 };
                 if let Some(h) = at.and_then(|i| handlers.get(i)).cloned() {
                     let path = path.clone();
-                    if always {
-                        if let Err(e) = cx.always_open_with(&path, &h.id) {
-                            cx.toast_tone(Tone::Critical, &io_words(&e));
-                        }
+                    if always && let Err(e) = cx.always_open_with(&path, &h.id) {
+                        cx.toast_tone(Tone::Critical, &io_words(&e));
                     }
                     self.view = View::Browse;
                     cx.open_with(&h.id, &path);
@@ -2674,6 +2671,14 @@ impl Page for Files {
             }
         }
         self.retitle();
+    }
+
+    fn can_back(&self) -> bool {
+        let s = self.side();
+        !matches!(self.view, View::Browse)
+            || s.search.active()
+            || !s.marks.is_empty()
+            || s.loc != Loc::Places
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -3007,6 +3012,19 @@ impl Page for Files {
         self.retitle();
     }
 
+    /// Where the screen has room: what Info would say first.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let (View::Browse, Some(e)) = (&self.view, self.side().current()) else {
+            return Vec::new();
+        };
+        let first = if e.kind.is_dir() {
+            ("Kind", "Folder".to_string())
+        } else {
+            ("Size", model::size_text(e.size))
+        };
+        vec![first, ("Changed", model::time_text(e.mtime))]
+    }
+
     fn draw(&self, ui: &mut Ui) {
         match &self.view {
             View::Browse => self.draw_browse(ui),
@@ -3168,7 +3186,7 @@ impl Files {
     fn answer_one(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         let yes = match answer {
             Answer::Yes(t) => Some(t),
-            Answer::No | Answer::Also => None,
+            _ => None,
         };
         if matches!(id, ASK_DELETE | ASK_RENAME | ASK_COMPRESS) && yes.is_none() {
             self.target = None;
@@ -3320,11 +3338,11 @@ impl Files {
                 let Some(a) = self.asking.take() else {
                     return;
                 };
-                if id == ASK_PASSWORD {
-                    if let (Ask::Password { server, .. }, Some(pw)) = (&a.ask, &text) {
-                        self.typed.insert(server.clone(), pw.clone());
-                        self.typed_for.insert(a.id, server.clone());
-                    }
+                if id == ASK_PASSWORD
+                    && let (Ask::Password { server, .. }, Some(pw)) = (&a.ask, &text)
+                {
+                    self.typed.insert(server.clone(), pw.clone());
+                    self.typed_for.insert(a.id, server.clone());
                 }
                 let text = match id {
                     ASK_HOSTKEY => text.map(|_| "yes".to_string()),
@@ -3409,9 +3427,7 @@ impl Files {
                     };
                     match p {
                         Place::Server(_) if self.armed && self.place_here() == Some(p.clone()) => {
-                            Row::tag(label, "Press again", Tone::Warning)
-                                .icon(icon)
-                                .plain()
+                            row.icon(icon).plain().armed(true)
                         }
                         Place::Server(i) if self.servers[*i].proto.plain() => {
                             Row::tag(label, self.servers[*i].proto.word(), Tone::Warning)

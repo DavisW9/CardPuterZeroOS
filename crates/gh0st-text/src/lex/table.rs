@@ -608,16 +608,16 @@ pub(super) fn lex(s: &Spec, state: u8, line: &[u8], o: &mut Out) -> u8 {
             continue;
         }
         // Comments.
-        if let Some((open, _)) = s.block {
-            if starts(line, i, open) {
-                let (end, depth) = block_end(s, line, i + open.len(), 1);
-                o.push(end, Role::Comment);
-                if depth != 0 {
-                    return depth;
-                }
-                i = end;
-                continue;
+        if let Some((open, _)) = s.block
+            && starts(line, i, open)
+        {
+            let (end, depth) = block_end(s, line, i + open.len(), 1);
+            o.push(end, Role::Comment);
+            if depth != 0 {
+                return depth;
             }
+            i = end;
+            continue;
         }
         if s.line.iter().any(|p| starts(line, i, p))
             && (!s.comment_at_word || i == 0 || line[i - 1].is_ascii_whitespace())

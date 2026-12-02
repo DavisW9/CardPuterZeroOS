@@ -1,6 +1,10 @@
 //! The app: one SDK page holding a stack of screens (hosts, pairing, a
 //! host's settings, the session), so link events reach whichever screen
 //! is in front. State the screens share lives in [`Shared`].
+//!
+//! Not a stack of SDK pages: the SDK hands a watch, a job or a timer to
+//! the page that made it, and has no way for that page to tell the one in
+//! front. Here one page owns the links and passes each event on.
 
 use std::os::fd::RawFd;
 use std::path::PathBuf;
@@ -473,6 +477,14 @@ pub trait Screen {
     fn frame_ms(&self) -> u64 {
         0
     }
+    /// A pointer over the screen: true takes it, as [`Page::pointer`].
+    fn pointer(&mut self, _: &mut Shared, _: &Pointer, _: &mut Cx) -> bool {
+        false
+    }
+    /// Facts for under the screen where there is room, as [`Page::detail`].
+    fn detail(&self, _: &Shared) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
 }
 
 /// A screen to open as the app starts: for mockups and tests.
@@ -629,10 +641,10 @@ impl App {
     fn handle(&mut self, events: Vec<Event>, cx: &mut Cx) {
         for e in events {
             self.s.event(&e, cx);
-            if let Event::Failed(_) = e {
-                if let Some(mut bt) = self.s.bt.take() {
-                    bt.stop();
-                }
+            if let Event::Failed(_) = e
+                && let Some(mut bt) = self.s.bt.take()
+            {
+                bt.stop();
             }
             self.with_top(cx, |t, s, cx| t.event(s, &e, cx));
         }
@@ -779,6 +791,10 @@ impl Page for App {
         self.with_top(cx, |t, s, cx| t.key(s, key, cx));
     }
 
+    fn can_back(&self) -> bool {
+        self.stack.len() > 1
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         let Some(top) = self.stack.last_mut() else {
             return true;
@@ -899,6 +915,19 @@ impl Page for App {
 
     fn frame_ms(&self) -> u64 {
         self.top().frame_ms()
+    }
+
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let mut taken = false;
+        self.with_top(cx, |t, s, cx| {
+            taken = t.pointer(s, e, cx);
+            Nav::Stay
+        });
+        taken
+    }
+
+    fn detail(&self) -> Vec<(&str, String)> {
+        self.top().detail(&self.s)
     }
 }
 

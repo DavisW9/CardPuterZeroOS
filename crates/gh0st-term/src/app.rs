@@ -7,16 +7,16 @@ use crate::keys;
 use crate::panel::Panel;
 use crate::prefs::{self, Prefs, key};
 use crate::pty::{self, Pty};
-use crate::render::{self, Colors, Cursor, Look, Span};
+use crate::render::{self, Colors, Cursor, Span};
 use crate::view::{Point, Pos, Src, View};
 use crate::vt::cell::{Cell, Clusters};
 use crate::vt::history::flag::PROMPT;
 use crate::vt::{CursorShape, Terminal, Vt, event};
-use gh0st_app::gfx::widgets::{self, Hint};
-use gh0st_app::gfx::{Rect, Theme, theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
-use gh0st_core::keys::code;
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::widgets;
+use gh0st_ui::{Rect, Theme, theme};
 use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
@@ -30,6 +30,13 @@ const FRAME_MS: u64 = 20;
 /// A quiet gap this long ends a repaint. htop and others repaint in several
 /// writes; drawing between them flashes, so each write waits again.
 const SETTLE_MS: u64 = 4;
+/// Rows a notch of the wheel scrolls.
+const WHEEL_ROWS: usize = 3;
+/// The text's spot for a pointer.
+const GRID_SPOT: u32 = 1;
+/// A mouse held past the text's top or foot moves the selection a row this
+/// often, two panel refreshes, and only while it is held there.
+const EDGE_MS: u64 = 40;
 /// Notifications from programs, at most one this often.
 const NOTICE_GAP_MS: u128 = 3000;
 /// Synchronized output may hold the screen this long at most.
@@ -176,8 +183,8 @@ enum Mode {
     Typing,
     /// Scroll mode: keys scroll, pan, zoom and manage tabs.
     View,
-    /// Typing a search.
-    Find(String),
+    /// Typing a search, in `search`.
+    Find,
     /// A cursor of its own moves over the text. From the anchor, once set,
     /// to the head is selected; whole rows with `lines`.
     Select {
@@ -211,6 +218,8 @@ pub struct Term {
     cursor: CursorShape,
     area: Rect,
     mode: Mode,
+    /// The query being typed, and the last one looked for.
+    search: Search,
     query: String,
     hit: Option<Hit>,
     /// The command of `-e` ended: the next key quits.
@@ -240,6 +249,25 @@ pub struct Term {
     /// holds still.
     frozen: Option<Watch>,
     scratch: RefCell<(Vec<Cell>, Clusters)>,
+    /// The pointer's button is down on the text.
+    press: Option<Press>,
+}
+
+/// A press on the text. Past the slop a mouse selects from where it
+/// pressed, as select mode does, and a finger scrolls.
+struct Press {
+    touch: bool,
+    /// The cell pressed.
+    from: Point,
+    moved: bool,
+    /// Rows a finger scrolled so far.
+    went: i64,
+    /// Where the mouse is now, for the edge's timer.
+    y: i32,
+    edge: Option<Timer>,
+    /// The row and column on screen the mouse selected to last: a move
+    /// within it does nothing.
+    cell: (usize, usize),
 }
 
 fn parse_size(s: &str) -> Option<(usize, usize)> {
@@ -264,8 +292,10 @@ impl Term {
             alt_esc: true,
             history: 1 << 20,
             cursor: CursorShape::Block,
-            area: Rect::new(0, 0, 320, 152),
+            // Set from the theme on start.
+            area: Rect::default(),
             mode: Mode::Typing,
+            search: Search::new(),
             query: String::new(),
             hit: None,
             waiting: false,
@@ -277,10 +307,11 @@ impl Term {
             panel: None,
             yielded: false,
             panel_again: None,
-            hint_h: 18,
+            hint_h: 0,
             told_keys: false,
             frozen: None,
             scratch: RefCell::new((Vec::new(), Clusters::default())),
+            press: None,
         }
     }
 
@@ -299,20 +330,17 @@ impl Term {
         };
     }
 
-    fn look(&self) -> Look {
-        Look::of(&theme::TERM_TERMINUS[self.zoom])
+    fn look(&self) -> CellGrid {
+        CellGrid::sized(self.zoom)
     }
 
     /// The grid size, by layout.
     fn grid_size(&self) -> (usize, usize) {
-        let fits = |look: Look| {
-            (
-                (self.area.w / look.cw).max(2) as usize,
-                (self.area.h / look.ch).max(1) as usize,
-            )
-        };
         match self.layout {
-            Layout::Fit => fits(self.look()),
+            Layout::Fit => {
+                let (cols, rows) = self.look().fit(self.area.w, self.area.h);
+                (cols.max(2), rows)
+            }
             Layout::Magnify => self.window_size,
         }
     }
@@ -324,12 +352,18 @@ impl Term {
 
     /// Cells on screen.
     fn vis(&self) -> (usize, usize) {
-        let look = self.look();
         let (cols, rows) = self.grid_size();
-        (
-            ((self.area.w / look.cw).max(1) as usize).min(cols),
-            (((self.area.h - self.reserve()) / look.ch).max(1) as usize).min(rows),
-        )
+        let (w, h) = self.look().fit(self.area.w, self.area.h - self.reserve());
+        (w.min(cols), h.min(rows))
+    }
+
+    /// The bars while typing, which the grid is laid out in.
+    fn typing_bars(&self) -> Bars {
+        if self.bar {
+            Bars::top_only()
+        } else {
+            Bars::none()
+        }
     }
 
     /// Rows at the bottom that a mode's bars take: the text ends above
@@ -337,7 +371,6 @@ impl Term {
     fn reserve(&self) -> i32 {
         match self.mode {
             Mode::Typing => 0,
-            Mode::Find(_) => 2 * self.hint_h,
             _ => self.hint_h,
         }
     }
@@ -351,11 +384,11 @@ impl Term {
         // Rows move on a resize: a found row or a selection would point
         // at the wrong place, or past the grid.
         self.hit = None;
-        if matches!(self.mode, Mode::Select { .. } | Mode::Find(_)) {
+        if matches!(self.mode, Mode::Select { .. } | Mode::Find) {
             self.mode = Mode::View;
         }
         let t = *cx.theme();
-        self.area = self.bars().content(&t);
+        self.area = self.typing_bars().content(&t);
         self.hint_h = t.m.hint_h;
         let (cols, rows) = self.grid_size();
         let window = self.window();
@@ -531,10 +564,11 @@ impl Term {
         }
         // OSC 52: a program in the tab in view copies, to the clipboard
         // every app shares. A tab out of sight doesn't.
-        if let Some(text) = t.clipboard.take() {
-            if i == self.cur && cx.copy(text.as_bytes()) {
-                cx.toast("Copied");
-            }
+        if let Some(text) = t.clipboard.take()
+            && i == self.cur
+            && cx.copy(text.as_bytes())
+        {
+            cx.toast("Copied");
         }
         let notice = t.notice.take();
         let events = std::mem::take(&mut t.events);
@@ -703,7 +737,14 @@ impl Term {
             cmd::SIZE | cmd::TYPED_SIZE if back => self.zoom_to(self.zoom.saturating_sub(1), cx),
             cmd::SIZE | cmd::TYPED_SIZE => self.zoom_to(self.zoom + 1, cx),
             cmd::LAYOUT => self.next_layout(cx),
-            cmd::FIND => self.mode = Mode::Find(self.query.clone()),
+            cmd::FIND => {
+                // The last query again, so Enter goes on from its match.
+                self.search.start();
+                for c in self.query.chars() {
+                    self.search.key(Key::Char(c));
+                }
+                self.mode = Mode::Find;
+            }
             cmd::COPY => self.start_select(cx),
             cmd::SELECT_MODE if matches!(self.mode, Mode::Select { .. }) => self.leave_view(cx),
             cmd::SELECT_MODE => self.start_select(cx),
@@ -844,21 +885,16 @@ impl Term {
     /// A key in find mode: it edits the query. Enter, Fn+F, Fn+X and Esc
     /// are commands.
     fn find_key(&mut self, k: &RawKey, cx: &mut Cx) {
-        let Mode::Find(q) = &mut self.mode else {
-            return;
-        };
-        if k.code == code::BACKSPACE {
-            q.pop();
-        } else if let Some(c) = k.text.filter(|c| !c.is_control()) {
-            q.push(c);
-        }
+        self.search.raw(k);
         cx.redraw();
     }
 
     /// The next older or newer match of what is typed.
     fn find_step(&mut self, back: bool, cx: &mut Cx) {
         let typed = match &self.mode {
-            Mode::Find(q) if *q != self.query => Some(q.clone()),
+            Mode::Find if self.search.query() != self.query => {
+                Some(self.search.query().to_string())
+            }
             _ => None,
         };
         if let Some(q) = typed {
@@ -964,6 +1000,157 @@ impl Term {
             self.frozen = Some(w);
         }
         cx.redraw();
+    }
+
+    /// Select mode from a mouse drag: from `anchor` to `head`, the
+    /// program's output held as `start_select` holds it.
+    fn select_from(&mut self, anchor: Point, head: Point, cx: &mut Cx) {
+        let Some(watch) = self.tab().map(|t| t.watch) else {
+            return;
+        };
+        self.hit = None;
+        self.mode = Mode::Select {
+            anchor: Some(anchor),
+            head,
+            lines: false,
+        };
+        if let Some(w) = watch.filter(|_| self.frozen.is_none()) {
+            cx.hold_reads(w, true);
+            self.frozen = Some(w);
+        }
+        cx.redraw();
+    }
+
+    /// The row and column on screen at `(x, y)`, held to the text.
+    fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
+        let look = self.look();
+        let (vis_cols, vis_rows) = self.vis();
+        let a = self.area;
+        let x0 = a.x + (a.w - vis_cols as i32 * look.cw).max(0) / 2;
+        let v = ((y - a.y).max(0) / look.ch.max(1)) as usize;
+        let col = ((x - x0).max(0) / look.cw.max(1)) as usize;
+        (v.min(vis_rows.saturating_sub(1)), col)
+    }
+
+    /// The cell drawn at `(x, y)`, held to the text on screen.
+    fn point_at(&self, x: i32, y: i32) -> Option<Point> {
+        let tab = self.tab()?;
+        let t = &tab.vt.t;
+        let vis_rows = self.vis().1;
+        let (v, col) = self.cell_at(x, y);
+        let col = tab.view.pan_x + col;
+        let pos = match *tab.view.rows(t, vis_rows).get(v)? {
+            Src::Grid(y) => Pos::Grid(y),
+            Src::Hist(i, sub) => Pos::Hist(t.history.id(i), sub),
+        };
+        Some(Point {
+            pos,
+            col: col.min(t.cols.saturating_sub(1)),
+        })
+    }
+
+    /// The text's foot: under it, and over its top, a held mouse scrolls.
+    fn text_rect(&self) -> Rect {
+        let rows = self.vis().1 as i32;
+        Rect::new(self.area.x, self.area.y, self.area.w, rows * self.look().ch)
+    }
+
+    /// The button moved on the text. A finger scrolls a row for each it
+    /// passes, as the wheel does. A mouse selects from the cell pressed to
+    /// the one under it, and past the top or the foot starts the edge's
+    /// timer. False when nothing changed.
+    fn drag(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let ch = self.look().ch.max(1) as i64;
+        let r = self.text_rect();
+        let Some(p) = self.press.as_mut() else {
+            return false;
+        };
+        let (dx, dy) = (e.x - e.from.0, e.y - e.from.1);
+        if !p.moved && dx.abs().max(dy.abs()) <= theme::DRAG_SLOP {
+            return false;
+        }
+        p.moved = true;
+        p.y = e.y;
+        if p.touch {
+            // Down the screen shows what came before, as on a phone.
+            let went = -(dy as i64) / ch;
+            let rows = went - p.went;
+            p.went = went;
+            if rows != 0 {
+                self.scroll_rows(rows < 0, rows.unsigned_abs() as usize, cx);
+            }
+            return rows != 0;
+        }
+        let past = e.y < r.y || e.y >= r.bottom();
+        match (past, p.edge) {
+            (true, None) => p.edge = Some(cx.after(EDGE_MS)),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                p.edge = None;
+            }
+            _ => {}
+        }
+        let from = p.from;
+        // A mouse reports far more often than it crosses a cell.
+        let cell = self.cell_at(e.x, e.y);
+        let Some(p) = self.press.as_mut().filter(|p| p.cell != cell) else {
+            return false;
+        };
+        p.cell = cell;
+        let Some(head) = self.point_at(e.x, e.y) else {
+            return false;
+        };
+        let before = self.reserve();
+        match &mut self.mode {
+            // A drag starts its own selection, from where it pressed.
+            Mode::Select { anchor, lines, .. } => {
+                *anchor = Some(from);
+                *lines = false;
+                self.place_head(head, cx);
+            }
+            _ => self.select_from(from, head, cx),
+        }
+        self.after_mode(before, cx);
+        true
+    }
+
+    /// The mouse is held past the top or the foot: the head a row on, the
+    /// view with it, and again while it stays.
+    fn edge_step(&mut self, cx: &mut Cx) {
+        let r = self.text_rect();
+        let Some(p) = self.press.as_mut() else {
+            return;
+        };
+        let up = if p.y < r.y {
+            true
+        } else if p.y >= r.bottom() {
+            false
+        } else {
+            p.edge = None;
+            return;
+        };
+        p.edge = Some(cx.after(EDGE_MS));
+        self.move_head(if up { Move::Up } else { Move::Down }, 1, cx);
+    }
+
+    /// Scrolls `rows` back (`up`) or on, as the wheel does: from typing
+    /// into scroll mode, and moving the head while selecting.
+    fn scroll_rows(&mut self, up: bool, rows: usize, cx: &mut Cx) {
+        let before = self.reserve();
+        match self.mode {
+            Mode::Select { .. } => {
+                self.move_head(if up { Move::Up } else { Move::Down }, rows, cx);
+            }
+            // Live already: nothing newer to scroll to.
+            Mode::Typing if !up => {}
+            Mode::Typing => {
+                self.mode = Mode::View;
+                self.scroll(up, rows, cx);
+            }
+            Mode::View | Mode::Find => self.scroll(up, rows, cx),
+        }
+        self.after_mode(before, cx);
+        self.thaw(cx);
     }
 
     /// Out of select mode: the program's output comes in again.
@@ -1112,7 +1299,7 @@ impl Term {
         }
         match self.mode {
             Mode::View | Mode::Select { .. } => {}
-            Mode::Find(_) => self.find_key(k, cx),
+            Mode::Find => self.find_key(k, cx),
             Mode::Typing => {
                 let Some(modes) = self.tab().map(|t| t.vt.t.modes) else {
                     return;
@@ -1407,13 +1594,27 @@ impl Page for Term {
         "square-terminal"
     }
 
-    /// The program takes every key, so no action bar: its view modes draw
-    /// their own hints.
+    /// The program takes every key, so no action bar while typing. Scroll,
+    /// select and find put their keys in the SDK's bar, over the rows the
+    /// grid keeps: a mode never resizes it.
     fn bars(&self) -> Bars {
-        if self.bar {
-            Bars::top_only()
+        let typing = self.typing_bars();
+        if self.mode == Mode::Typing || self.yielded || self.waiting {
+            return typing;
+        }
+        let mut cmds = Commands::new();
+        self.commands(&mut cmds);
+        let hints = cmds.hints();
+        let bars = if self.bar {
+            Bars::top()
         } else {
-            Bars::none()
+            Bars::actions()
+        }
+        .no_menu()
+        .hints(hints.iter().map(|(k, l)| (k.as_str(), *l)));
+        match self.mode {
+            Mode::Find => bars.search(&self.search),
+            _ => bars,
         }
     }
 
@@ -1433,8 +1634,9 @@ impl Page for Term {
             cx.settings().set_bool(TOLD, true);
         }
         let t = *cx.theme();
-        self.area = self.bars().content(&t);
-        if let Ok(p) = Panel::open(&gh0st_app::gfx::fb::find()) {
+        self.area = self.typing_bars().content(&t);
+        self.hint_h = t.m.hint_h;
+        if let Ok(p) = Panel::open(&gh0st_ui::fb::find()) {
             let w = cx.watch(p.fd());
             self.panel = Some((p, w));
         }
@@ -1445,7 +1647,7 @@ impl Page for Term {
     }
 
     /// Back from the settings page: take what changed.
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.load(cx);
         let budget = self.history / self.tabs.len().max(1);
         for tab in &mut self.tabs {
@@ -1458,8 +1660,12 @@ impl Page for Term {
     }
 
     /// Esc while typing: a tap opens the menu, with Send Esc and Close app
-    /// in it, and a hold exits as in every app (`esc_menu`). The modes take
+    /// in it (`esc_menu`), and a hold is the shell's, as in every app. The modes take
     /// Esc as a command and never get here.
+    fn can_back(&self) -> bool {
+        !self.yielded && !self.waiting && self.mode != Mode::Typing
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.yielded {
             // The program has the screen: Esc is its.
@@ -1508,6 +1714,9 @@ impl Page for Term {
     }
 
     fn timer(&mut self, timer: Timer, cx: &mut Cx) {
+        if self.press.as_ref().is_some_and(|p| p.edge == Some(timer)) {
+            return self.edge_step(cx);
+        }
         if self.panel_again == Some(timer) {
             self.panel_again = None;
             self.check_panel(cx);
@@ -1542,7 +1751,7 @@ impl Page for Term {
 
     /// Typing goes to the program; find mode types its query.
     fn typing(&self) -> bool {
-        matches!(self.mode, Mode::Typing | Mode::Find(_))
+        matches!(self.mode, Mode::Typing | Mode::Find)
     }
 
     fn commands(&self, c: &mut Commands) {
@@ -1552,7 +1761,7 @@ impl Page for Term {
         }
         let typing = self.mode == Mode::Typing;
         let scroll = self.mode == Mode::View;
-        let find = matches!(self.mode, Mode::Find(_));
+        let find = self.mode == Mode::Find;
         let select = matches!(self.mode, Mode::Select { .. });
         let look = self.look();
         let (gc, gr) = self.grid_size();
@@ -1724,6 +1933,50 @@ impl Page for Term {
         FRAME_MS
     }
 
+    /// The wheel scrolls back through history, from typing too, as
+    /// Shift+PgUp does; selecting, it moves the head. A mouse drag over the
+    /// text selects it, in select mode, so its keys copy it; a finger's
+    /// drag scrolls as the wheel does. Programs get no mouse yet, so
+    /// neither reaches one. Other presses go to the bars.
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        if self.yielded || self.waiting {
+            return matches!(e.kind, PointerKind::Wheel(_));
+        }
+        match e.kind {
+            PointerKind::Wheel(n) => {
+                if n != 0 {
+                    let rows = WHEEL_ROWS * n.unsigned_abs() as usize;
+                    self.scroll_rows(n < 0, rows, cx);
+                }
+                true
+            }
+            PointerKind::Press if e.target == Some(Target::Raw(GRID_SPOT)) => {
+                let Some(from) = self.point_at(e.x, e.y) else {
+                    return false;
+                };
+                self.press = Some(Press {
+                    touch: e.touch,
+                    from,
+                    moved: false,
+                    went: 0,
+                    y: e.y,
+                    edge: None,
+                    cell: (usize::MAX, usize::MAX),
+                });
+                // A click alone does nothing: no select mode, no redraw.
+                false
+            }
+            PointerKind::Move => self.drag(e, cx),
+            PointerKind::Release | PointerKind::Cancel => {
+                if let Some(t) = self.press.take().and_then(|p| p.edge) {
+                    cx.cancel(t);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn draw(&self, ui: &mut Ui) {
         let th: Theme = *ui.theme();
         let area = ui.area();
@@ -1737,7 +1990,10 @@ impl Page for Term {
         let x0 = area.x + (area.w - vis_cols as i32 * look.cw).max(0) / 2;
         let (cx, cy) = t.cursor();
         let view = &tab.view;
-        let typing = self.mode == Mode::Typing;
+        ui.hit(
+            Rect::new(area.x, area.y, area.w, vis_rows as i32 * look.ch),
+            Target::Raw(GRID_SPOT),
+        );
         let sel = match self.mode {
             Mode::Select {
                 anchor,
@@ -1753,6 +2009,7 @@ impl Page for Term {
             head.filter(|h| h.pos == pos).map(|h| Cursor {
                 col: h.col,
                 shape: CursorShape::Block,
+                w: th.m.caret_w,
             })
         };
         let rows = view.rows(t, vis_rows);
@@ -1781,6 +2038,7 @@ impl Page for Term {
                         .then_some(Cursor {
                             col: cx,
                             shape: t.shape,
+                            w: th.m.caret_w,
                         })
                         .or_else(|| head_at(pos));
                     let Some(r) = t.grid().rows.get(y) else {
@@ -1823,12 +2081,13 @@ impl Page for Term {
             };
             render::images(c, area, &look, pal.bg, &band, &t.grid().images);
         }
-        // How far back: a mark on the right edge.
-        if let Some(d) = view.depth(t) {
-            let h = (area.h / 8).max(4);
-            let y = area.y + ((area.h - h) as f32 * (1.0 - d)) as i32;
-            let w = theme::TERM_MARK_W;
-            c.fill(Rect::new(area.right() - w, y, w, h), pal.accent);
+        // How far back: the SDK's scroll mark, over the right edge, as
+        // the text runs to it. History counts by lines, the grid by rows.
+        if let Some(line) = view.history_line(t) {
+            let w = area.w - th.m.scrollbar_w;
+            let track = Rect::new(area.x, area.y, w, vis_rows as i32 * look.ch);
+            let total = t.history.len() + t.rows;
+            widgets::scrollbar(c, &th, track, line, vis_rows, total);
         }
         // Window mode: a line on each edge with cells beyond it.
         if self.layout != Layout::Fit {
@@ -1849,23 +2108,6 @@ impl Page for Term {
             }
             if view.live() && top_row + vis_rows < grows {
                 c.fill(Rect::new(area.x, bottom - 1, area.w, 1), pal.accent);
-            }
-        }
-        if !typing {
-            let mut cmds = Commands::new();
-            self.commands(&mut cmds);
-            let hints = cmds.hints();
-            let hints: Vec<Hint> = hints
-                .iter()
-                .map(|(key, label)| Hint { key, label })
-                .collect();
-            widgets::hint_bar(c, &th, &hints, None);
-            if let Mode::Find(q) = &self.mode {
-                let r = Rect::new(0, th.m.height - 2 * th.m.hint_h, th.m.width, th.m.hint_h);
-                c.fill(r, th.c.surface);
-                let text = format!("Find: {q}_");
-                let line = Rect::new(r.x + th.m.pad, r.y, r.w - th.m.pad, r.h);
-                widgets::text_in(c, th.f.small, line, &text, th.c.fg);
             }
         }
     }

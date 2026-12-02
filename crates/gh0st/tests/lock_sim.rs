@@ -229,10 +229,10 @@ fn a_resume_waiting_for_a_key_does_not_pass_the_lock() {
     assert!(paused < unlocked && unlocked < resumed, "{shell}");
 }
 
-/// Esc held over an app: the hint goes to the panel driver once and stays
-/// there; the shell neither repaints it nor sends it again.
+/// Esc held over an app: the strip goes to the panel driver once and stays
+/// there; its frames update it in place.
 #[test]
-fn the_esc_hint_over_an_app_is_held_by_the_driver() {
+fn the_esc_strip_over_an_app_is_held_by_the_driver() {
     let dir = std::env::temp_dir().join(format!("gh0st-lock-esc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let config = dir.join("home/.config/cardputerzero");
@@ -254,7 +254,7 @@ fn the_esc_hint_over_an_app_is_held_by_the_driver() {
         ),
     )
     .unwrap();
-    // Alpha up; Esc held 2.5 s shows the hint at 1.5 s and lets go before
+    // Alpha up; Esc held 2.5 s shows the strip at 0.5 s and lets go before
     // the app is told to close.
     let keys = "wait 600\nenter\nwait 800\ndown esc\nwait 2500\nup esc\nwait 400\n";
     let mut child = Command::new(env!("CARGO_BIN_EXE_gh0st"))
@@ -280,11 +280,11 @@ fn the_esc_hint_over_an_app_is_held_by_the_driver() {
     let shell = String::from_utf8_lossy(&out.stderr).into_owned();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        shell.matches("banner held by the driver").count(),
+        shell.matches("strip held by the driver").count(),
         1,
-        "{shell}"
+        "its frames update it in place: {shell}"
     );
-    assert!(!shell.contains("banner drawn"), "{shell}");
+    assert!(!shell.contains("strip drawn"), "{shell}");
     assert!(!shell.contains("Alpha closed"), "{shell}");
 }
 
@@ -343,7 +343,11 @@ fn tab_held_over_an_app_locks_and_the_unlock_brings_it_back() {
     let keys = "wait 600\nenter\nwait 800\ndown tab\nwait 3200\nup tab\nwait 600\n\
                 tab\nenter\nwait 800\n";
     let shell = with_app("tab-app", keys);
-    let hint = shell.find("banner held by the driver").expect(&shell);
+    let hint = shell.find("strip says Hold Tab to lock").expect(&shell);
+    let go = shell
+        .find("strip says Let go of Tab to lock")
+        .expect(&shell);
+    assert!(hint < go, "{shell}");
     let paused = shell.find("paused Alpha").expect(&shell);
     let locked = shell.find("gh0st shell: locked").expect(&shell);
     let unlocked = shell.find("gh0st shell: unlocked").expect(&shell);

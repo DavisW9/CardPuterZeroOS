@@ -64,6 +64,24 @@ impl Page for Packages {
         }
     }
 
+    /// Where the screen has room: what the package is, and what follows.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let i = self.list.selected();
+        if let Some(l) = self.lines.get(i) {
+            let p = &l.package;
+            let mut d = Vec::new();
+            if !p.summary.is_empty() {
+                d.push(("About", p.summary.clone()));
+            }
+            d.push(("After", after(p.restart).to_string()));
+            return d;
+        }
+        match self.unused.get(i - self.lines.len()) {
+            Some(u) if !u.summary.is_empty() => vec![("About", u.summary.clone())],
+            _ => Vec::new(),
+        }
+    }
+
     fn draw(&self, ui: &mut Ui) {
         if self.lines.is_empty() && self.unused.is_empty() {
             ui.notice("circle-check", Some(Tone::Ok), "Nothing to update", "", &[]);
@@ -115,7 +133,7 @@ impl Page for UnusedDetails {
         let u = &self.0;
         if !u.summary.is_empty() {
             ui.text_max(&u.summary, 2);
-            ui.space(6);
+            ui.space(ui.theme().m.block_gap);
         }
         ui.readout("Version", words::short_version(&u.version));
         ui.readout("Frees", &update::size_text(u.size));
@@ -144,7 +162,7 @@ impl Page for Details {
         let p = &self.0;
         if !p.summary.is_empty() {
             ui.text_max(&p.summary, 2);
-            ui.space(6);
+            ui.space(ui.theme().m.block_gap);
         }
         ui.readout("Version", &words::versions(p));
         ui.readout("Download", &update::size_text(p.size));
@@ -154,11 +172,15 @@ impl Page for Details {
             Group::System => "Debian",
         };
         ui.readout("From", from);
-        let after = match p.restart {
-            Restart::Device => "The device restarts",
-            Restart::Shell => "Gh0st restarts",
-            Restart::None => "Nothing",
-        };
-        ui.readout("After", after);
+        ui.readout("After", after(p.restart));
+    }
+}
+
+/// What installing a package brings after it.
+fn after(r: Restart) -> &'static str {
+    match r {
+        Restart::Device => "The device restarts",
+        Restart::Shell => "Gh0st restarts",
+        Restart::None => "Nothing",
     }
 }

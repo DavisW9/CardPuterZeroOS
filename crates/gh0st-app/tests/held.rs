@@ -52,6 +52,7 @@ impl Root {
                 self.link = Some((fd, w));
             }
             HeldEvent::Ended(r) => self.seen.borrow_mut().ended = Some(r),
+            _ => {}
         }
     }
 }

@@ -281,31 +281,38 @@ impl Default for Isolation {
     }
 }
 
-/// Why an app runs outside the sandbox whatever the user picks.
+/// Why an app runs outside the sandbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exempt {
     /// Ours, and it needs the whole home or pkexec (`X-Gh0st-Sandbox`).
     BuiltIn,
-    /// It runs as root: through sudo in its `Exec`, or by the Store's mark.
-    Root,
+    /// The user took it out, with the password (`unsandboxed::LIST`).
+    User,
 }
 
-pub fn exempt(app: &App, root: bool) -> Option<Exempt> {
+/// `out`: the user took the app out (`unsandboxed::listed`).
+pub fn exempt(app: &App, out: bool) -> Option<Exempt> {
     if app.ours && app.entry.no_sandbox {
         Some(Exempt::BuiltIn)
-    } else if root || runs_as_root(&app.entry.exec) {
-        Some(Exempt::Root)
+    } else if out {
+        Some(Exempt::User)
     } else {
         None
     }
 }
 
-/// The user's choices in Settings > Apps, else everything on. `root` is
-/// the Store's mark for an app that asks for root as it runs.
-pub fn isolation(c: &crate::config::Config, app: &App, root: bool) -> Isolation {
+/// Whether the user took `app` out of the sandbox: root's list, which a
+/// program of the user can't write.
+pub fn taken_out(app: &App) -> bool {
+    crate::unsandboxed::listed(app.id())
+}
+
+/// The user's choices in Settings > Apps, else everything on. `out`: the
+/// user took the app out of the sandbox (`taken_out`).
+pub fn isolation(c: &crate::config::Config, app: &App, out: bool) -> Isolation {
     let get = |leaf: &str| c.get_bool(&app_key(&app.file, leaf)).unwrap_or(true);
     Isolation {
-        sandbox: get("isolate") && exempt(app, root).is_none(),
+        sandbox: exempt(app, out).is_none(),
         grants: crate::sandbox::Grants {
             network: get("network"),
             camera: get("camera"),
@@ -313,16 +320,25 @@ pub fn isolation(c: &crate::config::Config, app: &App, root: bool) -> Isolation 
             // Off until asked: a bridge reads every key the app gets. Ours
             // are static, so a preload does nothing in them.
             input: !app.ours && c.get_bool(&app_key(&app.file, "input")).unwrap_or(false),
+            // Off until the user says, whatever the app declares: ours take
+            // keys from the shell and never need it.
+            keyboard: !app.ours && c.get_bool(&app_key(&app.file, "keyboard")).unwrap_or(false),
         },
     }
 }
 
-/// An `Exec` line that asks for root. A sandbox can't give it: setuid
-/// programs don't raise anything there.
-pub fn runs_as_root(exec: &str) -> bool {
-    exec.split(|c: char| c.is_whitespace() || ";&|()`'\"".contains(c))
-        .filter_map(|t| t.rsplit('/').next())
-        .any(|t| matches!(t, "sudo" | "pkexec" | "doas" | "su" | "run0" | "gksudo"))
+/// What `app` declares that is off until the user says, and the user has
+/// not said yet: the shell asks before it opens. Ours ask nothing.
+pub fn to_ask(c: &crate::config::Config, app: &App) -> Vec<&'static str> {
+    if app.ours {
+        return Vec::new();
+    }
+    app.entry
+        .permissions
+        .iter()
+        .copied()
+        .filter(|&p| p == "keyboard" && c.get_bool(&app_key(&app.file, p)).is_none())
+        .collect()
 }
 
 pub fn app_key(file: &str, leaf: &str) -> String {
@@ -548,15 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn sudo_anywhere_in_exec_runs_as_root() {
-        assert!(runs_as_root("sudo /usr/bin/thing"));
-        assert!(runs_as_root("/usr/bin/sudo -E thing"));
-        assert!(runs_as_root("sh -c 'cd x; pkexec y'"));
-        assert!(!runs_as_root("bin/battleship-launch"));
-        assert!(!runs_as_root("/opt/pseudo-app --sudo"));
-    }
-
-    #[test]
     fn isolation_is_on_with_everything_until_the_user_says_otherwise() {
         let path = std::env::temp_dir()
             .join(format!("gh0st-apps-iso-{}", std::process::id()))
@@ -573,10 +580,26 @@ mod tests {
         assert!(i.sandbox);
         assert_eq!(i.grants, crate::sandbox::Grants::default());
         assert!(!i.grants.input, "no app gets input methods unasked");
-        assert!(
-            !isolation(&c, &app, true).sandbox,
-            "the Store marks it root"
+        assert!(!isolation(&c, &app, true).sandbox, "the user took it out");
+        assert_eq!(exempt(&app, true), Some(Exempt::User));
+
+        // Sudo in Exec takes nothing out: sudo just fails in the sandbox.
+        let sudo = App::for_test(
+            DesktopEntry {
+                exec: "sudo /opt/x/run".into(),
+                ..Default::default()
+            },
+            false,
         );
+        assert!(isolation(&c, &sudo, false).sandbox);
+
+        // The old key in settings.json, which any program of the user could
+        // write, takes nothing out either.
+        crate::config::Config::update(&path, |c| {
+            c.set_bool(&app_key("test.desktop", "isolate"), false)
+        })
+        .unwrap();
+        assert!(isolation(&crate::config::Config::load(&path), &app, false).sandbox);
 
         crate::config::Config::update(&path, |c| {
             c.set_bool(&app_key("test.desktop", "mic"), false)
@@ -593,6 +616,48 @@ mod tests {
         assert_eq!(exempt(&app, false), Some(Exempt::BuiltIn));
         assert!(!isolation(&c, &app, false).sandbox);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_declared_keyboard_is_asked_once_and_never_granted_by_the_app() {
+        let path = std::env::temp_dir()
+            .join(format!("gh0st-apps-kb-{}", std::process::id()))
+            .join("cardputerzero")
+            .join("config.json");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        crate::config::Config::migrate(&path).unwrap();
+        let entry = DesktopEntry {
+            name: "Pad".into(),
+            exec: "/opt/pad/pad".into(),
+            permissions: vec!["network", "keyboard"],
+            ..Default::default()
+        };
+        let mut app = App::for_test(entry, false);
+        let load = || crate::config::Config::load(&path);
+        assert_eq!(to_ask(&load(), &app), ["keyboard"]);
+        assert!(
+            !isolation(&load(), &app, false).grants.keyboard,
+            "asked, not given"
+        );
+
+        // The app writes the grant into the file every app may write.
+        let key = app_key(&app.file, "keyboard");
+        std::fs::write(&path, format!("{{\"{key}\": true}}")).unwrap();
+        assert!(!isolation(&load(), &app, false).grants.keyboard);
+        assert_eq!(to_ask(&load(), &app), ["keyboard"]);
+
+        // The user's answer, either way, is the last word.
+        crate::config::Config::update(&path, |c| c.set_bool(&key, false)).unwrap();
+        assert!(to_ask(&load(), &app).is_empty());
+        crate::config::Config::update(&path, |c| c.set_bool(&key, true)).unwrap();
+        assert!(isolation(&load(), &app, false).grants.keyboard);
+
+        app.ours = true;
+        assert!(to_ask(&load(), &app).is_empty());
+        assert!(!isolation(&load(), &app, false).grants.keyboard);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
     #[test]

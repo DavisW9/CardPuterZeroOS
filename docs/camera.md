@@ -179,6 +179,17 @@ picture keeps the whole height.
   decodes only the part on screen at the scale it is shown, with
   libjpeg-turbo's crop and skip (50 to 105 ms for an 8 MP photo).
 - **No camera.** A Lite, or the overlay missing: a message, nothing else.
+- **A pointer.** A press on a printed key presses it. On a rail, a press
+  on a control's icon or value steps it; the light's opens its slider. A
+  press on the timer or grid mark steps or clears it, and on the last shot
+  opens the gallery. A press on the slider sets the light there, and a
+  drag moves it a stop at a time. In the gallery a press selects a tile
+  and the release opens it. On one shot, either half goes to the newer or
+  older one. The play mark plays and pauses. The bar follows a press and
+  a drag, and the release seeks there.
+- **Only the panel.** The helper makes previews for the panel's 170 rows:
+  226x170 and 302x170. On a screen of another size the rails and marks
+  would not fit them, so the app is not marked `X-Gh0st-Screen=any`.
 
 | Key | Viewfinder | Review |
 |---|---|---|

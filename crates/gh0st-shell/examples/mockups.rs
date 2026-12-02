@@ -443,13 +443,13 @@ fn low_battery(t: &Theme, stock: Option<&Path>) -> Canvas {
     t.f.big.draw(&mut c, x, inner.y + 24, "3%", t.c.critical);
     t.f.body
         .draw(&mut c, x, inner.y + 43, "Shutting down in 12 s", t.c.fg);
-    t.f.small.draw(
-        &mut c,
-        inner.x,
-        inner.bottom() - 2,
-        "Plug in the charger to cancel.",
-        t.c.muted,
+    let foot = gh0st_shell::power::LOW_FOOT;
+    assert!(
+        t.f.small.measure(foot) <= inner.w,
+        "the card holds its foot"
     );
+    t.f.small
+        .draw(&mut c, inner.x, inner.bottom() - 2, foot, t.c.muted);
     c
 }
 
@@ -499,7 +499,9 @@ fn boot(t: &Theme, phase: Option<u8>) -> Canvas {
 
 fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'static str, Canvas)> {
     {
-        let t = Theme::new(palette);
+        // At `GH0ST_SIZE`, so another screen's layout can be seen and linted.
+        let (w, h) = gh0st_ui::display::sim_size();
+        let t = Theme::sized(palette, w, h);
         let mut scenes: Vec<(&str, Canvas)> = vec![
             ("home-grid", home(&t, stock, Layout::Grid, None)),
             ("home-list", home(&t, stock, Layout::List, None)),
@@ -576,17 +578,6 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     Origin::Daemon(2),
                     password("git-credential-libsecret wants the keyring"),
                     6,
-                    false,
-                    false,
-                ),
-            ),
-            (
-                "prompt-sudo",
-                ask(
-                    &t,
-                    Origin::Sudo(1),
-                    password("RaspyJack asks for root. Your password lets it in."),
-                    4,
                     false,
                     false,
                 ),

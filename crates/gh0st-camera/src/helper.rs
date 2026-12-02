@@ -5,7 +5,7 @@
 //! `quit`, on a hang-up, and when the app dies.
 
 use crate::proto::{Cmd, Event};
-use gh0st_app::frames::{Ring, SCREEN_PX};
+use gh0st_app::frames::Ring;
 use gh0st_app::sidecar::{self, Env, Link, Sidecar};
 use std::io;
 use std::path::PathBuf;
@@ -59,8 +59,9 @@ pub struct Helper {
 }
 
 impl Helper {
-    pub fn start(source: &Source) -> io::Result<Helper> {
-        let ring = Ring::create(c"gh0st-camera", SLOTS, SCREEN_PX)?;
+    /// Starts the helper with a ring for frames of up to `screen_px`.
+    pub fn start(source: &Source, screen_px: usize) -> io::Result<Helper> {
+        let ring = Ring::create(c"gh0st-camera", SLOTS, screen_px)?;
         let side = match source {
             Source::Exec(argv) => Sidecar::spawn(argv, ENV, ring)?,
             &Source::Fake { camera } => Sidecar::thread(ring, move |link, ring| {

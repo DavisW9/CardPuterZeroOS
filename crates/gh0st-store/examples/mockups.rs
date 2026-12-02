@@ -5,17 +5,18 @@
 //!
 //! `GH0ST_STORE_ART` is optional: a folder of `<package>.png` icons (48 px,
 //! as CI makes them) and `<package>.shot0.png` screenshots. Without it the
-//! apps show letter badges and the screenshot scene shows its error.
+//! apps show letter badges and the screenshot is a plain stand-in.
 
 use gh0st_app::testing::Driver;
 use gh0st_core::store::{About, App, Catalog, Flags, Icons, Outcome, Pinned, State};
 use gh0st_core::update::{Phase, Progress};
 use gh0st_store::app::Store;
+use gh0st_ui::{Canvas, Rect, Theme};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 /// Entries from M5's catalog: package, title, category, version, size,
-/// author, flags, summary. Some flags are made up, to show each look.
+/// author, M5's permission words, summary.
 type CatalogRow = (
     &'static str,
     &'static str,
@@ -45,7 +46,7 @@ const APPS: &[CatalogRow] = &[
         "0.4.0",
         24_292,
         "JackyC",
-        "service,root,network",
+        "service,network",
         "Network files transfer tool from smartphones and PCs",
     ),
     (
@@ -85,7 +86,7 @@ const APPS: &[CatalogRow] = &[
         "1.1.1",
         17_348,
         "InstantComet",
-        "scripts,service,paths,keys",
+        "service",
         "Longer battery life: USB autosuspend, screen-off idle, low-battery shutdown",
     ),
     (
@@ -167,13 +168,11 @@ const ABOUT: &[(&str, &str)] = &[
     ),
 ];
 
-/// What dpkg has: two apps current, one behind the catalog, and python3,
-/// one of Airfiles' extras.
+/// What dpkg has: two apps current, one behind the catalog.
 const INSTALLED: &[(&str, &str)] = &[
     ("acidzero", "0.1.0"),
     ("czmail", "0.3.4"),
     ("frotz-zero", "0.7.0-1"),
-    ("python3", "3.13.5-1"),
 ];
 
 fn sha(c: u8) -> String {
@@ -199,9 +198,6 @@ fn catalog() -> Catalog {
             cn_url: String::new(),
             share: String::new(),
             desktop: p.into(),
-            pin: false,
-            // What the Store installs with it: one the device has, one it lacks.
-            extras: if p == "airfiles" { vec!["python3".into(), "zstd".into()] } else { Vec::new() },
         })
         .collect();
     Catalog {
@@ -258,7 +254,7 @@ fn main() {
 fn every_scene_keeps_the_design_rules() {
     let mut found = Vec::new();
     each_scene(|name, d| {
-        for p in gh0st_app::gfx::theme::PALETTES {
+        for p in gh0st_ui::theme::PALETTES {
             d.palette(p.name);
             found.extend(
                 d.lint()
@@ -270,8 +266,32 @@ fn every_scene_keeps_the_design_rules() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// A press on a screenshot's right half goes to the next, as Right does.
+/// The next isn't fetched, so it shows as loading, with no halves to press.
+#[test]
+fn a_press_on_a_screenshot_steps_to_the_next() {
+    use gh0st_app::Target;
+    let raw = |h: &(Rect, Target)| matches!(h.1, Target::Raw(_));
+    let mut seen = false;
+    each_scene(|name, d| {
+        if name != "13-screenshot" {
+            return;
+        }
+        let halves: Vec<(Rect, Target)> = d.hits().into_iter().filter(raw).collect();
+        let (r, _) = halves.iter().max_by_key(|h| h.0.x).expect("two halves");
+        d.click(r.x + r.w / 2, r.y + r.h / 2).wait(50);
+        assert!(!d.hits().iter().any(raw), "the next one loads");
+        seen = true;
+    });
+    assert!(seen);
+}
+
 fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
-    let base = std::env::temp_dir().join(format!("gh0st-store-mockups-{}", std::process::id()));
+    // Tests run at once: each run takes its own folder, which it removes.
+    static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base =
+        std::env::temp_dir().join(format!("gh0st-store-mockups-{}-{run}", std::process::id()));
     let art = std::env::var_os("GH0ST_STORE_ART").map(PathBuf::from);
     let downloading = Progress {
         install: true,
@@ -332,18 +352,6 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
             fixture: c,
             progress: None,
             keys: "c\nc\nenter\nwait\nx\nenter",
-        },
-        Scene {
-            name: "09-confirm",
-            fixture: c,
-            progress: None,
-            keys: "c\nc\nenter\nwait\nx\nenter\nwait\nenter",
-        },
-        Scene {
-            name: "18-root-question",
-            fixture: c,
-            progress: None,
-            keys: "c\nc\nenter\nwait\nx\nenter\nwait\nenter\nwait\nenter",
         },
         Scene {
             name: "10-installing",
@@ -423,7 +431,7 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         // it is stale.
         let _lock = s.progress.as_ref().map(|p| {
             std::fs::write(run.join("progress"), p.text()).unwrap();
-            let f = std::fs::File::create(upd.join("lock")).unwrap();
+            let f = std::fs::File::create(upd.join("busy")).unwrap();
             // SAFETY: flock on a file this function owns.
             unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
             f
@@ -485,10 +493,22 @@ fn write_catalog(state: &Path, art: Option<&Path>, cache: &Path) {
             .line(p),
         );
     }
-    if let Some(src) = &shot {
-        let dir = cache.join("gh0st-store/shots");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(src, dir.join(format!("{shot_sha}.png"))).unwrap();
+    let dir = cache.join("gh0st-store/shots");
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join(format!("{shot_sha}.png"));
+    match &shot {
+        Some(src) => {
+            std::fs::copy(src, to).unwrap();
+        }
+        None => {
+            let t = Theme::default();
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            let all = c.bounds();
+            c.fill(all, t.c.surface);
+            let band = Rect::new(0, all.h / 3, all.w, all.h / 3);
+            c.fill(band, t.c.accent);
+            gh0st_ui::snapshot::write_png(&c, &to, 1).unwrap();
+        }
     }
     let pngs: Vec<(String, Vec<u8>)> = art
         .map(|a| {

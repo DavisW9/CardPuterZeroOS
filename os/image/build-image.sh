@@ -4,6 +4,7 @@
 #   build-image.sh fetch          download and verify every pinned input
 #   build-image.sh debs           build our packages, index both local repos
 #   build-image.sh camd           build the camera helper into /out/camd
+#   build-image.sh sdk            the SDK v1 kit for C, C++ and Python into /out/sdk
 #   build-image.sh image VARIANT  rootfs, partitions, disk image (release)
 #   build-image.sh check VARIANT  tier 1 checks on the last image
 #   build-image.sh smoke          first boot of the release image in QEMU
@@ -164,7 +165,7 @@ step_debs() {
     cargo build -q --release --frozen --target aarch64-unknown-linux-musl \
         --manifest-path "$SRC/Cargo.toml" -p gh0st -p gh0st-settings -p gh0st-term -p gh0st-update \
         -p gh0st-store -p gh0st-camera -p gh0st-keyring -p gh0st-files -p gh0st-text -p gh0st-media \
-        -p gh0st-keyboard
+        -p gh0st-keyboard -p gh0st-desktop
     build_camd
     build_mediad
     log "debs"
@@ -300,6 +301,9 @@ case ${1:-} in
     camd) build_camd && mkdir -p /out/camd && cp "$WORK/camd/gh0st-camd" /out/camd/ ;;
     # And the media helper, for scripts/deploy.sh media.
     mediad) build_mediad && mkdir -p /out/mediad && cp "$WORK/mediad/gh0st-mediad" /out/mediad/ ;;
+    # libgh0st_app against trixie's glibc, with the headers and the Python
+    # package: what a C, C++ or Python app builds on (docs/sdk-c.md).
+    sdk) "$SRC/crates/gh0st-app-c/kit.sh" /out/sdk ;;
     # The drivers alone, staged into os/out/modules, to try on a device.
     modules) install_kernel_headers && rm -rf /out/modules &&
         "$OS/packages/gh0st-panel-modules/stage.sh" /out/modules ;;
@@ -314,9 +318,8 @@ case ${1:-} in
         "$OS/repo/publish.sh" "${2:?suite: stable or edge}" /out/pages/apt "$WORK/repo-ours" "$WORK/repo-vendor" ;;
     resign) "$OS/repo/publish.sh" edge /out/pages/apt ;;
     store)
-        # After publish or resign: it reads our apt indexes beside it.
         STORE_PREV=${STORE_PREV:-${REPO_PREV:+${REPO_PREV%/apt}/store}} \
-            python3 "$OS/store/mirror.py" /out/pages/store --apt /out/pages/apt \
+            python3 "$OS/store/mirror.py" /out/pages/store \
             --keyring "${STORE_KEYRING:-$OS/repo/gh0st-archive-keyring.pgp}" \
             ${STORE_ONLY:+--only "$STORE_ONLY"} ;;
     shell) exec bash ;;

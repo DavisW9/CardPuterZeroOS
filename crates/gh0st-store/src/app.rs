@@ -1,21 +1,20 @@
 //! The Store's one page, in three views: the app list, an app's details,
-//! and its screenshots full screen. It reads the verified catalog the
-//! engine keeps, watches the engine's files with inotify, and asks
+//! and its screenshots full screen. It reads the catalog the engine
+//! keeps, watches the engine's files with inotify, and asks
 //! gh0st-helper to refresh, install or remove. Nothing touches the network
 //! until the user asks.
 
 use crate::pics::Pics;
 use crate::{shots, words};
 use gh0st_app::cycle;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::image::Image;
-use gh0st_app::gfx::widgets::{self, AppItem, Visual};
 use gh0st_app::helper::{Finished, Helper};
 use gh0st_app::prelude::*;
 use gh0st_core::config::key;
-use gh0st_core::rootapps;
-use gh0st_core::store::{self, About, App, Catalog, Flags, Icons, Mirror, Outcome, State};
+use gh0st_core::store::{self, About, App, Catalog, Icons, Mirror, Outcome, State};
 use gh0st_core::update::{self, Phase, Progress};
+use gh0st_ui::Rect;
+use gh0st_ui::image::Image;
+use gh0st_ui::widgets::{self, AppItem, Visual};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -23,14 +22,12 @@ use std::rc::Rc;
 const APP_ICON: &str = "shopping-bag";
 /// Dialog ids.
 const ASK_PASSWORD: u32 = 900;
-const ASK_INSTALL: u32 = 1;
-const ASK_ROOT: u32 = 2;
+const ASK_SHARED: u32 = 901;
 /// Helper calls.
 const REFRESH: u32 = 1;
 const INSTALL: u32 = 2;
 const REMOVE: u32 = 3;
 const UPGRADE: u32 = 4;
-const GRANT: u32 = 5;
 /// Menu commands.
 const CMD_REFRESH: u32 = 10;
 const CMD_UPDATE_ALL: u32 = 11;
@@ -44,6 +41,9 @@ const SEGMENT_MS: u64 = 60;
 /// Icon sizes: a list row's badge, and the detail page's.
 const ROW_ICON: u32 = 20;
 const DETAIL_ICON: u32 = 30;
+/// A screenshot's halves, for a pointer.
+const SHOT_PREV: u32 = 1;
+const SHOT_NEXT: u32 = 2;
 
 /// Which apps the list shows. Left and Right step through them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,19 +59,12 @@ impl Filter {
         match self {
             Filter::All => "All apps",
             Filter::Updates => "Updates",
-            Filter::Installed => "Installed",
+            Filter::Installed => words::MY_APPS,
             // The short name: the top bar drops a context that doesn't fit
             // beside the battery.
             Filter::Category(c) => words::category(c).1,
         }
     }
-}
-
-/// What waits on the root question.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum AfterRoot {
-    Install(String),
-    UpdateAll,
 }
 
 /// How the Store's home shows its categories, as home shows apps.
@@ -100,13 +93,31 @@ enum Work {
     Apps(Vec<String>),
 }
 
-/// A screenshot on its way: the curl job, where it lands, its hash.
+/// A screenshot on its way: the curl job, where it lands, its cache key
+/// and the hash it must have, if the about file pins one.
 struct Fetch {
     job: Job,
     tmp: PathBuf,
-    sha256: String,
+    key: String,
+    sha256: Option<String>,
     /// Downloaded; `sha256sum` now runs, and this is what it said.
     hashing: Option<String>,
+}
+
+/// What waits on the check for system packages of the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pending {
+    /// `package=version`.
+    Install(String),
+    UpdateAll,
+}
+
+/// `apt-cache madison` on the packages about to install: a name it lists
+/// is a system package's too, so the user is asked first.
+struct Shared {
+    job: Job,
+    then: Pending,
+    found: Vec<String>,
 }
 
 /// Removing M5's old cache, in two child processes: `du`, then `rm`.
@@ -133,6 +144,9 @@ pub struct Store {
     /// Installs waiting for the engine, as `package=version`.
     queue: VecDeque<String>,
     helper: Helper,
+    shared: Option<Shared>,
+    /// Asked about a shared name, waiting on the answer.
+    asking: Option<Pending>,
     filter: Filter,
     search: Search,
     list: List,
@@ -141,21 +155,12 @@ pub struct Store {
     browse_list: List,
     view: View,
     about: Option<About>,
-    /// The open app's extras that aren't installed: what installing it adds.
-    adds: Vec<String>,
     scroll: Scroll,
     shot: Option<Rc<Image>>,
     fetch: Option<Fetch>,
     clean: Option<Clean>,
     /// The screenshot couldn't be fetched or didn't match.
     shot_failed: bool,
-    /// The app the install dialog asks about, as `package=version`: the
-    /// version the dialog described is the one that installs.
-    asking: Option<String>,
-    /// The root question's app, by desktop stem, and what waits on it.
-    root_ask: Option<(String, AfterRoot)>,
-    /// Apps to allow root once their install ends well, by desktop stem.
-    grant_after: Vec<String>,
     mirror: Mirror,
     phase: u8,
     segment: Option<Timer>,
@@ -187,10 +192,10 @@ impl Store {
             start_timer: None,
             was_busy: false,
             refresh_asked: false,
-            root_ask: None,
-            grant_after: Vec::new(),
             queue: VecDeque::new(),
             helper: Helper::new(ASK_PASSWORD),
+            shared: None,
+            asking: None,
             filter: Filter::All,
             search: Search::new(),
             list: List::new(),
@@ -199,13 +204,11 @@ impl Store {
             browse_list: List::new(),
             view: View::Browse,
             about: None,
-            adds: Vec::new(),
             scroll: Scroll::new(),
             shot: None,
             fetch: None,
             clean: None,
             shot_failed: false,
-            asking: None,
             mirror: Mirror::Auto,
             phase: 0,
             segment: None,
@@ -230,28 +233,6 @@ impl Store {
         if !self.filters().contains(&self.filter) {
             self.filter = Filter::All;
         }
-        if let View::Detail(p) = &self.view {
-            self.adds = self.adds_for(&p.clone());
-        }
-    }
-
-    /// What installing or updating `package` would add besides it: its
-    /// extras dpkg lacks. None for an installed app with no update, since
-    /// nothing would run.
-    fn adds_for(&self, package: &str) -> Vec<String> {
-        let Some(a) = self.app(package) else {
-            return Vec::new();
-        };
-        if a.extras.is_empty() || (self.installed.contains_key(package) && !self.has_update(a)) {
-            return Vec::new();
-        }
-        let status = std::fs::read_to_string(store::dpkg_status()).unwrap_or_default();
-        let have = store::installed(&status, |n| a.extras.iter().any(|e| e == n));
-        a.extras
-            .iter()
-            .filter(|e| !have.contains_key(*e))
-            .cloned()
-            .collect()
     }
 
     /// Reads the engine's state and progress. Returns true when a run just
@@ -438,110 +419,71 @@ impl Store {
         }
         let want = format!("{}={}", a.package, a.version);
         if self.installed.contains_key(package) && !self.has_update(&a) {
+            // M5's registry names no stem: dpkg's file list has it.
             let name = if a.desktop.is_empty() {
-                &a.package
+                store::desktop_of(&a.package).unwrap_or(a.package)
             } else {
-                &a.desktop
+                a.desktop
             };
-            cx.open(name);
+            cx.open(&name);
             return;
         }
-        if a.flags.risky() && !self.installed.contains_key(package) {
-            let line = words::risks(a.flags);
-            self.asking = Some(want);
-            cx.ask(
-                ASK_INSTALL,
-                Dialog::confirm(&format!("Install {}?", a.title), &line).yes("install"),
-            );
+        self.check_shared(cx, std::slice::from_ref(&a.package), Pending::Install(want));
+    }
+
+    /// Checks `packages` against the system's sources, then goes on with
+    /// `then`, asking first when one shares a system package's name.
+    fn check_shared(&mut self, cx: &mut Cx, packages: &[String], then: Pending) {
+        if self.shared.is_some() || self.asking.is_some() {
             return;
         }
-        self.install_asking(cx, &want);
+        let mut argv = vec!["apt-cache", "madison"];
+        argv.extend(packages.iter().map(String::as_str));
+        self.shared = Some(Shared {
+            job: cx.spawn(&argv),
+            then,
+            found: Vec::new(),
+        });
     }
 
-    /// The app at `package` asks for root as it runs, has not been asked
-    /// about, and isn't allowed yet: its desktop stem.
-    fn root_question(&self, cx: &mut Cx, package: &str) -> Option<String> {
-        let a = self.app(package)?;
-        if !a.flags.has(Flags::ROOT) || a.desktop.is_empty() || rootapps::granted(&a.desktop) {
-            return None;
-        }
-        let asked = cx
-            .settings()
-            .get_str(key::STORE_ROOT_ASKED)
-            .unwrap_or_default()
-            .to_string();
-        (!asked.split_whitespace().any(|s| s == a.desktop)).then(|| a.desktop.clone())
-    }
-
-    fn ask_root(&mut self, cx: &mut Cx, package: &str, stem: String, then: AfterRoot) {
-        let title = self
-            .app(package)
-            .map_or_else(|| package.to_string(), |a| a.title.clone());
-        let (head, line) = words::root_question(&title);
-        self.root_ask = Some((stem, then));
-        cx.ask(
-            ASK_ROOT,
-            Dialog::confirm(&head, &line)
-                .yes("allow")
-                .no("ask each time"),
-        );
-    }
-
-    /// Installs `want`, first asking about root when it needs it.
-    fn install_asking(&mut self, cx: &mut Cx, want: &str) {
-        let package = store::split_seen(want).0.to_string();
-        if let Some(stem) = self.root_question(cx, &package) {
-            self.ask_root(cx, &package, stem, AfterRoot::Install(want.to_string()));
-            return;
-        }
-        self.install(cx, want);
-    }
-
-    /// The answer to the root question: remembered, so it isn't asked
-    /// again, and on allow, granted once the install ends well.
-    fn root_answered(&mut self, cx: &mut Cx, allow: bool) {
-        let Some((stem, then)) = self.root_ask.take() else {
+    fn shared_event(&mut self, cx: &mut Cx, event: JobEvent) {
+        let Some(s) = self.shared.as_mut() else {
             return;
         };
-        let mut asked = cx
-            .settings()
-            .get_str(key::STORE_ROOT_ASKED)
-            .unwrap_or_default()
-            .to_string();
-        if !asked.split_whitespace().any(|s| s == stem) {
-            if !asked.is_empty() {
-                asked.push(' ');
+        match event {
+            // `   loki | 1.2-3 | http://deb.debian.org/debian trixie/main arm64 Packages`
+            JobEvent::Line(l) => {
+                if let Some(p) = l.split('|').next().map(str::trim)
+                    && !p.is_empty()
+                    && !s.found.iter().any(|f| f == p)
+                {
+                    s.found.push(p.to_string());
+                }
             }
-            asked.push_str(&stem);
-            cx.settings().set_str(key::STORE_ROOT_ASKED, &asked);
-        }
-        if allow && !self.grant_after.contains(&stem) {
-            self.grant_after.push(stem);
-        }
-        match then {
-            AfterRoot::Install(want) => self.install(cx, &want),
-            AfterRoot::UpdateAll => self.update_all(cx),
+            JobEvent::Done(_) => {
+                let Some(s) = self.shared.take() else {
+                    return;
+                };
+                if s.found.is_empty() {
+                    return self.go(cx, s.then);
+                }
+                let names: Vec<String> = s
+                    .found
+                    .iter()
+                    .map(|p| self.app(p).map_or(p.clone(), |a| a.title.clone()))
+                    .collect();
+                let (title, line) = words::shared(&names);
+                self.asking = Some(s.then);
+                cx.ask(ASK_SHARED, Dialog::confirm(&title, &line).yes("install"));
+            }
+            _ => {}
         }
     }
 
-    /// Grants root to the apps allowed it whose install ended well.
-    fn grant_installed(&mut self, cx: &mut Cx) {
-        let ready: Vec<String> = self
-            .grant_after
-            .iter()
-            .filter(|stem| {
-                self.catalog.as_ref().is_some_and(|c| {
-                    c.by_desktop(stem)
-                        .is_some_and(|a| self.installed.contains_key(&a.package))
-                })
-            })
-            .cloned()
-            .collect();
-        if let Some(stem) = ready.first() {
-            if !self.helper.busy(GRANT) {
-                self.grant_after.retain(|s| s != stem);
-                self.helper.run(cx, GRANT, &["root-grant", stem, "on"]);
-            }
+    fn go(&mut self, cx: &mut Cx, p: Pending) {
+        match p {
+            Pending::Install(want) => self.install(cx, &want),
+            Pending::UpdateAll => self.upgrade_all(cx),
         }
     }
 
@@ -580,12 +522,12 @@ impl Store {
         if all.is_empty() || self.engine_busy() {
             return;
         }
-        // An update that adds root asks first, one app at a time.
-        if let Some((p, stem)) = all
-            .iter()
-            .find_map(|p| self.root_question(cx, p).map(|s| (p.clone(), s)))
-        {
-            self.ask_root(cx, &p, stem, AfterRoot::UpdateAll);
+        self.check_shared(cx, &all, Pending::UpdateAll);
+    }
+
+    fn upgrade_all(&mut self, cx: &mut Cx) {
+        let all: Vec<String> = self.updates().iter().map(|a| a.package.clone()).collect();
+        if all.is_empty() || self.engine_busy() {
             return;
         }
         let m = self.mirror.word();
@@ -601,16 +543,6 @@ impl Store {
     }
 
     fn finished(&mut self, cx: &mut Cx, f: Finished) {
-        // A grant is no install: the engine's state stays as it is.
-        if f.tag == GRANT {
-            if let Err(why) = &f.result {
-                if why != "Cancelled" {
-                    cx.toast_tone(Tone::Critical, &format!("Root not allowed: {why}"));
-                }
-            }
-            self.grant_installed(cx);
-            return;
-        }
         if let Err(why) = f.result {
             self.starting = None;
             self.was_busy = false;
@@ -627,7 +559,6 @@ impl Store {
             }
             self.start_timer = Some(cx.after(START_MS));
         }
-        self.grant_installed(cx);
         self.sync_segment(cx);
     }
 
@@ -673,7 +604,6 @@ impl Store {
         if st.op == "refresh" {
             self.refresh_asked = false;
         }
-        self.grant_installed(cx);
         self.next(cx);
     }
 
@@ -705,7 +635,8 @@ impl Store {
         let Some((sha, url)) = self.about.as_ref().and_then(|a| a.shots.get(i)).cloned() else {
             return;
         };
-        if let Some(p) = shots::cached(&sha) {
+        let key = shots::key(&sha, &url);
+        if let Some(p) = shots::cached(&key) {
             match Image::load_png(&p, 320) {
                 Ok(img) => self.shot = Some(Rc::new(img)),
                 Err(_) => self.shot_failed = true,
@@ -720,14 +651,15 @@ impl Store {
             return;
         }
         let _ = std::fs::create_dir_all(shots::dir());
-        let tmp = shots::dir().join(format!("{sha}.part"));
+        let tmp = shots::dir().join(format!("{key}.part"));
         let argv = shots::fetch(&url, &tmp);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         let job = cx.spawn(&argv);
         self.fetch = Some(Fetch {
             job,
             tmp,
-            sha256: sha,
+            key,
+            sha256: store::is_sha256(&sha).then_some(sha),
             hashing: None,
         });
     }
@@ -741,13 +673,18 @@ impl Store {
             (JobEvent::Line(l), Some(h)) if h.is_empty() => {
                 *h = l.split_whitespace().next().unwrap_or("").to_string();
             }
+            // M5 pins no screenshot: the size is what can be checked.
+            (JobEvent::Done(Some(0)), None) if f.sha256.is_none() => {
+                let ok = shots::screen_sized(&f.tmp);
+                self.fetched(cx, ok);
+            }
             (JobEvent::Done(Some(0)), None) => {
                 let tmp = f.tmp.to_string_lossy().into_owned();
                 f.job = cx.spawn(&["sha256sum", "--", &tmp]);
                 f.hashing = Some(String::new());
             }
             (JobEvent::Done(_), hashing) => {
-                let ok = hashing.as_deref() == Some(f.sha256.as_str());
+                let ok = hashing.is_some() && *hashing == f.sha256;
                 self.fetched(cx, ok);
             }
             _ => {}
@@ -758,15 +695,15 @@ impl Store {
         let Some(f) = self.fetch.take() else {
             return;
         };
-        let ok = ok && shots::keep(&f.tmp, &f.sha256);
+        let ok = ok && shots::keep(&f.tmp, &f.key);
         if !ok {
             let _ = std::fs::remove_file(&f.tmp);
         }
         let want = match (&self.view, &self.about) {
-            (View::Shots(_, i), Some(a)) => a.shots.get(*i).map(|s| s.0.clone()),
+            (View::Shots(_, i), Some(a)) => a.shots.get(*i).map(|s| shots::key(&s.0, &s.1)),
             _ => None,
         };
-        if want.as_deref() == Some(&f.sha256) {
+        if want.as_deref() == Some(&f.key) {
             if ok {
                 self.load_shot(cx);
             } else {
@@ -842,7 +779,7 @@ impl Store {
                     ));
                 }
             }
-            JobEvent::Line(_) => {}
+            _ => {}
         }
     }
 
@@ -959,7 +896,7 @@ impl Store {
                         Visual::System {
                             icon: "circle-check",
                         },
-                        "Installed",
+                        words::MY_APPS,
                     ),
                     Filter::All => (
                         Visual::System {
@@ -1014,7 +951,7 @@ impl Store {
             APP_ICON,
             None,
             "No app list yet",
-            "Gh0st's server lists the apps, signed.\nNo account, no device ID.",
+            "M5Stack's catalog lists the apps.\nNo account, no device ID.",
             &[("Enter", "get the list")],
         );
     }
@@ -1024,21 +961,7 @@ impl Store {
             return ui.notice("circle-x", None, "Not in the list any more", "", &[]);
         };
         let t = *ui.theme();
-        let area = ui.area();
-        let x = area.x + t.m.margin + 3;
-        let w = area.w - 2 * (t.m.margin + 3);
-        let top = area.y + 5;
-        let status = if self.has_update(a) {
-            Some(("Update", Tone::Info))
-        } else if self.installed.contains_key(package) {
-            Some(("Installed", Tone::Ok))
-        } else {
-            None
-        };
         let pic = self.pics.get(self.icons.as_ref(), package, DETAIL_ICON);
-        let c = ui.canvas();
-        let b = t.m.badge;
-        let br = Rect::new(x, top, b, b);
         let visual = match &pic {
             Some(img) => Visual::Image(img),
             None => Visual::Letter {
@@ -1046,58 +969,34 @@ impl Store {
                 tint: t.c.tints[a.package.len() % t.c.tints.len()],
             },
         };
-        widgets::badge(c, &t, br, &visual, false);
-        let tx = br.right() + 9;
-        let mut right = x + w;
-        if let Some((word, tone)) = status {
-            let row = Rect::new(x, top, w, t.f.body_bold.cap() + 6);
-            right = widgets::tag(c, &t, x + w, row, word, tone) - 8;
-        }
-        t.f.body_bold.draw_elided(
-            c,
-            tx,
-            top + t.f.body_bold.cap() + 2,
-            &a.title,
-            right - tx,
-            t.c.fg,
-        );
         let line = words::line(&a.author, &a.version, a.size);
-        t.f.small
-            .draw_elided(c, tx, top + b - 3, &line, x + w - tx, t.c.muted);
-        let mut y = br.bottom() + 6;
-        if self.busy_with(package) {
-            let (label, pct) = self.busy_label(a);
-            widgets::progress(c, &t, Rect::new(x, y, w, 24), &label, pct, self.phase);
-            y += 28;
+        let busy = self.busy_with(package);
+        // What it uses, in M5's words. A run's bar takes their place.
+        let pills = if busy {
+            Vec::new()
         } else {
-            // Pills in one row: the risks first. What doesn't fit is in Help.
-            let row = Rect::new(x, y, w, 16);
-            let mut px = x;
-            let mut any = false;
-            for (word, tone) in words::pills(a.flags) {
-                let pw = widgets::tag_w(&t, word);
-                if px + pw > x + w {
-                    break;
-                }
-                widgets::tag(c, &t, px + pw, row, word, tone);
-                px += pw + 5;
-                any = true;
-            }
-            if any {
-                y += 20;
-            }
+            words::pills(a.flags)
+        };
+        let mut h = Header::new(&a.title)
+            .picture(visual)
+            .meta(&line)
+            .tags(&pills);
+        if self.has_update(a) {
+            h = h.tag("Update", Tone::Info);
+        } else if self.installed.contains_key(package) {
+            h = h.tag("Installed", Tone::Ok);
         }
-        ui.space(y - top - 5);
+        ui.header(&h);
+        if busy {
+            let (label, pct) = self.busy_label(a);
+            ui.space(t.m.block_gap);
+            ui.progress(&label, pct, self.phase);
+        }
         let text = match &self.about {
             Some(ab) if !ab.description.is_empty() => ab.description.as_str(),
             _ => a.summary.as_str(),
         };
-        if self.adds.is_empty() {
-            ui.scroll_text(&self.scroll, text);
-        } else {
-            let text = format!("{text}\n\n{}", words::adds(&self.adds));
-            ui.scroll_text(&self.scroll, &text);
-        }
+        ui.scroll_text(&self.scroll, text);
     }
 
     fn busy_label(&self, a: &App) -> (String, Option<u8>) {
@@ -1128,7 +1027,15 @@ impl Store {
                 let a = ui.area();
                 let c = ui.canvas();
                 c.image(a.x + (a.w - img.w) / 2, a.y + (a.h - img.h) / 2, img);
-                widgets::page_dots(c, &t, a.right() - 6, a.bottom() - 6, i, n);
+                let m = t.m.margin;
+                widgets::page_dots(c, &t, a.right() - m, a.bottom() - m, i, n);
+                if n > 1 {
+                    // A press on either half steps that way, as Left and Right.
+                    let half = a.w / 2;
+                    ui.hit(Rect::new(a.x, a.y, half, a.h), Target::Raw(SHOT_PREV));
+                    let next = Rect::new(a.x + half, a.y, a.w - half, a.h);
+                    ui.hit(next, Target::Raw(SHOT_NEXT));
+                }
             }
             None if self.shot_failed => ui.notice(
                 "images",
@@ -1191,7 +1098,7 @@ impl Page for Store {
         }
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.load_catalog();
         self.load_engine();
         self.sync_segment(cx);
@@ -1248,20 +1155,20 @@ impl Page for Store {
             self.clean_event(cx, event);
             return;
         }
+        if self.shared.as_ref().is_some_and(|s| s.job == job) {
+            self.shared_event(cx, event);
+            return;
+        }
         if let Some(f) = self.helper.job(cx, job, event) {
             self.finished(cx, f);
         }
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
-        if id == ASK_INSTALL {
+        if id == ASK_SHARED {
             if let (Some(p), true) = (self.asking.take(), answer != Answer::No) {
-                self.install_asking(cx, &p);
+                self.go(cx, p);
             }
-            return;
-        }
-        if id == ASK_ROOT {
-            self.root_answered(cx, answer != Answer::No);
             return;
         }
         if let Some(f) = self.helper.answer(cx, id, answer) {
@@ -1271,6 +1178,10 @@ impl Page for Store {
 
     fn typing(&self) -> bool {
         self.view == View::List && self.search.active()
+    }
+
+    fn can_back(&self) -> bool {
+        !matches!(self.view, View::Browse)
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -1318,7 +1229,9 @@ impl Page for Store {
                 .detail_chips(p)
                 .into_iter()
                 .fold(Bars::top(), |b, (n, chip, _)| b.chip(n, chip)),
-            View::Shots(..) => Bars::none(),
+            // The picture keeps the screen. Its one chip is the SDK's back
+            // on 4, for a finger: the dots keep the other corner.
+            View::Shots(..) => Bars::actions().over().no_menu(),
         }
     }
 
@@ -1341,15 +1254,13 @@ impl Page for Store {
                 }
             }
             View::Shots(p, i) => {
-                let n = self.about.as_ref().map_or(0, |a| a.shots.len());
-                let to = match key {
-                    Key::Left | Key::Up => cycle(i, -1, n),
-                    Key::Right | Key::Down => cycle(i, 1, n),
-                    Key::Enter if self.shot_failed => i,
+                let d = match key {
+                    Key::Left | Key::Up => -1,
+                    Key::Right | Key::Down => 1,
+                    Key::Enter if self.shot_failed => 0,
                     _ => return,
                 };
-                self.view = View::Shots(p, to);
-                self.load_shot(cx);
+                self.step_shot(cx, p, i, d);
             }
         }
         self.sync_segment(cx);
@@ -1424,6 +1335,49 @@ impl Page for Store {
             }
             _ => {}
         }
+    }
+
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let View::Shots(p, i) = self.view.clone() else {
+            return false;
+        };
+        let d = match (e.kind, e.target) {
+            (PointerKind::Press, Some(Target::Raw(SHOT_PREV))) => -1,
+            (PointerKind::Press, Some(Target::Raw(SHOT_NEXT))) => 1,
+            _ => return false,
+        };
+        self.step_shot(cx, p, i, d);
+        true
+    }
+
+    /// Where the screen has room: who made the app, its version and size
+    /// in a list; its category and licence on its page, which shows the
+    /// rest.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let mut d = Vec::new();
+        match &self.view {
+            View::List => {
+                let Some(a) = self.selected().and_then(|p| self.app(&p)) else {
+                    return d;
+                };
+                if !a.author.is_empty() {
+                    d.push(("By", a.author.clone()));
+                }
+                d.push(("Version", a.version.clone()));
+                d.push(("Size", update::size_text(a.size)));
+            }
+            View::Detail(p) => {
+                let Some(a) = self.app(p) else {
+                    return d;
+                };
+                d.push(("Category", a.category.clone()));
+                if !a.licence.is_empty() {
+                    d.push(("Licence", a.licence.clone()));
+                }
+            }
+            _ => {}
+        }
+        d
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -1534,7 +1488,7 @@ impl Store {
             match self.search.key(key) {
                 Some(Edit::Changed) => return self.list.select(0),
                 Some(Edit::Submit) => return self.open_selected(cx),
-                None => {}
+                _ => {}
             }
         }
         let updates_page = self.filter == Filter::Updates && !self.search.active();
@@ -1551,6 +1505,14 @@ impl Store {
         }
     }
 
+    /// To the screenshot `d` from `i`, wrapping; 0 loads `i` again.
+    fn step_shot(&mut self, cx: &mut Cx, package: String, i: usize, d: i32) {
+        let n = self.about.as_ref().map_or(0, |a| a.shots.len());
+        let to = if d == 0 { i } else { cycle(i, d, n) };
+        self.view = View::Shots(package, to);
+        self.load_shot(cx);
+    }
+
     fn open_selected(&mut self, cx: &mut Cx) {
         let Some(p) = self.selected() else {
             return;
@@ -1562,7 +1524,6 @@ impl Store {
             }
             a
         });
-        self.adds = self.adds_for(&p);
         self.scroll.reset();
         self.view = View::Detail(p);
         self.sync_segment(cx);
@@ -1570,8 +1531,8 @@ impl Store {
 }
 
 /// The face the Store's text draws in.
-fn text_font() -> gh0st_app::gfx::font::Font {
-    gh0st_app::gfx::theme::Theme::default().f.small
+fn text_font() -> gh0st_ui::font::Font {
+    gh0st_ui::theme::Theme::default().f.small
 }
 
 /// Text the device can't draw would show as boxes: a title falls back to

@@ -1,5 +1,6 @@
-//! The Store from the keys: open an app, install it with the password, and
-//! confirm a risky one first. A fake pkexec first on PATH answers as
+//! The Store from the keys: open an app, install it with the password, then
+//! queue another while the first runs, asked first as its name is a system
+//! package's. A fake pkexec first on PATH answers as
 //! gh0st-helper does and logs what it is asked. M5's old cache goes in
 //! child processes, and the idle Store doesn't wake. Alone in its own test
 //! binary: it sets PATH and the Store's folders.
@@ -19,6 +20,14 @@ esac
 exit 0
 "#;
 
+/// netclock shares its name with a system package.
+const APT_CACHE: &str = r#"#!/bin/sh
+for p in "$@"; do
+  [ "$p" = netclock ] && echo "  netclock | 2.0-1 | http://deb.debian.org/debian trixie/main arm64 Packages"
+done
+exit 0
+"#;
+
 fn app(package: &str, title: &str, flags: &str) -> App {
     App {
         package: package.into(),
@@ -35,13 +44,11 @@ fn app(package: &str, title: &str, flags: &str) -> App {
         cn_url: String::new(),
         share: String::new(),
         desktop: package.into(),
-        pin: false,
-        extras: Vec::new(),
     }
 }
 
 #[test]
-fn install_with_the_password_and_confirm_a_risky_one() {
+fn install_with_the_password_and_queue_the_next() {
     let dir = std::env::temp_dir().join(format!("gh0st-store-flow-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (state, run, urun, bin, cache) = (
@@ -58,6 +65,12 @@ fn install_with_the_password_and_confirm_a_risky_one() {
     std::fs::write(old.join("old.deb"), vec![0u8; 2_000_000]).unwrap();
     std::fs::write(bin.join("pkexec"), PKEXEC).unwrap();
     std::fs::set_permissions(bin.join("pkexec"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(bin.join("apt-cache"), APT_CACHE).unwrap();
+    std::fs::set_permissions(
+        bin.join("apt-cache"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
     let about = About {
         description: "A synth.".into(),
         shots: Vec::new(),
@@ -77,11 +90,7 @@ fn install_with_the_password_and_confirm_a_risky_one() {
         apps: vec![
             app("acidzero", "AcidZero", "hardware"),
             // CJK the device can't draw falls back to the package name.
-            app(
-                "rootsetup",
-                "\u{6839}\u{8bbe}\u{7f6e}",
-                "scripts,service,root",
-            ),
+            app("netclock", "\u{6839}\u{8bbe}\u{7f6e}", "service,network"),
         ],
     };
     std::fs::write(state.join("catalog"), catalog.text()).unwrap();
@@ -130,7 +139,7 @@ fn install_with_the_password_and_confirm_a_risky_one() {
     );
 
     // The engine ran: it wrote a state that ended. Back to the list, then
-    // the risky app asks before it installs.
+    // the next app installs on Enter, with no question.
     std::fs::write(
         state.join("state"),
         "ended=2\nop=install\noutcome=ok\npackages=acidzero\n",
@@ -144,44 +153,36 @@ fn install_with_the_password_and_confirm_a_risky_one() {
         .keys("enter")
         .wait(50);
     d.keys("enter").wait(50);
-    let (title, _) = d.dialog().expect("the risky app asks first");
-    assert_eq!(title, "Install rootsetup?");
+    // A system package has its name: asked first, then queued.
+    d.jobs(5000);
+    assert!(
+        d.dialog().is_some_and(|(t, _)| t.starts_with("Replace")),
+        "{:?}",
+        d.dialog()
+    );
     d.keys("enter").wait(50);
-    // It asks for root as it runs: may it, without the password?
-    let (title, _) = d.dialog().expect("then root");
-    assert_eq!(title, "rootsetup needs root");
-    d.keys("enter").wait(50);
+    assert!(d.dialog().is_none(), "{:?}", d.dialog());
     // On Linux inotify sees AcidZero's run end; elsewhere the start timer
-    // reads the state. Either way rootsetup goes next.
+    // reads the state. Either way netclock goes next.
     d.wait(16_000);
     d.jobs(5000);
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(
-        calls.contains("store-install --mirror auto rootsetup=1.0"),
+        calls.contains("store-install --mirror auto netclock=1.0"),
         "{calls}"
     );
     assert!(d.lint().is_empty(), "{:?}", d.lint());
-
-    // Its install ends well: root is allowed it, through the helper.
+    // Its install ends well, and nothing more is asked.
     d.keys("type secret\nenter");
     d.jobs(5000);
     std::fs::write(
-        dir.join("status"),
-        "Package: rootsetup\nStatus: install ok installed\nVersion: 1.0\n\n",
-    )
-    .unwrap();
-    std::fs::write(
         state.join("state"),
-        "ended=3\nop=install\noutcome=ok\npackages=rootsetup\n",
+        "ended=3\nop=install\noutcome=ok\npackages=netclock\n",
     )
     .unwrap();
     d.wait(16_000);
     d.jobs(5000);
-    let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        calls.contains("gh0st-helper root-grant rootsetup on"),
-        "{calls}"
-    );
+    assert!(d.dialog().is_none(), "{:?}", d.dialog());
 
     // Idle on the list: the clock's minute and nothing else.
     d.keys("esc").wait(50);

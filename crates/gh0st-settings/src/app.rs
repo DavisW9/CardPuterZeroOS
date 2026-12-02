@@ -8,11 +8,10 @@ use crate::model::pages::{
     self, APP_ICONS, AppRow, DARK_TIMES, DARK_WIFI, LOCK_AFTERS, Logs, State as PageState,
 };
 use crate::model::{
-    self, Act, Body, Choice, Command, ConnField, Cursor, Dialog, Page as View, PageId, Setting,
+    self, Act, Body, Choice, Command, ConnField, Dialog, Page as View, PageId, Place, Setting,
     Value,
 };
 use crate::model::{bt, net, output};
-use gh0st_app::gfx::theme::{self, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{codes, cycle, system};
 use gh0st_core::apps::{self, Dirs, Layout};
@@ -21,6 +20,7 @@ use gh0st_core::config::{self, Config, key};
 use gh0st_core::hotspot;
 use gh0st_core::sysconf::{self, CpuMode, GpuMem};
 use gh0st_core::{desktop, rfkill, rt};
+use gh0st_ui::theme;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -59,6 +59,9 @@ enum Ask {
     DateTime,
     HotspotName,
     HotspotPassword,
+    /// The user's password, for the new hotspot password held in
+    /// `hotspot_psk`.
+    HotspotAuth,
     /// The home folder for app `.0`.
     AppFolder(String),
     /// Name servers for every connection.
@@ -196,7 +199,7 @@ enum NetJob {
 }
 
 pub struct Settings {
-    stack: Vec<(PageId, Cursor)>,
+    stack: Vec<(PageId, Place)>,
     view: View,
     state: PageState,
     /// A dialog the page wants, and what its answer is for. `asked` is set
@@ -212,6 +215,8 @@ pub struct Settings {
     embed: Option<Embed>,
     /// The step is done once the helper or job now running succeeds.
     finish_pending: bool,
+    /// A new hotspot password waiting for the user's: wiped once sent.
+    hotspot_psk: Option<String>,
     /// Done or Skip was pressed while a change was still being made: go on
     /// once it is, as closing the step would stop it halfway.
     finish_when_idle: bool,
@@ -246,7 +251,7 @@ impl Settings {
     pub fn new() -> Settings {
         let state = PageState::default();
         Settings {
-            stack: vec![(PageId::Root, Cursor::default())],
+            stack: vec![(PageId::Root, Place::new())],
             view: pages::build(&PageId::Root, &state),
             state,
             dialog: None,
@@ -262,6 +267,7 @@ impl Settings {
             gpu_asked: false,
             embed: None,
             finish_pending: false,
+            hotspot_psk: None,
             finish_when_idle: false,
             net_again: false,
             radios: rfkill::set,
@@ -287,7 +293,7 @@ impl Settings {
     /// One page of Settings as a step of first-boot setup.
     pub fn embedded(embed: Embed) -> Settings {
         let mut s = Settings::new();
-        s.stack = vec![(embed.page.clone(), Cursor::default())];
+        s.stack = vec![(embed.page.clone(), Place::new())];
         if embed.page == PageId::Country {
             s.search.start();
             s.state.country_skip = embed.skip;
@@ -340,12 +346,18 @@ impl Settings {
         }
     }
 
-    fn top(&self) -> &(PageId, Cursor) {
+    fn top(&self) -> &(PageId, Place) {
         self.stack.last().expect("the root page is never popped")
     }
 
-    fn cursor_mut(&mut self) -> &mut Cursor {
+    fn place_mut(&mut self) -> &mut Place {
         &mut self.stack.last_mut().expect("root").1
+    }
+
+    /// Setup's network step keeps its cursor off the Wi-Fi switch, so Enter
+    /// can't turn Wi-Fi off: the radio is on already.
+    fn wifi_step(&self) -> bool {
+        self.embed.is_some() && self.top().0 == PageId::Wifi
     }
 
     fn run(&mut self, cx: &mut Cx, kind: NetJob, argv: &[&str]) {
@@ -387,7 +399,7 @@ impl Settings {
         {
             palettes(cx)
                 .iter()
-                .map(|p| (p.name, gh0st_app::gfx::color::luminance(p.bg) > 0.5))
+                .map(|p| (p.name, gh0st_ui::color::luminance(p.bg) > 0.5))
                 .collect()
         } else {
             Vec::new()
@@ -408,13 +420,9 @@ impl Settings {
             .unwrap_or_default();
         s.clock_24h = config.clock_24h();
         let pins = apps::load_pins();
-        let catalog = gh0st_core::store::Catalog::load();
-        let root = |a: &apps::App| {
-            catalog.as_ref().is_some_and(|c| {
-                c.by_desktop(a.id())
-                    .is_some_and(|e| e.flags.has(gh0st_core::store::Flags::ROOT))
-            })
-        };
+        let out =
+            gh0st_core::unsandboxed::load(std::path::Path::new(gh0st_core::unsandboxed::LIST));
+        let out = |a: &apps::App| out.iter().any(|s| s == a.id());
         let home = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_default();
@@ -424,12 +432,12 @@ impl Settings {
                 .into_iter()
                 .filter(|a| a.file != "settings.desktop" && !a.entry.no_display)
                 .map(|a| AppRow {
-                    root: (apps::exempt(&a, root(&a)) == Some(apps::Exempt::Root)
-                        && !a.entry.terminal)
-                        .then(|| gh0st_core::rootapps::granted(a.id())),
-                    isolation: apps::isolation(&config, &a, root(&a)),
-                    exempt: apps::exempt(&a, root(&a)),
-                    input_methods: bridges && !a.ours && apps::exempt(&a, root(&a)).is_none(),
+                    isolation: apps::isolation(&config, &a, out(&a)),
+                    exempt: apps::exempt(&a, out(&a)),
+                    input_methods: bridges
+                        && !a.ours
+                        && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
+                    ours: a.ours,
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -466,46 +474,35 @@ impl Settings {
         self.fill_local(cx);
         let id = self.top().0.clone();
         self.view = pages::build(&id, &self.state);
-        let per = page_rows(cx.theme(), &self.view);
-        let len = self.view.len();
-        let info = matches!(self.view.body, Body::Info(_));
-        // In setup the radio is on already: the cursor starts, and stays,
-        // on the networks, so Enter can't turn Wi-Fi off.
-        let wifi_step = self.embed.is_some() && id == PageId::Wifi;
-        let cur = self.cursor_mut();
-        if !info {
-            if wifi_step && cur.selected == 0 && len > 1 {
-                cur.selected = 1;
-            }
-            cur.fit(len, per);
-        }
+        self.fit();
     }
 
-    fn move_cursor(&mut self, d: i32, cx: &Cx) {
-        let per = page_rows(cx.theme(), &self.view);
-        let len = self.view.len();
-        let info = matches!(self.view.body, Body::Info(_));
-        let wifi_step = self.embed.is_some() && self.top().0 == PageId::Wifi;
-        let cur = self.cursor_mut();
-        cur.step(d, len, per, info);
-        // Setup's network step keeps off the Wi-Fi switch (see refresh).
-        if wifi_step && cur.selected == 0 && len > 1 {
-            cur.selected = 1;
+    /// The selection on the rows the page has now, before they are drawn.
+    fn fit(&mut self) {
+        let len = match self.view.body {
+            Body::List(_) => self.view.len(),
+            Body::Info(_) | Body::Qr { .. } => 0,
+        };
+        let wifi_step = self.wifi_step();
+        let list = &mut self.place_mut().list;
+        list.set_len(len);
+        if wifi_step && list.selected() == 0 && len > 1 {
+            list.select(1);
         }
     }
 
     /// Digit `n` picks the nth row on screen and acts on it.
     fn pick(&mut self, n: usize, cx: &mut Cx) {
-        let target = self.top().1.top + n;
+        let target = self.top().1.list.first() + n;
         if self.view.item(target).is_none() {
             return;
         }
-        self.cursor_mut().selected = target;
+        self.place_mut().list.select(target);
         self.activate(cx);
     }
 
     fn selected_act(&self) -> Option<(Act, Value)> {
-        let item = self.view.item(self.top().1.selected)?;
+        let item = self.view.item(self.top().1.selected())?;
         Some((item.act.clone(), item.value.clone()))
     }
 
@@ -546,7 +543,7 @@ impl Settings {
             self.search.start();
             self.state.country_query.clear();
         }
-        self.stack.push((id, Cursor::default()));
+        self.stack.push((id, Place::new()));
         self.net_catch_up(cx);
         self.refresh(cx);
         // A picker opens on the option in use.
@@ -555,8 +552,8 @@ impl Settings {
             Body::Info(_) | Body::Qr { .. } => None,
         };
         if let Some(i) = here {
-            self.cursor_mut().selected = i;
-            self.refresh(cx);
+            self.place_mut().list.select(i);
+            self.fit();
         }
     }
 
@@ -710,14 +707,21 @@ impl Settings {
                     cx.toast("Runs on when you leave it; it may draw over the screen");
                 }
             }
+            // Root's list, behind the password: no program of the user can
+            // take an app out of its sandbox.
             Setting::AppIsolate(file) => {
                 let on = !self.app(file).is_some_and(|a| a.isolation.sandbox);
-                cx.settings().set_bool(&apps::app_key(file, "isolate"), on);
-                cx.toast(if on {
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                let done = if on {
                     "Isolated from the next time it opens"
                 } else {
                     "Off from the next time it opens: it can reach all your files"
-                });
+                };
+                self.helper(
+                    cx,
+                    &["isolation", &stem, if on { "on" } else { "off" }],
+                    done,
+                );
             }
             Setting::AppNetwork(file) | Setting::AppCamera(file) | Setting::AppMic(file) => {
                 let (leaf, now) = match (s, self.app(file).map(|a| a.isolation.grants)) {
@@ -728,25 +732,20 @@ impl Settings {
                 cx.settings().set_bool(&apps::app_key(file, leaf), !now);
                 cx.toast("Counts from the next time it opens");
             }
-            Setting::AppRoot(file) => {
-                let on = !self.app(file).and_then(|a| a.root).unwrap_or(false);
-                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
-                let done = if on {
-                    "Root without a password from its next open"
-                } else {
-                    "It asks for your password from now"
-                };
-                self.helper(
-                    cx,
-                    &["root-grant", &stem, if on { "on" } else { "off" }],
-                    done,
-                );
-            }
             Setting::AppInput(file) => {
                 let on = !self.app(file).is_some_and(|a| a.isolation.grants.input);
                 cx.settings().set_bool(&apps::app_key(file, "input"), on);
                 cx.toast(if on {
-                    "From its next open, input methods read its keys"
+                    "Input methods from its next open"
+                } else {
+                    "Counts from the next time it opens"
+                });
+            }
+            Setting::AppKeyboard(file) => {
+                let on = !self.app(file).is_some_and(|a| a.isolation.grants.keyboard);
+                cx.settings().set_bool(&apps::app_key(file, "keyboard"), on);
+                cx.toast(if on {
+                    "Reads every key from next open"
                 } else {
                     "Counts from the next time it opens"
                 });
@@ -856,7 +855,7 @@ impl Settings {
 
     /// The app under the cursor on the Apps page.
     fn selected_app(&self) -> Option<&AppRow> {
-        self.state.apps.get(self.top().1.selected)
+        self.state.apps.get(self.top().1.selected())
     }
 
     /// Moves the pin being moved one place, saves, and keeps the cursor on it.
@@ -869,7 +868,7 @@ impl Settings {
             let _ = apps::save_pins(&pins);
             self.refresh(cx);
             if let Some(i) = self.state.apps.iter().position(|a| a.file == file) {
-                self.cursor_mut().selected = i;
+                self.place_mut().list.select(i);
                 self.refresh(cx);
             }
         }
@@ -1123,10 +1122,10 @@ impl Settings {
                 }
             }
             Command::ResetDefault(i) => {
-                if let Some(c) = gh0st_core::handlers::CATEGORIES.get(i) {
-                    if let Err(e) = c.reset(&gh0st_core::handlers::list_path()) {
-                        cx.toast_tone(Tone::Critical, &e.to_string());
-                    }
+                if let Some(c) = gh0st_core::handlers::CATEGORIES.get(i)
+                    && let Err(e) = c.reset(&gh0st_core::handlers::list_path())
+                {
+                    cx.toast_tone(Tone::Critical, &e.to_string());
                 }
             }
             Command::SetPicture(name) => {
@@ -1206,11 +1205,11 @@ impl Settings {
                 }
             }
             Command::ConnForget => {
-                if let Some(c) = self.open_conn() {
-                    if self.pressed_again(&Act::Run(Command::ConnForget)) {
-                        let argv = ["nmcli", "connection", "delete", "id", &c.name];
-                        self.run(cx, NetJob::ConnDelete(c.name.clone()), &argv);
-                    }
+                if let Some(c) = self.open_conn()
+                    && self.pressed_again(&Act::Run(Command::ConnForget))
+                {
+                    let argv = ["nmcli", "connection", "delete", "id", &c.name];
+                    self.run(cx, NetJob::ConnDelete(c.name.clone()), &argv);
                 }
             }
             Command::SetZone(zone) => {
@@ -1515,12 +1514,25 @@ impl Settings {
             }
             Ask::HotspotPassword => match hotspot::password_problem(&text) {
                 Some(why) => self.reject(cx, why, Ask::HotspotPassword, ""),
-                // On stdin, as a password verb's would be: never in argv.
+                // The user's own first: the key reaches the device's SSH.
                 None => {
-                    let call = HelperCall::new(&["hotspot", "password"], "Password saved");
-                    self.helper_with_password(cx, call, &mut text);
+                    if let Some(mut old) = self.hotspot_psk.replace(std::mem::take(&mut text)) {
+                        wipe(&mut old);
+                    }
+                    self.ask(Dialog::Password { wrong: false }, Ask::HotspotAuth);
                 }
             },
+            // Both on stdin, the user's then the new one: never in argv.
+            Ask::HotspotAuth => {
+                let psk = self.hotspot_psk.take();
+                if let (Some(mut psk), false) = (psk, text.is_empty()) {
+                    let mut both = format!("{text}\n{psk}");
+                    wipe(&mut psk);
+                    wipe(&mut text);
+                    let call = HelperCall::new(&["hotspot", "password"], "Password saved");
+                    self.helper_with_password(cx, call, &mut both);
+                }
+            }
             Ask::DateTime => {
                 let epoch = pages::parse_date_time(&text)
                     .and_then(|(y, mon, d, h, min)| rt::local_epoch(y, mon, d, h, min));
@@ -1686,7 +1698,7 @@ impl Settings {
                 let known = self.state.profiles.contains(&ssid);
                 if known {
                     self.query_conn(cx, &ssid);
-                    self.stack.push((PageId::Conn(ssid), Cursor::default()));
+                    self.stack.push((PageId::Conn(ssid), Place::new()));
                     self.refresh(cx);
                 }
                 known
@@ -2263,13 +2275,14 @@ impl Settings {
                             cx.toast_tone(Tone::Warning, &helper::locked(secs))
                         }
                         Outcome::Failed(why) => fail(cx, &why),
+                        _ => fail(cx, "Couldn't share it"),
                     }
                 }
             }
             NetJob::Wallpaper => {
                 if ok {
                     cx.settings()
-                        .set_str(key::WALLPAPER, gh0st_app::gfx::wallpaper::OWN);
+                        .set_str(key::WALLPAPER, gh0st_ui::wallpaper::OWN);
                     cx.toast("Wallpaper set");
                 } else {
                     cx.toast("Couldn't read that picture");
@@ -2371,6 +2384,15 @@ impl Settings {
                             Some("update-channel") => {
                                 self.state.updates.channel = call.args[1].clone();
                             }
+                            Some("isolation") => {
+                                let on = call.args.get(2).map(String::as_str) == Some("on");
+                                let file = format!("{}.desktop", call.args[1]);
+                                if let Some(a) = self.state.apps.iter_mut().find(|a| a.file == file)
+                                {
+                                    a.isolation.sandbox = on;
+                                    a.exempt = (!on).then_some(apps::Exempt::User);
+                                }
+                            }
                             _ => {}
                         }
                         cx.toast(&call.done);
@@ -2381,6 +2403,10 @@ impl Settings {
                             self.finish(cx);
                         }
                     }
+                    // The new one went with the wrong password: type both again.
+                    Outcome::Ask { .. } if call.args == ["hotspot", "password"] => {
+                        fail(cx, "Wrong password");
+                    }
                     Outcome::Ask { wrong } => self.ask_password(cx, call.clone(), wrong),
                     Outcome::Locked(secs) => {
                         self.finish_pending = false;
@@ -2389,6 +2415,10 @@ impl Settings {
                     Outcome::Failed(why) => {
                         self.finish_pending = false;
                         fail(cx, &why);
+                    }
+                    _ => {
+                        self.finish_pending = false;
+                        fail(cx, "Couldn't change it");
                     }
                 }
                 if call.args.first().map(String::as_str) == Some("hotspot") {
@@ -2650,6 +2680,102 @@ impl Page for Settings {
         }
     }
 
+    /// What the selected row doesn't say, where the screen has room: a
+    /// network's security and address, a device's address, an app's file,
+    /// the system under About.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let yes = |b: bool| if b { "Yes" } else { "No" }.to_string();
+        let s = &self.state;
+        let Some((act, _)) = self.selected_act() else {
+            return Vec::new();
+        };
+        let mut v = match (&self.top().0, act) {
+            (PageId::Wifi, Act::Run(Command::Join(ssid)) | Act::Open(PageId::Conn(ssid))) => {
+                let Some(n) = s.networks.iter().find(|n| n.ssid == ssid) else {
+                    return Vec::new();
+                };
+                let security = match (n.enterprise, n.secure) {
+                    (true, _) => "802.1X",
+                    (false, true) => "Password",
+                    (false, false) => "Open",
+                };
+                let mut v = vec![
+                    ("Security", security.to_string()),
+                    ("Signal", format!("{} of 4 bars", n.bars)),
+                    ("Saved", yes(n.known)),
+                ];
+                if n.active
+                    && let Some(ip) = s.ifaces.iter().find(|i| i.kind == "wifi")
+                {
+                    v.insert(0, ("Address", ip.ipv4.clone()));
+                }
+                v
+            }
+            (PageId::Bluetooth, Act::Run(Command::Device(path))) => self
+                .bt_device(&path)
+                .map(|d| {
+                    vec![
+                        ("Address", d.mac.clone()),
+                        ("Paired", yes(d.paired)),
+                        ("Connected", yes(d.connected)),
+                    ]
+                })
+                .unwrap_or_default(),
+            (PageId::Apps, _) => self
+                .selected_app()
+                .map(|a| {
+                    let folder = if a.folder.is_empty() {
+                        "Home".to_string()
+                    } else {
+                        a.folder.clone()
+                    };
+                    vec![
+                        ("File", a.file.clone()),
+                        ("Sandbox", yes(a.isolation.sandbox)),
+                        ("Folder", folder),
+                    ]
+                })
+                .unwrap_or_default(),
+            (PageId::Root, Act::Open(PageId::Wifi | PageId::Network)) => {
+                let Some(i) = s
+                    .ifaces
+                    .iter()
+                    .find(|i| !i.ipv4.is_empty() && i.name != "lo")
+                else {
+                    return Vec::new();
+                };
+                vec![
+                    ("Address", i.ipv4.clone()),
+                    ("Gateway", i.gateway.clone()),
+                    ("Name", s.hostname.clone()),
+                ]
+            }
+            (PageId::Root, Act::Open(PageId::About)) => s
+                .about
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        v.retain(|(_, value)| !value.is_empty());
+        v
+    }
+
+    /// A press on a row arrives as Up and Down, then Enter. While a pin
+    /// moves those would move it, and setup's network step keeps off its
+    /// Wi-Fi switch: both take the press and do nothing.
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        if matches!(e.kind, PointerKind::Wheel(_) | PointerKind::Move) {
+            return false;
+        }
+        match e.target {
+            Some(Target::Row { i, .. }) => {
+                self.state.moving.is_some() || (self.wifi_step() && i == 0)
+            }
+            _ => false,
+        }
+    }
+
     /// The Country page types into its search: letters and digits too.
     fn typing(&self) -> bool {
         self.top().0 == PageId::Country
@@ -2709,10 +2835,11 @@ impl Page for Settings {
         let Some((d, ask)) = self.dialog.take() else {
             return;
         };
-        if matches!(ask, Ask::BtConfirm | Ask::BtPasskey) && !matches!(answer, Answer::Yes(_)) {
-            if let Some(b) = self.bt.as_mut() {
-                b.answer(false);
-            }
+        if matches!(ask, Ask::BtConfirm | Ask::BtPasskey)
+            && !matches!(answer, Answer::Yes(_))
+            && let Some(b) = self.bt.as_mut()
+        {
+            b.answer(false);
         }
         if let Answer::Yes(text) = answer {
             self.answering = Some(d);
@@ -2727,12 +2854,12 @@ impl Page for Settings {
             match self.search.key(key) {
                 Some(Edit::Changed) => {
                     self.state.country_query = self.search.query().to_string();
-                    self.cursor_mut().selected = 0;
+                    self.place_mut().list.select(0);
                     self.refresh(cx);
                 }
                 Some(Edit::Submit) => self.activate(cx),
                 // Fn+F and Fn+X move, as in any search.
-                None => self.page_or_list_key(key, cx),
+                _ => self.page_or_list_key(key, cx),
             }
             self.flush(cx);
             return;
@@ -2752,6 +2879,12 @@ impl Page for Settings {
 
     /// Esc goes up a page. On the first page it leaves the app, like any
     /// other.
+    fn can_back(&self) -> bool {
+        self.stack.len() > 1
+            || self.state.moving.is_some()
+            || (self.typing() && !self.search.query().is_empty())
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.embed.is_some() && self.stack.len() == 1 && self.changing() {
             cx.toast("One moment");
@@ -2818,19 +2951,13 @@ impl Page for Settings {
                     cx.idle();
                 }
             }
+            _ => {}
         }
         self.flush(cx);
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        model::draw(
-            ui.canvas(),
-            &t,
-            &self.view,
-            self.top().1,
-            self.armed.as_ref(),
-        );
+        model::draw(ui, &self.view, &self.top().1, self.armed.as_ref());
     }
 }
 
@@ -2857,12 +2984,22 @@ impl Settings {
         if self.page_key(key, cx) {
             return;
         }
+        // An info page has no rows: the list there is empty and ignores
+        // the key.
+        if let Body::Info(_) = self.view.body {
+            self.place_mut().scroll.key(key);
+        }
+        let wifi_step = self.wifi_step() && self.view.len() > 1;
+        let list = &mut self.place_mut().list;
+        match list.key(key) {
+            Some(Action::Open(_)) => return self.activate(cx),
+            Some(Action::Change(_, d)) => return self.change(d, cx),
+            _ => {}
+        }
+        if wifi_step && list.selected() == 0 {
+            list.select(1);
+        }
         match key {
-            Key::Enter => self.activate(cx),
-            Key::Up => self.move_cursor(-1, cx),
-            Key::Down => self.move_cursor(1, cx),
-            Key::Left => self.change(-1, cx),
-            Key::Right => self.change(1, cx),
             // 4 is Esc and 5 to 8 are the chips and the menu: 1 to 3 pick.
             // Not in setup, where a stray digit would flip a privacy row.
             Key::Char(d @ '1'..='3') if self.embed.is_none() => {
@@ -2878,11 +3015,11 @@ impl Settings {
     /// The page's chips, then a setup step's Done on 6, and its Skip: on 7
     /// beside the page's chip on 5, else alone on 6.
     fn chips(&self) -> Vec<(u8, Chip, ChipDo)> {
-        let (id, cur) = self.top();
+        let (id, place) = self.top();
         let mut v: Vec<(u8, Chip, ChipDo)> = model::chips(
             id,
             &self.view,
-            *cur,
+            place.selected(),
             self.state.moving.is_some(),
             self.armed.is_some(),
         )
@@ -2973,13 +3110,6 @@ fn page_key_of(key: &str) -> Option<(&'static str, Key)> {
         "Del" => ("Bksp", Key::Backspace),
         _ => return None,
     })
-}
-
-fn page_rows(t: &Theme, view: &View) -> usize {
-    match view.body {
-        Body::List(_) => model::rows(t).1,
-        Body::Info(_) | Body::Qr { .. } => model::lines(t).1,
-    }
 }
 
 /// The logging level now, as journald runs it.
@@ -3092,12 +3222,11 @@ fn about() -> Vec<(String, String)> {
     }
     // With /home on its own partition, the system's space is apart from it.
     let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
-    if let (Some(r), Some(h)) = (dev(root), dev(&home)) {
-        if r != h {
-            if let Some(space) = system::storage(root) {
-                out.push(("System".into(), used(space)));
-            }
-        }
+    if let (Some(r), Some(h)) = (dev(root), dev(&home))
+        && r != h
+        && let Some(space) = system::storage(root)
+    {
+        out.push(("System".into(), used(space)));
     }
     if let Some(b) = system::battery() {
         let charging = if b.charging { ", charging" } else { "" };

@@ -85,6 +85,10 @@ pub struct Status<'a> {
     pub notices: u8,
 }
 
+/// The bar's lead on a page with a step to go back: an arrow where the
+/// app's icon sits. A press on it, or on the title after it, is Esc.
+pub const BACK_ICON: &str = "arrow-left";
+
 /// The shell's mark, where pt35 has its skull.
 pub const LOGO: &str = "gh0st-components";
 
@@ -173,13 +177,47 @@ pub fn soft(t: &Theme) -> Color {
 /// the title does not fit, the context goes first, then Bluetooth, then the
 /// title shortens; the clock and battery always stay.
 pub fn status_bar(c: &mut Canvas, t: &Theme, s: &Status) {
-    if !draw_status(c, t, s, s.bluetooth) {
-        draw_status(c, t, s, false);
+    if !draw_status(c, t, s, s.bluetooth, None) {
+        draw_status(c, t, s, false, None);
     }
 }
 
+/// What a pointer can press on the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarSpot {
+    /// Slot 0 is the mark or the page's icon; slot `n` the dock's `n`th
+    /// app.
+    Slot(usize),
+    /// The bell and its count.
+    Notices,
+}
+
+/// Where [`status_bar`] puts what a pointer can press, each the bar's
+/// full height, for `s` as it would draw it.
+pub fn status_spots(t: &Theme, s: &Status) -> Vec<(Rect, BarSpot)> {
+    let mut c = Canvas::new(t.m.width, t.m.bar_h);
+    let mut spots = Vec::new();
+    if !draw_status(&mut c, t, s, s.bluetooth, Some(&mut spots)) {
+        spots.clear();
+        draw_status(&mut c, t, s, false, Some(&mut spots));
+    }
+    spots
+}
+
 /// False when the title needs Bluetooth's room and `bluetooth` may give it.
-fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
+/// `spots` gets what a pointer can press.
+fn draw_status(
+    c: &mut Canvas,
+    t: &Theme,
+    s: &Status,
+    bluetooth: bool,
+    mut spots: Option<&mut Vec<(Rect, BarSpot)>>,
+) -> bool {
+    let mut spot = |x: i32, w: i32, what: BarSpot| {
+        if let Some(v) = spots.as_deref_mut() {
+            v.push((Rect::new(x, 0, w, t.m.bar_h), what));
+        }
+    };
     let r = Rect::new(0, 0, t.m.width, t.m.bar_h);
     c.clear(r, t.c.bg);
     let inner = Rect::new(t.m.pad, 0, r.w - 2 * t.m.pad, r.h - 1);
@@ -212,8 +250,10 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     }
     if s.notices > 0 {
         let n = Count::new(s.notices);
+        let right = x;
         x = text_right(c, t.f.small_bold, x, inner, n.as_str(), t.c.accent) - 13;
         icon::draw(c, "bell", IconSize::Tiny, x, inner.y + 2, t.c.accent);
+        spot(x, right - x, BarSpot::Notices);
         x -= 8;
     }
     if bluetooth {
@@ -260,6 +300,13 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     if home {
         front_mark(c, t, t.m.pad - side, t.m.slot_w);
     }
+    // The mark's spot runs to the screen's edge, for a finger. A back
+    // arrow's takes the title too, below.
+    let lead_end = t.m.pad + logo + t.m.slot_gap / 2;
+    let back = s.icon == BACK_ICON && s.dock.is_empty();
+    if !back {
+        spot(0, lead_end, BarSpot::Slot(0));
+    }
     // Ink to ink, the mark and every icon are the same distance apart.
     let mut sx = t.m.pad + logo + t.m.slot_gap + side;
 
@@ -271,6 +318,7 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
     for (i, v) in s.dock.iter().take(shown).enumerate() {
         let r = Rect::new(sx, y, t.m.slot_w, t.m.slot_h);
         slot_visual(c, t, r, v);
+        spot(sx, t.m.slot_w, BarSpot::Slot(i + 1));
         if s.front == Some(i + 1) {
             front_mark(c, t, r.x, r.w);
         } else {
@@ -297,6 +345,9 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
         sx += step;
     }
     if s.title.is_empty() {
+        if back {
+            spot(0, lead_end, BarSpot::Slot(0));
+        }
         return true;
     }
     let x = sx + t.m.slot_gap;
@@ -306,6 +357,9 @@ fn draw_status(c: &mut Canvas, t: &Theme, s: &Status, bluetooth: bool) -> bool {
         return false;
     }
     let title = Rect::new(x, inner.y, tw.min(room), inner.h);
+    if back {
+        spot(0, title.right().max(lead_end), BarSpot::Slot(0));
+    }
     let after = text_in(c, t.f.small_bold, title, s.title, t.c.fg);
     if !s.context.is_empty() {
         let cx = after + 6;
@@ -442,6 +496,37 @@ impl Count {
     }
 }
 
+/// The box the cursor covers with its tip at `(x, y)`.
+pub fn cursor_rect(x: i32, y: i32) -> Rect {
+    let w = theme::CURSOR.iter().map(|r| r.len()).max().unwrap_or(0);
+    Rect::new(x, y, w as i32, theme::CURSOR.len() as i32)
+}
+
+/// The cursor with its tip at `(x, y)`, as an overlay takes it: its rect
+/// inside `screen`, its pixels row by row, and a mask that is 1 where it
+/// shows. None if none of it is on the screen.
+pub fn cursor_image(x: i32, y: i32, screen: Rect) -> Option<(Rect, Vec<Color>, Vec<u8>)> {
+    let r = cursor_rect(x, y).intersect(&screen);
+    if r.w <= 0 || r.h <= 0 {
+        return None;
+    }
+    let n = (r.w * r.h) as usize;
+    let (mut px, mut mask) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for py in r.y..r.bottom() {
+        let row = theme::CURSOR[(py - y) as usize].as_bytes();
+        for qx in r.x..r.right() {
+            let (ink, on) = match row.get((qx - x) as usize) {
+                Some(b'#') => (theme::CURSOR_EDGE, 1),
+                Some(b'.') => (theme::CURSOR_FILL, 1),
+                _ => (0, 0),
+            };
+            px.push(ink);
+            mask.push(on);
+        }
+    }
+    Some((r, px, mask))
+}
+
 /// Four rising bars, `level` of them lit, bottom at `y + h`.
 pub fn signal_bars(c: &mut Canvas, x: i32, y: i32, h: i32, level: u8, on: Color, off: Color) {
     for i in 0..4 {
@@ -465,10 +550,28 @@ fn hint_rect(t: &Theme) -> Rect {
 /// filled, as a main chip is. `right` goes on the far side while it fits:
 /// "Fn h help".
 pub fn hint_bar(c: &mut Canvas, t: &Theme, hints: &[Hint], right: Option<Hint>) {
+    hint_bar_marked(c, t, hints, right, &mut |_, _| {});
+}
+
+/// [`hint_bar`], telling `mark` where each key it drew landed, pills and
+/// label, and the key it names: so a pointer press there presses it.
+pub fn hint_bar_marked(
+    c: &mut Canvas,
+    t: &Theme,
+    hints: &[Hint],
+    right: Option<Hint>,
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     let r = hint_rect(t);
     c.clear(r, t.c.bg);
     let y = r.y + (r.h - t.m.pill_h) / 2;
     let end = key_row(c, t, t.m.pad, y, hints);
+    let mut x = t.m.pad;
+    for h in hints {
+        let w = key_row_w(t, std::slice::from_ref(h));
+        mark(Rect::new(x, y, w, t.m.pill_h), h.key);
+        x += w + KEY_ROW_GAP;
+    }
     if let Some(h) = right {
         let lw = t.f.small.measure(h.label);
         let lx = r.right() - t.m.pad - lw;
@@ -482,17 +585,21 @@ pub fn hint_bar(c: &mut Canvas, t: &Theme, hints: &[Hint], right: Option<Hint>) 
                 h.label,
                 t.c.muted,
             );
+            mark(Rect::new(kx, y, lx + lw - kx, t.m.pill_h), h.key);
         }
     }
 }
 
 /// Key pills with what they do, from `x`, top at `y`: in the hint bar, in a
 /// card, under a message. Enter's pill is filled. Returns the right edge.
+/// The space between two keys of a key row.
+pub const KEY_ROW_GAP: i32 = 12;
+
 pub fn key_row(c: &mut Canvas, t: &Theme, x: i32, y: i32, hints: &[Hint]) -> i32 {
     let mut x = x;
     for (i, h) in hints.iter().enumerate() {
         if i > 0 {
-            x += 12;
+            x += KEY_ROW_GAP;
         }
         let style = if h.key == "Enter" {
             Pill::Main
@@ -512,11 +619,12 @@ pub fn key_row_w(t: &Theme, hints: &[Hint]) -> i32 {
         .iter()
         .map(|h| pills_w(t, h.key) + 4 + t.f.small.measure(h.label))
         .sum::<i32>()
-        + 12 * (hints.len() as i32 - 1).max(0)
+        + KEY_ROW_GAP * (hints.len() as i32 - 1).max(0)
 }
 
 /// How a chip looks. docs/design.md says when each is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Look {
     #[default]
     Normal,
@@ -705,8 +813,28 @@ fn action_chips(c: &mut Canvas, t: &Theme, chips: &[Chip; 5], shadow: bool) {
     let w = bar_widths(t, chips);
     for (i, ch) in chips.iter().enumerate().filter(|(_, ch)| !ch.is_empty()) {
         chip_on(c, t, t.m.softkey_x[i], top, ch, w[i], shadow);
+        // No key sits under the chip to say which it is: name it above.
+        if !t.m.keys_under {
+            let key = Rect::new(
+                t.m.softkey_x[i] - w[i] / 2,
+                t.m.height - t.m.hint_h,
+                w[i],
+                top - (t.m.height - t.m.hint_h),
+            );
+            // Over a picture the number stands as its chip does: on a
+            // shadow, in the text's colour.
+            if shadow {
+                let under = Rect::new(key.x + 1, key.y + 1, key.w, key.h);
+                text_centre(c, t.f.chip, under, KEY_DIGITS[i], theme::PICTURE_PLATE);
+                text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.fg);
+            } else {
+                text_centre(c, t.f.chip, key, KEY_DIGITS[i], t.c.muted);
+            }
+        }
     }
 }
+
+const KEY_DIGITS: [&str; 5] = ["4", "5", "6", "7", "8"];
 
 /// The one chip of a full-screen page: over the right rail's foot, on the
 /// page's own background there.
@@ -722,6 +850,39 @@ pub fn corner_chip(c: &mut Canvas, t: &Theme, ch: &Chip) {
 
 /// Search replaces the hint bar: the query, a caret, and how to leave.
 pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
+    let esc = Hint {
+        key: "Esc",
+        label: "cancel",
+    };
+    find_bar(c, t, query, &[esc], &mut |_, _| {});
+}
+
+/// Where [`search_bar`] draws "Esc cancel", so a press there can be Esc.
+pub fn search_bar_esc(t: &Theme) -> Rect {
+    let mut at = Rect::default();
+    let esc = Hint {
+        key: "Esc",
+        label: "cancel",
+    };
+    let r = hint_rect(t);
+    let w = key_row_w(t, &[esc]);
+    if r.w - 2 * t.m.pad - w > 0 {
+        at = Rect::new(r.right() - t.m.pad - w, r.y, w, r.h);
+    }
+    at
+}
+
+/// The search bar with the keys that act on what it finds, on its right:
+/// a find's `Enter next`, or `Esc cancel`. Keys go from the last while the
+/// query would have less than `m.find_query_w`. `mark` hears where each
+/// key drawn landed, as in [`hint_bar_marked`].
+pub fn find_bar(
+    c: &mut Canvas,
+    t: &Theme,
+    query: &str,
+    keys: &[Hint],
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     let r = hint_rect(t);
     c.clear(r, t.c.bg);
     let field = Rect::new(2, r.y + 1, r.w - 4, r.h - 2);
@@ -734,21 +895,57 @@ pub fn search_bar(c: &mut Canvas, t: &Theme, query: &str) {
     let iy = cap_top + t.f.body.cap() / 2 - s / 2;
     icon::draw(c, "search", IconSize::Small, x, iy, t.c.accent);
     let tx = x + s + 6;
-    let right = r.right() - t.m.pad;
-    let cancel = Rect::new(0, r.y + 1, 0, r.h - 1);
-    let lx = text_right(c, t.f.small, right, cancel, "cancel", t.c.muted);
-    let pill = pills_w(t, "Esc");
-    pills(
-        c,
-        t,
-        lx - 4 - pill,
-        r.y + (r.h - t.m.pill_h + 1) / 2,
-        "Esc",
-        Pill::Normal,
-    );
-    let field = Rect::new(tx, r.y + 1, lx - pill - 16 - tx, r.h - 1);
-    let end = text_in(c, t.f.body, field, query, t.c.fg);
-    c.fill(Rect::new(end + 2, r.y + 4, 1, r.h - 7), t.c.accent);
+    // The query's field ends this far before the first key's pill.
+    const QUERY_GAP: i32 = 12;
+    let mut right = r.right() - t.m.pad;
+    let mut n = keys.len();
+    while n > 0 && right - key_row_w(t, &keys[..n]) - QUERY_GAP - tx < t.m.find_query_w {
+        n -= 1;
+    }
+    let label = Rect::new(0, r.y + 1, 0, r.h - 1);
+    let py = r.y + (r.h - t.m.pill_h + 1) / 2;
+    let mut keys_x = right + KEY_ROW_GAP;
+    for h in keys[..n].iter().rev() {
+        let lx = text_right(c, t.f.small, right, label, h.label, t.c.muted);
+        let px = lx - 4 - pills_w(t, h.key);
+        let style = if h.key == "Enter" {
+            Pill::Main
+        } else {
+            Pill::Normal
+        };
+        pills(c, t, px, py, h.key, style);
+        mark(Rect::new(px, py, right - px, t.m.pill_h), h.key);
+        keys_x = px;
+        right = px - KEY_ROW_GAP;
+    }
+    let field = Rect::new(tx, r.y + 1, keys_x - QUERY_GAP - tx, r.h - 1);
+    let f = t.f.body;
+    let end = if f.measure(query) > field.w {
+        // Typing goes on at the end, so a long query shows its tail.
+        let tail = tail_fit(f, query, field.w - f.measure("\u{2026}"));
+        let x = text_in(c, f, field, "\u{2026}", t.c.fg);
+        text_in(
+            c,
+            f,
+            Rect::new(x, field.y, field.right() - x, field.h),
+            tail,
+            t.c.fg,
+        )
+    } else {
+        text_in(c, f, field, query, t.c.fg)
+    };
+    // The text's height, not a taller bar's.
+    let h = r.h.min(theme::CARDPUTER.hint_h) - 7;
+    let top = r.y + 1 + (r.h - 1 - h) / 2;
+    caret(c, t, end + t.m.caret_gap, top, h, true);
+}
+
+/// The caret where text goes, `h` tall from `top`: in the accent while
+/// keys type there, muted while they don't. Every app's caret is this
+/// one: a field's, the editor's, a lesson's.
+pub fn caret(c: &mut Canvas, t: &Theme, x: i32, top: i32, h: i32, typing: bool) {
+    let ink = if typing { t.c.accent } else { t.c.muted };
+    c.fill(Rect::new(x, top, t.m.caret_w, h), ink);
 }
 
 pub fn page_dots(c: &mut Canvas, t: &Theme, right: i32, cy: i32, page: usize, count: usize) {
@@ -763,6 +960,7 @@ pub fn page_dots(c: &mut Canvas, t: &Theme, right: i32, cy: i32, page: usize, co
 }
 
 /// What a tile or row shows as its picture.
+#[non_exhaustive]
 pub enum Visual<'a> {
     /// A system app's symbol in `accent` on the neutral badge.
     System { icon: &'a str },
@@ -1080,6 +1278,9 @@ pub fn meter(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: &str, share
     }
 }
 
+/// What an armed row says on its right.
+const PRESS_AGAIN: &str = "Press again";
+
 #[derive(Clone, Copy)]
 pub enum Trailing<'a> {
     None,
@@ -1087,8 +1288,10 @@ pub enum Trailing<'a> {
     Value(&'a str),
     ValueChevron(&'a str),
     Toggle(bool),
-    /// A word in the warning colour: "Enter again" on a row that asks first.
-    Alert(&'a str),
+    /// Waiting for a second press (design.md, Asking first): "Press again"
+    /// in the warning colour. Settings, Files and the app menu all say it
+    /// this way.
+    Armed,
     /// A setting with a few values, changed with left and right.
     Choice(&'a str),
     /// A 0-100 level, changed with left and right: a short bar and a percent.
@@ -1199,12 +1402,15 @@ pub enum Pill {
     Main,
 }
 
+/// The space between two pills of one key's `f x`.
+pub const PILL_GAP: i32 = 3;
+
 /// The width of `keys` as pills: one pill per space-separated key.
 pub fn pills_w(t: &Theme, keys: &str) -> i32 {
     let mut w = 0;
     for k in keys.split(' ').filter(|k| !k.is_empty()) {
         if w > 0 {
-            w += 3;
+            w += PILL_GAP;
         }
         w += pill_w(t, k);
     }
@@ -1235,9 +1441,9 @@ pub fn pills(c: &mut Canvas, t: &Theme, x: i32, y: i32, keys: &str, style: Pill)
             k,
             ink,
         );
-        x = pill.right() + 3;
+        x = pill.right() + PILL_GAP;
     }
-    x - 3
+    x - PILL_GAP
 }
 
 /// A line of a Keys screen: the keys in pills, what they do, and a value on
@@ -1318,8 +1524,8 @@ fn row_body(c: &mut Canvas, t: &Theme, r: Rect, row: &Row, selected: bool, dim: 
         Trailing::Toggle(on) => {
             right = toggle(c, t, right, r, on) - 8;
         }
-        Trailing::Alert(v) => {
-            right = text_right(c, t.f.small_bold, right, r, v, t.c.warning) - 8;
+        Trailing::Armed => {
+            right = text_right(c, t.f.small_bold, right, r, PRESS_AGAIN, t.c.warning) - 8;
         }
         Trailing::Choice(v) => {
             let arrow = if selected { t.c.accent } else { muted };
@@ -1501,6 +1707,32 @@ pub fn scrollbar(c: &mut Canvas, t: &Theme, r: Rect, first: usize, visible: usiz
     c.fill(Rect::new(track.x, y, 2, h), t.c.muted);
 }
 
+/// A level across `r`: a faint track in `ink`, a tick in `ink` at stop
+/// `tick`, and the knob in the accent at stop `at` of `stops`, all on the
+/// line through `r`'s middle.
+pub fn slider(
+    c: &mut Canvas,
+    t: &Theme,
+    r: Rect,
+    at: usize,
+    stops: usize,
+    tick: Option<usize>,
+    ink: Color,
+) {
+    let last = stops.saturating_sub(1).max(1) as i32;
+    let x_of = |i: usize| r.x + r.w * i as i32 / last;
+    let th = t.m.slider_track_h;
+    let y = r.y + r.h / 2;
+    c.fill_alpha(Rect::new(r.x, y, r.w, th), ink, theme::SLIDER_TRACK);
+    // The tick and the knob are centred on the track.
+    if let Some(i) = tick {
+        let h = t.m.slider_tick_h;
+        c.fill(Rect::new(x_of(i), y + th / 2 - h / 2, 1, h), ink);
+    }
+    let cy = y as f32 + th as f32 / 2.0;
+    c.circle(x_of(at) as f32, cy, t.m.knob_r as f32, t.c.accent);
+}
+
 /// The selected tile of a grid: a ring in `accent` just outside it, two
 /// pixels thick, so the picture inside stays whole.
 pub fn tile_focus(c: &mut Canvas, t: &Theme, r: Rect) {
@@ -1532,7 +1764,14 @@ pub fn text_field(
     let inner = Rect::new(r.x + 8, r.y, r.w - 16, r.h);
     let f = t.f.body;
     let end = if text.is_empty() {
-        text_in(c, f, inner, placeholder, t.c.muted);
+        // The caret stands before the placeholder, not on its first letter.
+        let lead = if cursor {
+            2 * t.m.caret_gap + t.m.caret_w + 1
+        } else {
+            0
+        };
+        let words = Rect::new(inner.x + lead, inner.y, inner.w - lead, inner.h);
+        text_in(c, f, words, placeholder, t.c.muted);
         inner.x
     } else if masked {
         // As many dots as fit: a long password doesn't run off the field.
@@ -1551,7 +1790,7 @@ pub fn text_field(
         text_in(c, f, inner, text, t.c.fg)
     };
     if cursor {
-        c.fill(Rect::new(end + 1, r.y + 5, 1, r.h - 10), t.c.accent);
+        caret(c, t, end + t.m.caret_gap, r.y + 5, r.h - 10, true);
     }
 }
 
@@ -1695,17 +1934,76 @@ pub fn toast(
     r
 }
 
-/// The shell's urgent word over any app, in its tone's colour. It takes the
-/// top bar's place, so the page under it neither moves nor hides.
-pub fn banner(c: &mut Canvas, t: &Theme, text: &str, tone: Tone) -> Rect {
+/// What the shell's strip says over an app, in the top bar's place.
+pub struct Strip<'a> {
+    /// The app it is about, or a symbol in the tone's colour, where the
+    /// bar's icon sits.
+    pub lead: &'a Visual<'a>,
+    /// The words, with `key` in a pill between `before` and `after`. No
+    /// pill when `key` is empty.
+    pub before: &'a str,
+    pub key: &'a str,
+    pub after: &'a str,
+    /// The line's colour.
+    pub tone: Tone,
+    /// How far the line has run, 0 to 1000. None draws no line.
+    pub line: Option<u16>,
+}
+
+/// How many pixels of the strip's line `line` fills.
+pub fn strip_line_w(t: &Theme, line: u16) -> i32 {
+    t.m.width * line.min(1000) as i32 / 1000
+}
+
+/// The shell's strip over any app: its lead and words where the bar's
+/// icon and title sit, so the bar seems to change its words, and a line
+/// along its foot for a hold or a countdown. It takes the top bar's place,
+/// so the page under it neither moves nor hides.
+pub fn strip(c: &mut Canvas, t: &Theme, s: &Strip) -> Rect {
     let r = Rect::new(0, 0, t.m.width, t.m.bar_h);
-    c.fill(r, t.c.tone(tone));
-    let s = IconSize::Tiny as i32;
-    let w = (s + 5 + t.f.small_bold.measure(text)).min(r.w - 2 * t.m.pad);
-    let x = (r.w - w) / 2;
-    icon::draw(c, tone.icon(), IconSize::Tiny, x, (r.h - 1 - s) / 2, t.c.bg);
-    let tr = Rect::new(x + s + 5, 0, w - s - 5, r.h - 1);
-    text_in(c, t.f.small_bold, tr, text, t.c.bg);
+    c.fill(r, t.c.surface);
+    let foot = r.bottom() - t.m.strip_line;
+    let inner = Rect::new(t.m.pad, 0, r.w - 2 * t.m.pad, foot);
+    let side = (t.m.slot_w - t.m.slot_icon) / 2;
+    let slot = Rect::new(
+        t.m.pad - side,
+        (inner.h - t.m.slot_h) / 2,
+        t.m.slot_w,
+        t.m.slot_h,
+    );
+    slot_visual(c, t, slot, s.lead);
+    // Where an app's bar starts its title.
+    let mut x = t.m.pad + t.m.slot_icon + t.m.slot_gap + side + t.m.slot_gap;
+    let right = inner.right();
+    let words = |c: &mut Canvas, x: i32, text: &str| -> i32 {
+        if text.is_empty() || x >= right {
+            return x;
+        }
+        let w = t.f.small_bold.measure(text).min(right - x);
+        text_in(c, t.f.small_bold, Rect::new(x, 0, w, inner.h), text, t.c.fg)
+    };
+    x = words(c, x, s.before);
+    if !s.key.is_empty() {
+        let px = x + t.m.strip_gap;
+        if px + pills_w(t, s.key) <= right {
+            // On the words' baseline, as `pills` centres its key's capitals.
+            let cap = t.f.small_bold.cap();
+            let face = t.m.pill_h - t.m.chip_lift - 1;
+            let y = (inner.h + cap) / 2 - (face + cap) / 2;
+            x = pills(c, t, px, y, s.key, Pill::Normal);
+        }
+    }
+    if !s.after.is_empty() {
+        let lead = s.before.is_empty() && s.key.is_empty();
+        words(c, if lead { x } else { x + t.m.strip_gap }, s.after);
+    }
+    if let Some(line) = s.line {
+        c.fill(Rect::new(0, foot, r.w, t.m.strip_line), t.c.border);
+        let w = strip_line_w(t, line);
+        if w > 0 {
+            c.fill(Rect::new(0, foot, w, t.m.strip_line), t.c.tone(s.tone));
+        }
+    }
     r
 }
 
@@ -1752,6 +2050,87 @@ pub fn tag(c: &mut Canvas, t: &Theme, right: i32, r: Rect, word: &str, tone: Ton
     tr.x
 }
 
+/// What a [`header`] shows.
+pub struct Header<'a> {
+    /// A badge on the left, the title and the meta line beside it.
+    pub picture: Option<&'a Visual<'a>>,
+    pub title: &'a str,
+    /// A line under the title in Caption, or empty.
+    pub meta: &'a str,
+    /// A word in a tone at the right of the title's line.
+    pub tag: Option<(&'a str, Tone)>,
+    /// Keys at the right of the title's line, right of any tag.
+    pub keys: &'a [Hint<'a>],
+    /// Words in tones in a row under it, as many as fit.
+    pub tags: &'a [(&'a str, Tone)],
+}
+
+/// The picture or the title's lines, without the tags.
+fn header_block(t: &Theme, h: &Header) -> i32 {
+    match (h.picture, h.meta.is_empty()) {
+        (Some(_), _) => t.m.badge,
+        (None, true) => t.f.body_bold.line,
+        (None, false) => t.f.body_bold.line + t.f.small.line,
+    }
+}
+
+/// How tall [`header`] draws `h`.
+pub fn header_h(t: &Theme, h: &Header) -> i32 {
+    let block = header_block(t, h);
+    if h.tags.is_empty() {
+        block
+    } else {
+        block + t.m.block_gap + t.m.pill_h
+    }
+}
+
+/// A page's header from the top of `r`, [`header_h`] tall: the title in
+/// bold, a picture and a meta line if given, a tag or keys on the title's
+/// right, and tags under it. Returns where the keys start.
+pub fn header(c: &mut Canvas, t: &Theme, r: Rect, h: &Header) -> i32 {
+    let f = t.f.body_bold;
+    let top = r.y;
+    let block = header_block(t, h);
+    let tx = match h.picture {
+        Some(v) => {
+            let b = t.m.badge;
+            badge(c, t, Rect::new(r.x, top, b, b), v, false);
+            r.x + b + t.m.header_gap
+        }
+        None => r.x,
+    };
+    let keys_x = r.right() - key_row_w(t, h.keys);
+    let mut right = r.right();
+    if !h.keys.is_empty() {
+        key_row(c, t, keys_x, top, h.keys);
+        right = keys_x - t.m.header_end;
+    }
+    // The title's caps, a little under the top: level with a badge's face.
+    let caps = Rect::new(r.x, top + t.m.header_top, r.w, f.cap());
+    if let Some((word, tone)) = h.tag {
+        right = tag(c, t, right, caps, word, tone) - t.m.header_end;
+    }
+    f.draw_elided(c, tx, caps.bottom(), h.title, right - tx, t.c.fg);
+    if !h.meta.is_empty() {
+        let line = t.f.small.line;
+        let mr = Rect::new(tx, top + block - line, r.right() - tx, line);
+        text_in(c, t.f.small, mr, h.meta, t.c.muted);
+    }
+    if !h.tags.is_empty() {
+        let row = Rect::new(r.x, top + block + t.m.block_gap, r.w, t.m.pill_h);
+        let mut x = r.x;
+        for &(word, tone) in h.tags {
+            let w = tag_w(t, word);
+            if x + w > r.right() {
+                break;
+            }
+            tag(c, t, x + w, row, word, tone);
+            x += w + t.m.tag_gap;
+        }
+    }
+    keys_x
+}
+
 /// What a [`message`] shows.
 pub struct Message<'a> {
     pub icon: &'a str,
@@ -1764,8 +2143,9 @@ pub struct Message<'a> {
 }
 
 /// A message that fills `area`: a large icon, a line, a note, and the keys
-/// that act on it. Empty lists and errors use it.
-pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) {
+/// that act on it. Empty lists and errors use it. Returns where the keys'
+/// row starts, if there are keys.
+pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) -> Option<(i32, i32)> {
     let (icon_name, text, note, keys) = (m.icon, m.text, m.note, m.keys);
     let ink = m.tone.map_or(t.c.muted, |k| t.c.tone(k));
     // A note breaks at each `\n`, and wraps where a line is too long.
@@ -1794,10 +2174,13 @@ pub fn message(c: &mut Canvas, t: &Theme, area: Rect, m: &Message) {
         text_centre(c, t.f.small, lr, line, t.c.muted);
         y += lh;
     }
-    if !keys.is_empty() {
-        let w = key_row_w(t, keys);
-        key_row(c, t, area.x + (area.w - w) / 2, y + 8, keys);
+    if keys.is_empty() {
+        return None;
     }
+    let w = key_row_w(t, keys);
+    let at = (area.x + (area.w - w) / 2, y + 8);
+    key_row(c, t, at.0, at.1, keys);
+    Some(at)
 }
 
 /// A labelled bar 4 px high: what, how far, the bar. With no value a
@@ -1818,7 +2201,7 @@ pub fn progress(c: &mut Canvas, t: &Theme, r: Rect, label: &str, value: Option<u
         label,
         t.c.fg,
     );
-    let bar = Rect::new(r.x, line.bottom() + 3, r.w, t.m.progress_h);
+    let bar = Rect::new(r.x, line.bottom() + 3, r.w, t.m.progress_bar_h);
     progress_bar(c, t, bar, value, phase, t.c.accent);
 }
 
@@ -1853,7 +2236,7 @@ pub fn splash(c: &mut Canvas, t: &Theme, phase: Option<u8>) -> Rect {
     let s = IconSize::Splash as i32;
     let (w, h) = (c.width(), c.height());
     let (top, bottom) = icon::icon(LOGO, IconSize::Splash).map_or((0, s), |m| m.ink_rows());
-    let group = bottom - top + t.m.splash_gap + t.m.progress_h;
+    let group = bottom - top + t.m.splash_gap + t.m.progress_bar_h;
     let y = (h - group) / 2 - top;
     let all = c.bounds();
     c.fill(all, t.c.bg);
@@ -1863,7 +2246,7 @@ pub fn splash(c: &mut Canvas, t: &Theme, phase: Option<u8>) -> Rect {
         (w - bw) / 2,
         y + bottom + t.m.splash_gap,
         bw,
-        t.m.progress_h,
+        t.m.progress_bar_h,
     );
     splash_bar(c, t, bar, phase);
     bar
@@ -1966,7 +2349,8 @@ pub fn note_row(c: &mut Canvas, t: &Theme, r: Rect, row: &Row, note: &str, selec
 fn trailing_w(t: &Theme, tr: &Trailing) -> i32 {
     match tr {
         Trailing::None => 0,
-        Trailing::Value(v) | Trailing::Alert(v) => t.f.small.measure(v) + 8,
+        Trailing::Value(v) => t.f.small.measure(v) + 8,
+        Trailing::Armed => t.f.small_bold.measure(PRESS_AGAIN) + 8,
         Trailing::ValueChevron(v) => t.f.small.measure(v) + 8 + 17,
         Trailing::Chevron => 17,
         Trailing::Toggle(_) => 30,
@@ -2004,8 +2388,10 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
     let b = body(t);
     let g = t.m.lock_gap;
     let clock = t.f.clock;
-    // With the field open the time moves up to make room.
-    let top = b.y + if l.field.is_some() { 4 } else { 12 };
+    // With the field open the time moves up to make room. A taller
+    // screen's spare rows go half above the time.
+    let spare = (b.h - theme::PAGE_MIN_H).max(0) / 2;
+    let top = b.y + spare + if l.field.is_some() { 4 } else { 12 };
     let y = top + clock.cap();
     let w = clock.measure(l.clock);
     clock.draw(c, (t.m.width - w) / 2, y, l.clock, t.c.fg);
@@ -2102,6 +2488,67 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_bar_s_esc_is_where_it_is_drawn() {
+        for t in [Theme::new(theme::MINT), Theme::sized(theme::MINT, 480, 270)] {
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            let esc = Hint {
+                key: "Esc",
+                label: "cancel",
+            };
+            let mut drawn = Rect::default();
+            find_bar(&mut c, &t, "re", &[esc], &mut |r, _| drawn = r);
+            let spot = search_bar_esc(&t);
+            assert_eq!((spot.x, spot.right()), (drawn.x, drawn.right()));
+            assert!(spot.y <= drawn.y && spot.bottom() >= drawn.bottom());
+        }
+    }
+
+    #[test]
+    fn the_caret_stands_clear_of_a_placeholder() {
+        let t = Theme::new(theme::MINT);
+        let mut c = Canvas::new(t.m.width, t.m.height);
+        let r = Rect::new(10, 10, 200, 24);
+        c.fill(c.bounds(), t.c.bg);
+        text_field(&mut c, &t, r, "", false, true, "Your password");
+        // The first column holding the placeholder's ink.
+        let ink = (r.x + 3..r.right() - 3)
+            .find(|&x| {
+                (r.y + 2..r.bottom() - 2).any(|y| ![t.c.bg, t.c.accent].contains(&c.get(x, y)))
+            })
+            .unwrap();
+        let caret_end = r.x + 8 + t.m.caret_gap + t.m.caret_w;
+        assert!(
+            ink > caret_end,
+            "ink at {ink}, the caret ends at {caret_end}"
+        );
+    }
+
+    #[test]
+    fn the_find_bar_s_caret_keeps_the_text_s_height_in_a_taller_bar() {
+        let tallest = |t: &Theme| {
+            let mut c = Canvas::new(t.m.width, t.m.height);
+            find_bar(&mut c, t, "a", &[], &mut |_, _| {});
+            let r = hint_rect(t);
+            let mut best = 0;
+            for x in 4..r.w - 4 {
+                let mut run = 0;
+                for y in r.y + 3..r.bottom() - 3 {
+                    run = if c.get(x, y) == t.c.accent {
+                        run + 1
+                    } else {
+                        0
+                    };
+                    best = best.max(run);
+                }
+            }
+            best
+        };
+        let panel = tallest(&Theme::new(theme::MINT));
+        assert_eq!(tallest(&Theme::sized(theme::MINT, 320, 240)), panel);
+    }
+
     use crate::color::contrast;
     use crate::theme::PALETTES;
 
@@ -2166,6 +2613,65 @@ mod tests {
         };
         status_bar(&mut c, t, &s);
         c
+    }
+
+    #[test]
+    fn the_bars_spots_are_where_it_draws_them() {
+        let t = Theme::new(PALETTES[0]);
+        let dock = [
+            Visual::System { icon: "settings" },
+            Visual::System { icon: "folder" },
+        ];
+        let s = Status {
+            dock: &dock,
+            front: Some(0),
+            icon: "",
+            title: "",
+            context: "",
+            tabs: &[],
+            front_tab: 0,
+            item: None,
+            clock: "12:00",
+            battery: None,
+            net: Net::None,
+            bluetooth: false,
+            notices: 3,
+        };
+        let spots = status_spots(&t, &s);
+        let kinds: Vec<BarSpot> = spots.iter().map(|s| s.1).collect();
+        assert_eq!(
+            kinds,
+            [
+                BarSpot::Notices,
+                BarSpot::Slot(0),
+                BarSpot::Slot(1),
+                BarSpot::Slot(2)
+            ]
+        );
+        let mut c = Canvas::new(t.m.width, t.m.bar_h);
+        status_bar(&mut c, &t, &s);
+        for (r, what) in &spots {
+            assert_eq!((r.y, r.h), (0, t.m.bar_h), "{what:?}");
+            let inked = (r.x..r.right()).any(|x| (0..r.h).any(|y| c.get(x, y) != t.c.bg));
+            assert!(inked, "{what:?} at {r:?} covers what it names");
+        }
+        // Left to right, apart.
+        let slots: Vec<Rect> = spots.iter().skip(1).map(|s| s.0).collect();
+        assert!(slots.windows(2).all(|w| w[0].right() <= w[1].x));
+    }
+
+    #[test]
+    fn the_cursor_image_is_clipped_and_masked() {
+        let screen = Rect::new(0, 0, 320, 170);
+        let (r, px, mask) = cursor_image(10, 20, screen).unwrap();
+        assert_eq!(r, cursor_rect(10, 20));
+        assert_eq!((px.len(), mask.len()), ((r.w * r.h) as usize, px.len()));
+        assert_eq!((mask[0], px[0]), (1, theme::CURSOR_EDGE), "the tip");
+        assert_eq!(mask[1], 0, "beside the tip is see-through");
+        assert!(r.w * r.h <= crate::fb::CURSOR_MAX_PX as i32);
+        let (r, ..) = cursor_image(318, 165, screen).unwrap();
+        assert_eq!((r.right(), r.bottom()), (320, 170), "cut at the edges");
+        assert!(cursor_image(400, 20, screen).is_none());
     }
 
     #[test]

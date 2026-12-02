@@ -30,6 +30,7 @@ use std::fmt;
 pub const MAX_MESSAGE: usize = 1 << 20;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     Io(std::io::Error),
     /// The peer broke the protocol, or a message we built is not valid.

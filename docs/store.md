@@ -27,150 +27,100 @@ launcher-v0.6.111 pins) and measured on the device (`hardware-facts.md`):
 ## How ours works
 
 ```text
-M5's registry.json ──CI, daily──> catalog + catalog.sig, about, icons
-                                     (our Pages, next to the apt repo)
 Store app ──> gh0st-helper store-install ──> /run/gh0st-store/job ──> gh0st-store.service
-gh0st store job: refresh ──> checks the signature with sqv ──> /var/lib/gh0st/store
+gh0st store job: refresh ──> M5's registry.json ──> catalog, about, icons in /var/lib/gh0st/store
                  install ──> deb from M5's release ──> SHA-256 ──> apt-get install ./x.deb
 Store app: reads those files and watches them with inotify
 ```
 
-- **The catalog is ours, signed.** CI reads M5's registry and writes a small
-  line format, signed with the apt repo's key. The device checks it with
-  `sqv`, apt's own verifier, against `gh0st-archive-keyring.pgp`. A catalog
-  older than the one on the device, or past its `expires` date, is refused.
-- **Debs come from M5's GitHub release**, or their mirror in China. The
-  catalog pins each by SHA-256 and size, so the mirror doesn't matter.
-- **The device downloads little.** A refresh fetches the catalog, 76 KB
-  (23 KB compressed). The descriptions (266 KB) and the 48 px icon pack
-  (551 KB) come only when their hash changes. Screenshots come one at a
-  time, when the user opens them, checked by SHA-256 and kept in a 4 MB
-  cache.
+- **The engine reads M5's catalog itself.** It fetches M5's
+  `registry.json` over HTTPS and turns it into a small line format: the
+  catalog, the descriptions and a pack of 48 px icons. No server of ours
+  sits between the device and M5.
+- **Debs come from M5's GitHub release**, or their mirror in China. Each
+  must match the size and SHA-256 M5's registry gives for it, so the
+  mirror doesn't matter.
+- **The device downloads little.** A refresh fetches the registry, about
+  1.2 MB (less compressed). Icons download once each, about 45 KB, and
+  are kept at 48 px; an icon downloads again only when its URL or the
+  app's version changes.
+  Screenshots come one at a time, when the user opens them, and are kept
+  in a 4 MB cache.
 - **No network at open.** The Store shows the list it has. It refreshes
   when the user asks, and with the daily update check when that is on.
   Every engine run then posts one notice, "3 app updates" with the first
   two names, that opens the Store, or removes it when none are left. The
   same news keeps its time, so a dismissed notice stays dismissed.
 - **apt installs.** `apt-get install ./app.deb` resolves dependencies from
-  our sources, with the app's extras. A deb is deleted once installed.
+  our sources. A deb is deleted once installed.
 
-### Extras
+### Every app M5 lists
 
-Apps are written on stock Raspberry Pi OS, where most tools and Python
-modules are already there, so many use some without asking for them:
-`amixer`, `zstd`, `gpg`, `numpy`, `picamera2`. Here they would fail at the
-first call. The catalog names, for each app, the packages to install with
-it: its extras.
+The Store lists every app in M5's catalog. The engine leaves out only an
+entry it can't read: see Left out, below. It does not judge what an app
+does.
 
-- **CI finds them.** The scan that reads code for the `root` mark also
-  notes each tool a shell runs (at the start of a command, after a pipe,
-  in `$(...)`) and each Python import or command, in the app's own code
-  and maintainer scripts. A tool or module counts only when it is in the
-  mirror's `TOOLS` or `MODULES`, which name its Debian package: a deb's
-  text never names a package to install. Libraries the app carries don't
-  count, nor do modules it ships: a folder with a `.dist-info` beside it,
-  or `vendor/`, `site-packages/` and the like.
-- **apt decides.** In the install check's private root, each candidate the
-  app's own dependencies don't bring must install with the app, and add at
-  most `EXTRA_CAP` (10 MB). `BIG_OK` lets numpy and the camera modules past
-  it. Then all of them together, or none. `EXTRAS_FIX` holds what a person
-  reviewed, by app: one to add, one to drop. `extras.tsv` lists each
-  candidate, what came of it, and the file and line that use it.
-- **The engine installs them best effort.** They go in the app's own apt
-  run. When they would stop it, the app installs without them. apt marks
-  the ones that run put in as automatic, so once no app needs them they
-  show in Updates' Remove unused (docs/updates.md); a package that was
-  already there stays as it was. An installed app's extras are never
-  unused.
-  An installed app whose line gains extras gets them with the next
-  updates the user starts, never from the daily refresh.
-- **The app's page says so:** "Also installs zstd, which it uses", for
-  the ones the device lacks.
+- **An app whose dependencies can't be met is listed.** Its install fails
+  before anything changes, and the Store says it needs a package Gh0st OS
+  lacks. apt's own words are in the engine's `state` (`detail`).
+- **A name is only a name.** An app named like a Debian package, such as
+  `loki`, is listed as a plain app. Before an install or Update all, the
+  Store asks `apt-cache madison` about the names. If a system source has
+  one, it asks "Replace Loki?" first: the install replaces the system
+  package, and a system update may put it back over the app. A Debian
+  package installed under an app's name shows in the Store as that app,
+  Installed.
+- **An app may use tools it doesn't ask for.** Apps are written on stock
+  Raspberry Pi OS, which has more installed. The image ships the small
+  ones apps reach for (`gpg`, `alsa-utils`, `zstd`, `xz-utils`, `bzip2`;
+  docs/image-build.md). Anything else the user installs from a terminal.
 
-The image ships the small ones every app may reach for (`gpg`,
-`alsa-utils`, `zstd`, `xz-utils`, `bzip2`; docs/image-build.md), so
-extras are mostly Python modules.
+### What is checked, and what isn't
 
-### What the signature does not do
+The registry comes over HTTPS from `raw.githubusercontent.com`, and
+redirects to plain HTTP are refused. Nothing signs it: HTTPS is what
+keeps it unchanged on the way. Each deb must match M5's SHA-256 and size,
+and its control file must name the package and version the catalog
+lists. Screenshots carry no hash: one must be a 320x170 PNG under 2 MB.
+Nothing vets an app. M5 merges version updates without review, and a
+package's maintainer scripts run as root at install. Every app then runs
+in its own sandbox (`isolation.md`).
 
-It proves the catalog is what M5 published, unchanged on the way. It does
-not vet an app. M5 merges version updates without review, and a package's
-maintainer scripts run as root. CI flags what it can see, and the detail
-page says it:
+The flags are M5's own permission words, as its registry gives them:
+`service` (its `background_service`), `network`, `camera`, `microphone`,
+`hardware`, `display` and `imu`. The app's page shows them.
 
-| Flag | Seen how | Shown as |
-|---|---|---|
-| `scripts` | the deb has `preinst`, `postinst`, `prerm` or `postrm` | Setup runs as root |
-| `paths` | a file where root reads, loads or runs it: `/etc` past the app's own config (`/etc/<pkg>/`, `/etc/<pkg>.conf`, `/etc/default/<pkg>`, unless the name is a system one such as `sudoers.d`), udev rules, sysctl, modprobe, binfmt, polkit, PAM, NSS, D-Bus system services, kernel modules, firmware, apt methods, `/usr/local`, `sbin`, Python `.pth` files, NetworkManager, `/boot`, tmpfiles that reach past the app's own folders, or a setuid file | System files |
-| `service` | M5's `background_service`, or a systemd unit in the deb | Service |
-| `root` | a setuid file, or `sudo`, `pkexec` or `doas` as a command in a program or script: the app asks for root as it runs, so it runs outside its sandbox (`isolation.md`) | Runs as root, outside its sandbox |
-| `keys` | code that writes `LD_PRELOAD` into a drop-in for `APPLaunch.service`: an input method, whose bridge reads the keys of apps the user allows (`isolation.md`) | Reads the keys of apps you allow |
-| `network`, `camera`, `microphone`, `hardware`, `display`, `imu` | M5's permissions | Uses network, camera |
+## Reading M5's registry
 
-dpkg never lets a package overwrite another's files, so a file elsewhere
-is only data. A deb checked under an older rule is checked again. Installing an app with any of the first four asks first, and
-names them.
-An update doesn't ask, but for root: an app marked `root` asks once more,
-"RaspyJack needs root": allow it without the password, as on stock
-firmware, or have its sudo ask each time. The Store asks at install, and at
-the update that first marks an app; it remembers each app it asked
-(`gh0st.store.root_asked`). Allowed, it runs `gh0st-helper root-grant`
-once the install ends well. Removing an app drops its grant
-(`isolation.md`, Root apps).
-CI leaves out an app whose dependencies our sources don't have, or whose
-name clashes with Debian's. A dry run of CI listed 168 of 179: ten
-need Pi camera tools or M5's launcher, and `loki` is a Debian package's
-name. About 80 of the 168 ask before install.
+`gh0st_core::registry` reads it. M5's registry is untrusted input:
 
-## The mirror in CI
-
-`os/store/mirror.py` runs in the build container (`os/build.sh store`),
-after the apt publish in `.github/workflows/apt.yml`. Pages deploys one
-artifact, so every run of that workflow carries both. It treats M5's
-registry as untrusted:
-
-- **Sources.** The registry from `raw.githubusercontent.com`, over HTTPS
-  (M5's own URL redirects to plain HTTP). Their China copy gives `cn-url`,
-  taken only when its SHA-256 matches. Every URL must be HTTPS on a known
-  host: M5's GitHub release for debs, their OSS bucket in China,
-  `raw.githubusercontent.com/CardputerZero/` for art. Redirects to HTTP are
-  refused.
-- **Debs.** Each new deb downloads once, is checked against the registry's
-  size and SHA-256, and only then does `dpkg-deb` list it. Code is read
-  from the stream for the `root` mark, never written to disk. The facts
-  carry over in `checked.tsv`, by SHA-256. Package, version and
-  architecture come from the deb's control file.
-- **Left out**, with the reason in `dropped.tsv`: a package named like one
-  of Debian's (unless `PINNED`) or ours, one whose `Provides`, `Replaces`, `Conflicts` or
-  `Breaks` names one, one with a `Depends` group nothing in trixie or
-  our repo offers, and one apt wouldn't install.
-- **Install check.** apt runs in a private root set up as a stable device
-  sees it: `debian.sources`, our stable suite, our pins and deny pins, and
-  the release image's packages installed (`packages.lock`). Each app's
-  control fields go into an empty deb, and `apt-get -s install` must
-  succeed. Versions and every dependency's dependencies count. The reason
-  apt gives goes to `dropped.tsv`.
+- **Sources.** The registry from `raw.githubusercontent.com` (M5's own URL
+  redirects to plain HTTP), `schema_version` 2 only. Their China copy
+  gives each deb's URL there, taken only when its SHA-256 matches; it is
+  fetched unless the mirror is GitHub, and a failure only leaves those URLs
+  out. Every URL must be HTTPS on a known host: M5's GitHub release for
+  debs, their OSS bucket in China, `raw.githubusercontent.com/CardputerZero/`
+  for art.
+- **Left out**, each logged with its reason: an entry without a valid
+  package name, SHA-256, size or deb URL, a package listed twice (both
+  entries), one that isn't a deb, one whose deb's file name says an
+  architecture other than `arm64` or `all`, and one whose version isn't
+  one. A deb whose own package or version differs from the registry's is
+  listed, and the install refuses it.
 - **Text.** Control characters go, fields are capped, markdown becomes
   plain paragraphs. A field in Chinese or Japanese is taken from M5's `en`
   locale when there is one.
-- **Art.** Icons are decoded under a pixel cap and saved again at 48 px.
-  Screenshots are pinned only if they are 320x170 PNGs under 2 MB. Both are
-  fetched again only when their ETag changes (`sources.tsv`).
-- **Unchanged means unchanged.** When the apps are the same and the
-  catalog has more than 20 days left, the old catalog and signature are
-  served again, byte for byte. `about` and `icons` are served as
-  `about-<sha256>` and `icons-<sha256>`, and the previous pair stays a day,
-  so a cached catalog never names a missing file.
-- **A bad run changes nothing.** On any error, or when the list shrinks
-  below half, the live store site carries over as it was, all of it. The
-  step fails only when it can't fetch that either.
-- **Signed** with the apt key, as `publish.sh` signs, then checked with
-  `sqv` against `os/repo/gh0st-archive-keyring.pgp` before it is kept.
+- **The JSON reader** (`gh0st_core::json`) caps the input at 16 MB and the
+  nesting at 32, and never indexes past the end. A mutation test feeds it
+  broken registries.
+- **A bad run changes nothing.** A registry that doesn't parse, lists no
+  apps, or lists fewer than half the apps of the catalog on the device
+  leaves the old catalog, about and icons as they are.
 
-`os/store/test_mirror.py` turns a fixture registry into `testdata/`, and
-`gh0st_core::store`'s tests parse the same files. A dry run with a
-throwaway key: `STORE_KEYRING=/out/key.pgp REPO_KEY=... STORE_ONLY=acidzero
-os/build.sh store`.
+`os/store/mirror.py` turns the same registry into a signed catalog on our
+Pages for engines that read that, by the same rules, plus the debs' own
+facts. `gh0st_core::registry`'s tests read its fixture registry and check
+the result against `testdata/`.
 
 ## Files
 
@@ -178,9 +128,10 @@ All in `/var/lib/gh0st/store`, written only by the engine, as root:
 
 | File | What |
 |---|---|
-| `catalog` | the apps; checked against `catalog.sig` before it lands |
+| `catalog` | the apps |
 | `about` | each app's description and screenshots |
 | `icons` | the icon pack |
+| `icon-cache/` | each app's icon at 48 px, `<package>.<key>.png`, the key from its URL and version; empty when it wasn't a usable PNG |
 | `state` | the last run: `refreshed`, `ended`, `op`, `outcome`, `packages`, `failed`, `detail` |
 
 `/run/gh0st-store` holds `progress` (the update engine's format) and `job`,
@@ -197,23 +148,28 @@ date 1763870000
 expires 1766462000
 about <sha256> <bytes>
 icons <sha256> <bytes>
-app	<package>	<version>	<size>	<sha256>	<category>	<flags>	<title>	<summary>	<author>	<licence>	<url>	<cn-url>	<share>	<desktop>	[<extras>]
-app-pin	<the same fields>
+app	<package>	<version>	<size>	<sha256>	<category>	<flags>	<title>	<summary>	<author>	<licence>	<url>	<cn-url>	<share>	<desktop>
 ```
 
-`app-pin` is an app named like a Debian package, listed by name in the
-mirror's `PINNED`. Each is a different program from Debian's. An engine
-that doesn't know the line kind skips it, so it never offers one it can't
-pin.
+`date` is when the engine built it. Past `expires`, 30 days later, the
+engine won't install from it; the Store still lists and removes apps.
+`about` and `icons` give the SHA-256 and size of the files beside it. The
+engine writes the catalog, parses it back and only then moves it in.
 
-`app` fields are tab-separated. `flags` is a comma list from the table
-above, or `-`. `desktop` is the stem of the `.desktop` file the deb
-installs, so Enter can open the app. `extras` is a comma list of
-packages, there only when the app has some; an engine before them reads
-the first fields and stops. `gh0st_core::store` reads and writes it.
+`app` fields are tab-separated, always all 14: released engines need at
+least 13. `flags` is a comma list of M5's words, or `-`; a word this
+build doesn't know is skipped. `desktop` is the stem of the `.desktop`
+file the deb installs. M5's registry doesn't name it, so it is empty, and
+the stem comes from dpkg's file list (`/var/lib/dpkg/info/<package>.list`,
+`gh0st_core::store::desktop_of`) once the app is installed: Enter opens
+it, and a removal reads it first to take the app off the unsandboxed
+list. An `app-pin` line reads as `app`, and fields past `desktop` are
+ignored. `gh0st_core::store` reads and writes it.
 
 `about` has one app a line: the package, its description with `\n` for a
 paragraph, then `<sha256> <url>` for each screenshot, all tab-separated.
+`-` in place of the hash means none to check, as with every screenshot
+M5 lists.
 
 `icons` is `gh0st-icons 1`, then `<package> <offset> <length>` lines, a
 blank line, and the PNGs back to back.
@@ -226,24 +182,28 @@ is held, the run ends as `locked`. The app never runs it itself.
 
 | Helper verb | Password | Does |
 |---|---|---|
-| `store-refresh` | no | fetches and checks the catalog |
+| `store-refresh` | no | builds the catalog from M5's registry |
 | `store-install [--mirror auto\|github\|china] PKG[=VER]...` | yes | installs or updates; with VER, only that version |
 | `store-remove PKG` | yes | removes, refusing if apt would remove anything else |
 | `store-upgrade [--mirror ...]` | yes | updates every app with a newer version |
 
-The helper checks each name against Debian's grammar and the verified
+The helper checks each name against Debian's grammar and the engine's
 catalog, refuses while an engine runs, writes `job` and starts the unit.
 The engine reads `job` once and deletes it. The password has the helper's
 5-minute grace, so a run of installs asks once. Debian version order
 (`gh0st_core::debver`) decides what is an update.
 
-- **Refresh.** curl fetches `catalog` and `catalog.sig` (HTTPS only,
-  compressed), `sqv` checks them, then `about-<sha256>` and `icons-<sha256>`
-  come down only when the files on disk don't match. Everything lands in a
-  temporary folder first and the catalog moves in last, so a failure leaves
-  the old set whole. A catalog no newer than the one on disk changes
-  nothing. A signature dated past the clock reads as `clock`, not as a bad
-  signature. The site is the apt source's URI with `/store` for `/apt`.
+- **Refresh.** curl fetches M5's registry (HTTPS only, compressed), and
+  its China copy unless the job's mirror is GitHub (30 s at most, no
+  retry: it is optional). The engine builds the catalog, `about` and the
+  icon pack in a temporary folder. Icons the cache
+  lacks download in one `curl --parallel` run, at most 2 MB each, and are
+  shrunk to 48 px under a pixel cap (`gh0st_ui::image::shrink_png`). An
+  icon that fails is left out, never the refresh. The catalog moves in
+  last, so a failure leaves the old set whole. `about` and `icons` move
+  only when they changed. `GH0ST_STORE_REGISTRY` and
+  `GH0ST_STORE_CN_REGISTRY` point a test or host run at another URL or a
+  file.
 - **Install.** A catalog a day old is refreshed first, and an expired one
   is never used. Each app is its own apt transaction: the deb downloads to
   `/var/cache/gh0st/store/<sha256>.part` (root only, resumed after a
@@ -252,21 +212,14 @@ The engine reads `job` once and deletes it. The password has the helper's
   checks dependencies and space, and the real run follows. An app whose
   install would upgrade a Gh0st OS package waits: "Update Gh0st OS
   first", since Updates installs the system as a whole. Old lists are
-  fetched again when a dependency is missing. The app's extras go in the
-  same run (Extras, above). The deb is deleted after.
-- **Pins.** Before a pinned app downloads, the engine writes
-  `/etc/apt/preferences.d/gh0st-store.pref`: Debian's package of each
-  pinned app installed, and this one, at priority -1. The daily upgrade
-  then never swaps the app for Debian's package. Debian's package
-  already installed under that name is refused. The file is rewritten
-  after a remove and goes when no pinned app is left. A name it pins
-  stays while installed, though the catalog may drop it.
+  fetched again when a dependency is missing. The deb is deleted after.
 - **Remove.** Only an app the catalog lists, and only when apt's simulation
   removes nothing else.
 - `state` gains `ended`, so two runs that end alike still differ.
 
-Tests: `crates/gh0st/tests/store_sim.rs` runs the engine with a fake curl,
-sqv, dpkg-deb, apt-get and apt-mark. Real installs were checked as root in the build container:
+Tests: `crates/gh0st/tests/store_sim.rs` runs the engine with a fake curl
+that serves a folder for M5's servers, and a fake dpkg-deb, apt-get and
+apt-mark. Real installs were checked as root in the build container:
 acidzero with its dependencies on empty lists in 23 s, zero-weather from the
 China mirror, an unlisted app and a system package refused, a removal.
 
@@ -275,7 +228,7 @@ China mirror, an unlisted app and a system package refused, a removal.
 `crates/gh0st-store`, binary `gh0st-store`. `examples/mockups.rs` renders
 every screen into `mockups/store`.
 
-**Home.** Tiles, as home's grid: Updates with its count, Installed, All
+**Home.** Tiles, as home's grid: Updates with its count, My apps, All
 apps, then a tile per category with its own icon. The menu's "Categories
 as" turns them into a list with app counts (`gh0st.store.layout`). Enter
 opens one. Find (6 or s, as on the home screen) searches every app by name,
@@ -287,8 +240,7 @@ Installed, Update, a percent or Queued. Left and Right step to the next
 category.
 
 **An app's page.** The icon, name, author, version and size, a pill for
-Installed or Update, then pills for its flags: the risks in amber, what it
-uses in blue. Under the screen sit what it can do: Shots, the main action
+Installed or Update, then a blue pill for each of M5's permission words. Under the screen sit what it can do: Shots, the main action
 (Install, Update or Open, which Enter does too) and Delete, held. While it
 works the main chip shows the percent. One chip goes on 6, two on 5 and 7,
 three on 5, 6 and 7.
@@ -299,12 +251,17 @@ three on 5, 6 and 7.
 | Arrows | move | move; Left and Right, the category | scroll the description | the previous or next one |
 | 5, 6, 7 | Find; Update all | Find; Update all | Shots, the main action, Delete | |
 | s, u, r | find, update all, refresh | the same | | |
-| Esc | hold to exit | back home | back to the list | back to the page |
+| Esc | hold to close | back home | back to the list | back to the page |
+
+With a pointer, a press on a screenshot's left or right half shows the
+previous or next one.
 
 On an app's page the top bar names the app. The menu (8) has Find, Update
 all, Refresh, Download from (Auto, GitHub, China; `gh0st.store.mirror`) and
-Categories as. Help opens with an About section that says Gh0st doesn't
-review the apps. Auto picks China's mirror in a Chinese time zone, as M5's
+Categories as. Help opens with an About section that says the Store lists
+every app in M5's catalog, read straight from M5, that each download must
+match M5's SHA-256, that Gh0st doesn't review them, and that each runs in
+its own sandbox. Auto picks China's mirror in a Chinese time zone, as M5's
 Store does, with no network call.
 
 An install runs in a system unit, so it carries on when the user leaves the

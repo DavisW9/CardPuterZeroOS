@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "gh0st-app"
-version = "0.5.2"
+version = "1.0.0"
 dependencies = [
  "gh0st-core",
  "gh0st-dbus",
@@ -268,10 +268,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gh0st-app-c"
+version = "1.0.0"
+dependencies = [
+ "gh0st-app",
+ "libc",
+]
+
+[[package]]
 name = "gh0st-camera"
 version = "0.5.2"
 dependencies = [
  "gh0st-app",
+ "gh0st-core",
+ "gh0st-ui",
  "libc",
 ]
 
@@ -286,6 +296,17 @@ dependencies = [
 name = "gh0st-dbus"
 version = "0.5.2"
 dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "gh0st-desktop"
+version = "0.5.2"
+dependencies = [
+ "gh0st-app",
+ "gh0st-core",
+ "gh0st-ui",
+ "gh0st-wayland",
  "libc",
 ]
 
@@ -307,6 +328,7 @@ dependencies = [
  "gh0st-app",
  "gh0st-core",
  "gh0st-dbus",
+ "gh0st-ui",
  "libc",
 ]
 
@@ -337,6 +359,8 @@ name = "gh0st-media"
 version = "0.5.2"
 dependencies = [
  "gh0st-app",
+ "gh0st-core",
+ "gh0st-ui",
  "libc",
 ]
 
@@ -357,6 +381,7 @@ dependencies = [
  "gh0st-app",
  "gh0st-core",
  "gh0st-dbus",
+ "gh0st-ui",
 ]
 
 [[package]]
@@ -375,6 +400,7 @@ version = "0.5.2"
 dependencies = [
  "gh0st-app",
  "gh0st-core",
+ "gh0st-ui",
  "libc",
 ]
 
@@ -384,6 +410,7 @@ version = "0.5.2"
 dependencies = [
  "gh0st-app",
  "gh0st-core",
+ "gh0st-ui",
  "libc",
  "unicode-width",
  "vte",
@@ -395,6 +422,7 @@ version = "0.5.2"
 dependencies = [
  "gh0st-app",
  "gh0st-core",
+ "gh0st-ui",
  "libc",
  "unicode-width",
 ]
@@ -416,6 +444,14 @@ version = "0.5.2"
 dependencies = [
  "gh0st-app",
  "gh0st-core",
+ "gh0st-ui",
+ "libc",
+]
+
+[[package]]
+name = "gh0st-wayland"
+version = "0.5.2"
+dependencies = [
  "libc",
 ]
 

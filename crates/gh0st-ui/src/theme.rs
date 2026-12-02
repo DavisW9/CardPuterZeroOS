@@ -5,6 +5,7 @@ use crate::color::{Color, hex, mix};
 use crate::font::{self, Font};
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Palette {
     pub name: &'static str,
     pub bg: Color,
@@ -96,6 +97,7 @@ impl Palette {
 /// What a run of code or markup is, for its colour in an editor. Apps name
 /// a role, never a colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Syntax {
     #[default]
     Plain,
@@ -137,6 +139,7 @@ impl Syntax {
 /// What a toast, banner, tag or row icon says about itself. Apps name a tone,
 /// never a colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Tone {
     #[default]
     Info,
@@ -146,6 +149,26 @@ pub enum Tone {
 }
 
 impl Tone {
+    /// Its name on the shell link.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tone::Info => "info",
+            Tone::Ok => "ok",
+            Tone::Warning => "warning",
+            Tone::Critical => "critical",
+        }
+    }
+
+    /// The tone a name gives; Info for one it doesn't know.
+    pub fn from_name(name: &str) -> Tone {
+        match name {
+            "ok" => Tone::Ok,
+            "warning" => Tone::Warning,
+            "critical" => Tone::Critical,
+            _ => Tone::Info,
+        }
+    }
+
     /// The icon a toast or banner of this tone shows.
     pub fn icon(self) -> &'static str {
         match self {
@@ -157,10 +180,15 @@ impl Tone {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Metrics {
     pub width: i32,
     pub height: i32,
+    /// The number keys 4 to 8 sit right under the screen, each below its
+    /// chip at `softkey_x`. Elsewhere the chips are spread evenly and each
+    /// names its key.
+    pub keys_under: bool,
     pub bar_h: i32,
     pub hint_h: i32,
     /// Text inset inside the bars.
@@ -227,6 +255,24 @@ pub struct Metrics {
     /// Centres of the five bottom slots. The screen sits over the number keys
     /// 4 to 8, so each slot is above its key. Stock's guide gives these.
     pub softkey_x: [i32; 5],
+    /// A page's lines as `Ui` stacks them: a heading, body text, a note and
+    /// a labelled progress bar.
+    pub head_h: i32,
+    pub text_h: i32,
+    pub note_h: i32,
+    pub progress_h: i32,
+    /// Between two blocks of a page: a bar and what follows it, a header
+    /// and its tags.
+    pub block_gap: i32,
+    /// A row of steps, as `widgets::stepper` draws them.
+    pub stepper_h: i32,
+    /// A page's header (`widgets::header`): how far its title's caps sit
+    /// under its top, the space from its picture to its text and before a
+    /// tag or keys on its right, and between the tags under it.
+    pub header_top: i32,
+    pub header_gap: i32,
+    pub header_end: i32,
+    pub tag_gap: i32,
     /// An action chip, a pill over its key: its height, its corners, the
     /// space each side of its ink, and the room under it to the screen's
     /// edge.
@@ -242,6 +288,11 @@ pub struct Metrics {
     /// A key pill in the hint bar, a card or a message.
     pub pill_h: i32,
     pub toast_h: i32,
+    /// The shell's strip in the top bar's place: the line along its foot
+    /// that a hold fills or a countdown drains, and the space either side
+    /// of a key pill in its words.
+    pub strip_line: i32,
+    pub strip_gap: i32,
     /// A card's space from its edge to the ink, top and bottom, and between
     /// its blocks: title, text, field, keys.
     pub card_pad: i32,
@@ -252,6 +303,12 @@ pub struct Metrics {
     pub dialog_margin: i32,
     /// What a scrolled list gives up on its right for the scrollbar.
     pub scrollbar_w: i32,
+    /// The caret where text goes: its width, and its gap after typed text.
+    pub caret_w: i32,
+    pub caret_gap: i32,
+    /// The least room a find bar leaves its query: keys that would take
+    /// it stay off the bar.
+    pub find_query_w: i32,
     /// A form's text field, its label above, a line under it that says
     /// what is wrong, and the space between two fields.
     pub field_h: i32,
@@ -265,24 +322,112 @@ pub struct Metrics {
     /// A full-screen page's side rails, beside a 4:3 picture as tall as the
     /// screen. The menu chip of `Bars::full` stands in the right one.
     pub rail_w: i32,
+    /// The camera's rails: their controls start `rail_top` under the
+    /// margin, each an icon, a value `rail_icon_gap` under it and its keys
+    /// `rail_pills_gap` under that, `rail_gap` apart. Marks follow the last
+    /// control `rail_marks_gap` under it, an icon and a word
+    /// `rail_mark_gap` apart. The last shot sits `rail_shot_in` from the
+    /// rail's sides.
+    pub rail_top: i32,
+    pub rail_icon_gap: i32,
+    pub rail_pills_gap: i32,
+    pub rail_gap: i32,
+    pub rail_marks_gap: i32,
+    pub rail_mark_gap: i32,
+    pub rail_shot_in: i32,
+    /// The timer's count over the picture: its plate this far around the
+    /// widest number.
+    pub count_pad: i32,
+    /// The dot that says a video records, on its plate.
+    pub rec_dot_r: i32,
     /// Between the tiles of a grid of pictures (`gh0st_app::Tiles`).
     pub tile_gap: i32,
-    /// Words over a picture sit on a dark plate this far around them.
+    /// A tile of that grid, 4:3: three rows fill the panel's page. A
+    /// bigger screen shows more of them.
+    pub thumb_w: i32,
+    pub thumb_h: i32,
+    /// A tile's corner badge: an icon on a plate this far in from the
+    /// tile's bottom left, padded across and down.
+    pub thumb_badge_in: i32,
+    pub thumb_badge_px: i32,
+    pub thumb_badge_py: i32,
+    /// Words over a picture sit on a dark plate this far around them, as
+    /// tall as `plate_h`.
     pub plate_pad: i32,
+    pub plate_h: i32,
+    /// Between plates stacked down a picture: a picture's details. They
+    /// sit twice as far under where it is in its folder.
+    pub plate_gap: i32,
     /// Where a zoomed picture's view is: a map at most this big.
     pub map_w: i32,
     pub map_h: i32,
     /// A video's progress line over the buttons, and its room to them.
     pub track_h: i32,
     pub track_lift: i32,
-    /// A progress bar's height.
-    pub progress_h: i32,
+    /// On a page, the times sit this far under the line.
+    pub track_gap: i32,
+    /// A song's page: its title's row and the space under it, then its
+    /// artist's.
+    pub song_title_h: i32,
+    pub song_title_gap: i32,
+    pub song_artist_h: i32,
+    pub song_artist_gap: i32,
+    /// A slider's row, its track, the tick at its default and its knob.
+    pub slider_h: i32,
+    pub slider_track_h: i32,
+    pub slider_tick_h: i32,
+    pub knob_r: i32,
+    /// Between a slider's track and what sits either side of it.
+    pub slider_gap: i32,
+    /// A progress bar's own height, under its label.
+    pub progress_bar_h: i32,
     /// The boot splash: the mark, this gap, then a bar this wide.
     pub splash_gap: i32,
     pub splash_bar_w: i32,
+    /// Setup's training, a game drawn on the design system.
+    pub lesson: Lesson,
+}
+
+/// Setup's training: its text, and the pieces of its games.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Lesson {
+    /// The leading of its small text and of its body text.
+    pub small_h: i32,
+    pub text_h: i32,
+    /// The space under the text: over the word to type, the board and the
+    /// rows.
+    pub word_gap: i32,
+    pub board_gap: i32,
+    pub rows_gap: i32,
+    /// How far the caret stands over and under the capitals.
+    pub caret_above: i32,
+    pub caret_below: i32,
+    /// The moving lesson's board: in from the margin, a square's pitch,
+    /// the space round each square and its corners, the ring's and the
+    /// dot's radius, and the gap to the legend of keys beside it, whose
+    /// key column is `legend_key_w`.
+    pub board_in: i32,
+    pub cell: i32,
+    pub cell_pad: i32,
+    pub cell_r: i32,
+    pub ring_r: i32,
+    pub dot_r: i32,
+    pub legend_gap: i32,
+    pub legend_key_w: i32,
+    /// The bars lesson's callouts up to the top bar: how far in from the
+    /// left and the right, how long, their labels' top and height, and the
+    /// height of the whole, which the text follows.
+    pub callout_in: i32,
+    pub callout_end: i32,
+    pub callout_len: i32,
+    pub callout_label_y: i32,
+    pub callout_label_h: i32,
+    pub callout_h: i32,
 }
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Fonts {
     /// Caption and Label: Terminus, a bitmap face, crisp at this size.
     pub small: Font,
@@ -301,6 +446,7 @@ pub struct Fonts {
 }
 
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Theme {
     pub c: Palette,
     pub m: Metrics,
@@ -1042,6 +1188,57 @@ fn intern(name: &str) -> &'static str {
     n
 }
 
+/// The HDMI desktop's bar and app menu, in TV pixels. Sized for 720p
+/// across a room: Inter 15, 16 px icons, rows a mouse can hit.
+pub struct TvMetrics {
+    pub bar_h: i32,
+    /// Inset at the bar's ends, and inside a button around its icon.
+    pub pad: i32,
+    /// Between buttons.
+    pub gap: i32,
+    pub radius: i32,
+    /// A window's button on the bar, at most and at least.
+    pub task_w: i32,
+    pub task_min: i32,
+    /// The accent line under the focused window's button.
+    pub mark_h: i32,
+    pub icon: i32,
+    /// An app's own picture on a menu row.
+    pub app_icon: i32,
+    pub menu_col_w: i32,
+    /// The app menu's column, and its submenu's: one width, whatever is in
+    /// them.
+    pub menu_w: i32,
+    pub menu_row: i32,
+    /// The menu's group labels.
+    pub menu_head: i32,
+    pub menu_pad: i32,
+    pub text: Font,
+    pub text_bold: Font,
+    /// Between the bar's groups: Apps, workspaces, windows, status.
+    pub section: i32,
+}
+
+pub const TV: TvMetrics = TvMetrics {
+    bar_h: 32,
+    pad: 8,
+    gap: 4,
+    radius: 3,
+    task_w: 220,
+    task_min: 96,
+    mark_h: 2,
+    icon: 16,
+    app_icon: 20,
+    menu_col_w: 240,
+    menu_w: 280,
+    menu_row: 30,
+    menu_head: 26,
+    menu_pad: 6,
+    text: &font::SANS_15,
+    text_bold: &font::SANS_15_BOLD,
+    section: 16,
+};
+
 /// 320x170: an 18 px bar on top, a 20 px action bar below, 132 px between:
 /// five 26 px rows. The grid inside that is 4x2 tiles of 74x61 with 4 px gaps
 /// and a 6/3 px margin.
@@ -1049,6 +1246,7 @@ fn intern(name: &str) -> &'static str {
 pub const CARDPUTER: Metrics = Metrics {
     width: 320,
     height: 170,
+    keys_under: true,
     bar_h: 18,
     hint_h: 20,
     pad: 8,
@@ -1086,6 +1284,16 @@ pub const CARDPUTER: Metrics = Metrics {
     slot_icon: 12,
     cards: 3,
     softkey_x: [49, 105, 161, 217, 273],
+    head_h: 26,
+    text_h: 21,
+    note_h: 18,
+    progress_h: 23,
+    block_gap: 6,
+    stepper_h: 26,
+    header_top: 2,
+    header_gap: 9,
+    header_end: 8,
+    tag_gap: 5,
     // A 16 px pill two rows above the edge, 48 px wide over a 56 px key.
     chip_h: 16,
     chip_r: 4,
@@ -1095,11 +1303,16 @@ pub const CARDPUTER: Metrics = Metrics {
     chip_inset: 4,
     pill_h: 15,
     toast_h: 20,
+    strip_line: 2,
+    strip_gap: 4,
     card_pad: 10,
     card_gap: 6,
     card_inset: 12,
     dialog_margin: 22,
     scrollbar_w: 4,
+    caret_w: 2,
+    caret_gap: 1,
+    find_query_w: 64,
     field_h: 22,
     field_label_h: 17,
     field_note_h: 18,
@@ -1108,15 +1321,64 @@ pub const CARDPUTER: Metrics = Metrics {
     lock_gap: 7,
     // (320 - 170 * 4 / 3) / 2: what a 226x170 picture leaves each side.
     rail_w: 47,
+    rail_top: 2,
+    rail_icon_gap: 1,
+    rail_pills_gap: 2,
+    rail_gap: 6,
+    rail_marks_gap: 4,
+    rail_mark_gap: 3,
+    rail_shot_in: 7,
+    count_pad: 12,
+    rec_dot_r: 4,
     tile_gap: 3,
+    thumb_w: 53,
+    thumb_h: 40,
+    thumb_badge_in: 2,
+    thumb_badge_px: 2,
+    thumb_badge_py: 1,
     plate_pad: 5,
+    plate_h: 19,
+    plate_gap: 2,
     map_w: 40,
     map_h: 30,
     track_h: 3,
     track_lift: 6,
-    progress_h: 4,
+    track_gap: 2,
+    song_title_h: 22,
+    song_title_gap: 2,
+    song_artist_h: 20,
+    song_artist_gap: 1,
+    slider_h: 23,
+    slider_track_h: 2,
+    slider_tick_h: 8,
+    knob_r: 5,
+    slider_gap: 8,
+    progress_bar_h: 4,
     splash_gap: 20,
     splash_bar_w: 96,
+    lesson: Lesson {
+        small_h: 15,
+        text_h: 18,
+        word_gap: 10,
+        board_gap: 4,
+        rows_gap: 2,
+        caret_above: 2,
+        caret_below: 4,
+        board_in: 4,
+        cell: 20,
+        cell_pad: 2,
+        cell_r: 3,
+        ring_r: 7,
+        dot_r: 5,
+        legend_gap: 1,
+        legend_key_w: 22,
+        callout_in: 10,
+        callout_end: 30,
+        callout_len: 7,
+        callout_label_y: 6,
+        callout_label_h: 14,
+        callout_h: 28,
+    },
 };
 
 /// Which of the six tints a common icon takes. The order of Settings' first
@@ -1206,6 +1468,52 @@ pub const PANEL_OFF: Color = crate::color::rgb(0, 0, 0);
 /// palette, since the picture's colours are its own.
 pub const ON_PICTURE: Color = crate::color::rgb(255, 255, 255);
 pub const PICTURE_PLATE: Color = crate::color::rgb(0, 0, 0);
+/// How strongly a mark's plate darkens a picture, out of 255.
+pub const MARK_PLATE: u8 = 150;
+/// A control over a picture: darker than a mark's plate, as its keys must
+/// read.
+pub const CONTROL_PLATE: u8 = 190;
+/// A slider's track, of its ink.
+pub const SLIDER_TRACK: u8 = 110;
+/// Where a zoomed picture's view is, on its map.
+pub const MAP_VIEW: u8 = 160;
+/// A progress line's rest on a page, of `muted`.
+pub const TRACK_REST: u8 = 90;
+/// The viewfinder's thirds, and the flash that says a photo was taken.
+pub const FINDER_GRID: u8 = 90;
+pub const SHUTTER_FLASH: u8 = 200;
+
+/// A mouse's cursor, row by row from its tip at the top left: `#` its
+/// edge, `.` its fill. Light with a dark edge reads on every palette and
+/// over a picture, so it is the same on all.
+pub const CURSOR: &[&str] = &[
+    "#",
+    "##",
+    "#.#",
+    "#..#",
+    "#...#",
+    "#....#",
+    "#.....#",
+    "#......#",
+    "#.......#",
+    "#........#",
+    "#.........#",
+    "#......#####",
+    "#...#..#",
+    "#..##..#",
+    "#.#  #..#",
+    "##   #..#",
+    "#     #..#",
+    "      #..#",
+    "       ##",
+];
+pub const CURSOR_EDGE: Color = crate::color::rgb(0, 0, 0);
+pub const CURSOR_FILL: Color = crate::color::rgb(255, 255, 255);
+
+/// How far a press moves before it is a drag, in pixels: past it a list
+/// scrolls and the press clicks nothing. Under it a shaky hand still
+/// clicks.
+pub const DRAG_SLOP: i32 = 6;
 
 /// A QR code is dark on light on every palette: that is what cameras read.
 pub const QR_DARK: Color = crate::color::rgb(0, 0, 0);
@@ -1216,8 +1524,6 @@ pub const QR_QUIET: i32 = 2;
 
 /// How far dim terminal text fades toward its background, of 255.
 pub const TERM_DIM: u8 = 140;
-/// The terminal's underline and bar cursors, and its scroll mark, in px.
-pub const TERM_CURSOR_W: i32 = 2;
 
 /// The editor: how strongly a selection, a find match and the cursor's
 /// line tint the page, out of 255. A selection and a match take the accent
@@ -1229,12 +1535,12 @@ pub const TEXT_LINE: u8 = 150;
 pub const TEXT_PAIR: u8 = 60;
 /// Space between the editor's line numbers and its text, in px.
 pub const TEXT_GUTTER_GAP: i32 = 4;
-pub const TERM_MARK_W: i32 = 2;
 
 /// A terminal zoom level: a face, its bold if baked, and Nerd Font icons
 /// sized two cells wide. Without a bold the terminal draws bold by striking
 /// the glyph twice.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct TermFace {
     pub regular: Font,
     pub bold: Option<Font>,
@@ -1298,11 +1604,77 @@ pub const FONTS: Fonts = Fonts {
     clock: &font::SANS_50_BOLD,
 };
 
+/// The CardputerZero's page between its bars. A page always keeps at least
+/// this: a bigger screen's spare rows go to extras such as a detail panel.
+pub const PAGE_MIN_H: i32 = CARDPUTER.height - CARDPUTER.bar_h - CARDPUTER.hint_h;
+
+/// The row over the chips that names their keys, where none sit under the
+/// screen: the chip face's height and a gap.
+const KEY_ROW_H: i32 = 14;
+
+/// The narrowest home tile, and the shortest: what decides how many fit.
+/// A tile's badge and name take 51 px; the rest is their room.
+const TILE_MIN_W: i32 = 73;
+const TILE_MIN_H: i32 = 56;
+
+impl Metrics {
+    /// The metrics for a screen of `w` by `h`. Sizes stay as they are, since
+    /// the faces are baked at theirs: a bigger screen shows more, not
+    /// bigger. 320x170 is the CardputerZero's panel, keys under it.
+    pub const fn for_display(w: i32, h: i32) -> Metrics {
+        Metrics::for_screen(w, h, w == CARDPUTER.width && h == CARDPUTER.height)
+    }
+
+    /// As [`for_display`](Metrics::for_display), saying whether the number
+    /// keys sit under the screen: not in a window on a TV, whatever its
+    /// size.
+    pub const fn for_screen(w: i32, h: i32, keys_under: bool) -> Metrics {
+        let mut m = CARDPUTER;
+        if keys_under && w == CARDPUTER.width && h == CARDPUTER.height {
+            return m;
+        }
+        m.width = w;
+        m.height = h;
+        m.keys_under = keys_under;
+        if !keys_under {
+            // Room over each chip for its key's number.
+            m.hint_h = CARDPUTER.hint_h + KEY_ROW_H;
+            // Five even slots, as no key sits under any of them.
+            let mut i = 0;
+            while i < 5 {
+                m.softkey_x[i] = w * (2 * i as i32 + 1) / 10;
+                i += 1;
+            }
+        }
+        let grid_w = w - 2 * m.margin - m.scrollbar_w;
+        let grid_h = h - m.bar_h - m.hint_h - 2 * m.grid_v;
+        m.cols = max(1, (grid_w + m.gap) / (TILE_MIN_W + m.gap));
+        m.rows = max(1, (grid_h + m.gap) / (TILE_MIN_H + m.gap));
+        m
+    }
+}
+
+const fn max(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
 impl Theme {
     pub const fn new(c: Palette) -> Theme {
         Theme {
             c,
             m: CARDPUTER,
+            f: FONTS,
+        }
+    }
+
+    /// As [`new`](Theme::new), for a screen of `w` by `h`. `GH0ST_KEYS=apart`
+    /// says no keys sit under it, as on the TV.
+    pub fn sized(c: Palette, w: i32, h: i32) -> Theme {
+        let apart = std::env::var("GH0ST_KEYS").is_ok_and(|v| v == "apart");
+        let under = !apart && w == CARDPUTER.width && h == CARDPUTER.height;
+        Theme {
+            c,
+            m: Metrics::for_screen(w, h, under),
             f: FONTS,
         }
     }
@@ -1318,6 +1690,20 @@ impl Default for Theme {
 mod tests {
     use super::*;
     use crate::color::contrast;
+
+    #[test]
+    fn the_panel_keeps_its_metrics_and_a_bigger_screen_shows_more() {
+        assert_eq!(Metrics::for_display(320, 170), CARDPUTER);
+        let m = Metrics::for_display(320, 240);
+        assert_eq!((m.cols, m.rows), (CARDPUTER.cols, 3));
+        assert!(!m.keys_under);
+        assert_eq!(m.softkey_x, [32, 96, 160, 224, 288]);
+        assert_eq!((m.row_h, m.bar_h), (CARDPUTER.row_h, CARDPUTER.bar_h));
+        assert!(m.hint_h > CARDPUTER.hint_h, "room to name the keys");
+        assert_eq!(Metrics::for_display(640, 480).cols, 8);
+        let tv = Metrics::for_screen(320, 170, false);
+        assert!(!tv.keys_under && tv.hint_h > CARDPUTER.hint_h);
+    }
 
     #[test]
     fn a_scheme_starts_from_its_base_and_overrides_roles() {

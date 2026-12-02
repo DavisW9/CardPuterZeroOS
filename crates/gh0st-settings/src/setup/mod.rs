@@ -5,7 +5,7 @@
 
 mod account;
 mod clock;
-mod finish;
+pub mod finish;
 mod state;
 pub mod tour;
 
@@ -93,9 +93,9 @@ fn embed(page: PageId, skip: bool, done: bool) -> impl FnMut(&str) -> Settings +
 
 /// No shell runs yet to light the panel.
 fn light_up() {
-    if let Some(bl) = Backlight::find(Path::new("/sys/class/backlight")) {
-        if bl.get().is_none_or(|r| bl.percent(r) < 30) {
-            let _ = bl.set(bl.raw(80));
-        }
+    if let Some(bl) = Backlight::find(Path::new("/sys/class/backlight"))
+        && bl.get().is_none_or(|r| bl.percent(r) < 30)
+    {
+        let _ = bl.set(bl.raw(80));
     }
 }

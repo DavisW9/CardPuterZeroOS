@@ -135,9 +135,12 @@ never does. `gh0st update autoremove` does it, in its own unit.
 - The check lists them, with what each frees. They are not updates: they
   count in no notice and in no "ready".
 - Never unused: `gh0st*`, `linux-image-*` and `raspi-firmware`, since
-  removing a kernel rewrites `/boot/firmware`, and the extras of the Store
-  apps installed (docs/store.md, Extras). apt's `NeverAutoRemove` keeps
-  them, and so everything they need.
+  removing a kernel rewrites `/boot/firmware`. apt's `NeverAutoRemove`
+  keeps them, and so everything they need.
+- Tools and Python modules the Store once installed beside an app,
+  marked automatic, are marked manual once while a Store app is installed
+  (`/var/lib/gh0st/update/store-extras-kept`). They stay until the user
+  removes them.
 - The removal takes only the ones the last check showed that are still
   unused, and only when apt's simulation takes nothing else; otherwise
   nothing goes and the app says why. One that became unused since waits

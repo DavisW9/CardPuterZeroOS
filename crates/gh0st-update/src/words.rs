@@ -24,10 +24,11 @@ pub fn group_icon(g: Group) -> &'static str {
 /// other version stays whole: a security fix often differs only in its
 /// Debian revision.
 pub fn short_version(v: &str) -> &str {
-    if let Some((head, stamp)) = v.split_once('+') {
-        if stamp.len() > 12 && stamp.as_bytes()[..12].iter().all(u8::is_ascii_digit) {
-            return head;
-        }
+    if let Some((head, stamp)) = v.split_once('+')
+        && stamp.len() > 12
+        && stamp.as_bytes()[..12].iter().all(u8::is_ascii_digit)
+    {
+        return head;
     }
     if v.contains("+rpt") {
         return v.split('-').next().unwrap_or(v);

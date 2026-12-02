@@ -2,7 +2,15 @@
 # gh0st ships /usr/bin/xdg-open (gh0st open). xdg-utils, if a Store app
 # brings it, puts its own aside as xdg-open.xdg-utils instead of clashing.
 set -e
+# Older versions let some apps past sudo's password; dpkg keeps a
+# conffile a new version drops unless told.
+dpkg-maintscript-helper rm_conffile /etc/sudoers.d/gh0st-root-apps @GH0ST_VERSION@ gh0st -- "$@"
 if [ "$1" = install ] || [ "$1" = upgrade ]; then
     dpkg-divert --package gh0st --add --rename \
         --divert /usr/bin/xdg-open.xdg-utils /usr/bin/xdg-open >/dev/null
+fi
+# Older versions let apps the user allowed past sudo's password. The PAM
+# profile leaves sudo's stack while its file is still here to name it.
+if [ "$1" = upgrade ] && [ -e /usr/share/pam-configs/gh0st-root-apps ]; then
+    pam-auth-update --package --remove gh0st-root-apps || true
 fi

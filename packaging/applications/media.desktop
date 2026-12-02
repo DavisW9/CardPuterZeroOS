@@ -7,5 +7,5 @@ Icon=gh0st:images
 Terminal=false
 TryExec=/usr/libexec/gh0st-mediad
 MimeType=image/*;video/*;audio/*;application/vnd.rn-realmedia;application/vnd.ms-asf;
-X-Gh0st-Bars=none
 X-Gh0st-Background=true
+X-Gh0st-Screen=any

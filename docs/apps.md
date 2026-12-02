@@ -2,8 +2,10 @@
 
 This page is the contract between the shell and every app, stock or ours.
 Everything past the home screen is an app, Settings and the terminal included.
-Rust apps get all of it through the SDK (`sdk.md`). Apps in other languages
-use this page directly.
+SDK apps get all of it through the SDK: Rust (`sdk.md`), C and C++
+(`sdk-c.md`) and Python (`sdk-python.md`). Apps in other languages, and
+apps that draw their own, use this page directly. `skills/gh0st-app` is the short guide for app
+developers, with a starter app and a skill for AI agents.
 
 The `gh0st` package provides `applaunch`, the stock launcher's package
 name, so a Store app that depends on it installs. Nothing of the stock
@@ -16,7 +18,21 @@ launcher ships.
 - It reads these keys: `Name`, `Exec`, `Icon`, `Comment`, `TryExec`,
   `Terminal`, `Sysplause`, `Hidden`, `NoDisplay`, `MimeType`, `Type` (which
   must be `Application`), and our own `X-Gh0st-Background` (see Pausing)
-  and `X-Gh0st-Sandbox`, which only our own apps may use (`isolation.md`).
+  and `X-Gh0st-Sandbox` and `X-Gh0st-Closable`, which only our own apps
+  may use (`isolation.md`, Leaving).
+- `X-Gh0st-Permissions` names what the app needs from its sandbox. A
+  request only: the shell asks the user about what is off by default
+  before the first open (`isolation.md`, What an app asks for).
+- `X-Gh0st-SDK=1` says the app was built on SDK v1, digits only. The
+  shell speaks to it as that SDK expects, and an app on a major newer
+  than the shell knows doesn't open: the shell says it needs a newer
+  Gh0st OS. An SDK app also says it in its `hello` (Shell link), which
+  wins; this key lets any app say it, and gets the first `hello` right.
+  Without either, the app is on this raw contract.
+- `X-Gh0st-Screen=any` says the app lays out on a screen of any size, as SDK
+  apps do. On the TV its window gets a screen of its own size at the
+  user's scale, and `GH0ST_KEYS=apart` says no keys sit under it. Without
+  it an app gets the panel's 320x170, scaled up.
 - `Hidden=true` drops the entry. `NoDisplay=true` keeps it off home and
   Settings > Apps, but it may still open files.
 - `Exec` follows the stock rule. It contains no `| & ; < > $ \` or backtick,
@@ -32,9 +48,9 @@ launcher ships.
 - `TryExec` names a program that must exist. If it doesn't, the shell hides
   the entry.
 - An app with `Terminal=true` shows only when a terminal is installed.
-- Every app runs in a sandbox and a cgroup of its own, unless the user, its
-  `Exec` or the Store's `root` mark says otherwise. Its uid, groups,
-  devices and home stay; secrets and other apps don't (`isolation.md`).
+- Every app runs in a sandbox and a cgroup of its own, unless the user
+  takes it out with their password. Its uid, groups, devices and home
+  stay; secrets and other apps don't (`isolation.md`). No app gets root.
 
 ## Opening files
 
@@ -97,17 +113,33 @@ An entry without a field code opens no files.
   | Variable | Value |
   |---|---|
   | `LV_LINUX_FBDEV_DEVICE`, `APPLAUNCH_LINUX_FBDEV_DEVICE` | The panel, usually `/dev/fb_lcd` |
-  | `LV_LINUX_KEYBOARD_DEVICE`, `APPLAUNCH_LINUX_KEYBOARD_DEVICE` | The keyboard's evdev node |
+  | `LV_LINUX_KEYBOARD_DEVICE`, `APPLAUNCH_LINUX_KEYBOARD_DEVICE` | The keyboard's evdev node. In a sandbox that path is the app's own keyboard (Keys) |
   | `APPLAUNCH_LINUX_KEYBOARD_MAP` | The symbol-layer map file |
   | `GH0ST_SYSPLAUSE` | `1` when a terminal should wait for a key after its command exits |
   | `CAMERA_APP_KEYBOARD_GRAB` | `false`: the stock camera grabs the keyboard otherwise |
+  | `GH0ST_SHELL_FD` | The app's end of the shell link (Shell link) |
+  | `PULSE_PROP` | `gh0st.app=<desktop file stem>`, which names the app's sound streams |
 
-- The shell never grabs the keyboard while the app is in front. The app reads
-  it directly. An app must not grab it either, or Fn+K, ESC held, the volume
-  keys and the screen timeout stop working. The shell takes the keyboard only
-  once the app has left the front: paused, dark or locked (see Pausing).
-- While an app is in front, the shell draws over it only for a banner across
-  the top (ESC held, or the battery about to run out) and for toasts. A
+- **Keys.** No app reads the keys typed into another, or types into one:
+  - An app on the link that answers `hello` with `keys` (every SDK app)
+    reads no keyboard. The shell sends it each key as `key`.
+  - A sandboxed app sees one input device: a keyboard of its own, at the
+    device keyboard's paths (`/dev/input/by-path/platform-3f804000.i2c-event`,
+    `/dev/input/cardputer-zero-internal`). Root's helper makes it at the
+    app's start (`gh0st-helper app-keyboard`, uinput), and the shell types
+    into it only while the app is in front. As the app leaves the front, the
+    keys held go up in it.
+  - While either kind is in front, the shell holds the device's keyboard
+    (`EVIOCGRAB`), so no other program reads it. It reads every key there
+    itself, for Fn+K, Esc held, the volume keys and the screen timeout.
+  - Only a stock app outside a sandbox (Isolation off) or with Direct
+    keyboard reads the device's keyboard itself: the shell lets go of it then.
+    That app must not grab it, or those keys stop working.
+  - The shell holds the keyboard too once the app has left the front:
+    paused, dark or locked (see Pausing).
+- While an app is in front, the shell draws over it only for a strip in
+  the top bar's place (Esc or Tab held, or the battery about to run out)
+  and for toasts. A
   toast comes for the brightness, volume, mute and screenshot keys, a new
   notice, or the app's own `toast`. The panel driver lays them over what
   the app draws, so the app's redraws never hide them and its own pixels
@@ -118,10 +150,16 @@ An entry without a field code opens no files.
 
 ## Shell link
 
-Each app has a socket to the shell, for the messages below. The shell draws
-no OS bars over an app: every app draws all 170 rows, its own top and
-bottom bars included. The SDK draws them for Rust apps (`sdk.md`). An app
-that never speaks on the link sees no change.
+Each app has a socket to the shell, for the messages below. An app draws
+all 170 rows, its own action bar included. Where gh0st's panel driver
+holds overlays, the shell offers to draw the top bar (`hello 5 bar`): the
+app sends what the bar shows with `bar`, leaves its top rows blank, and
+keeps no clock or battery of its own. Elsewhere, and with no shell, the app
+draws the top bar too. Where the shell reads a mouse or a touchscreen, it
+offers that too (`hello 5 bar pointer`): what lands on the app's page
+comes as `pointer`, and the app opens no pointer device and draws no
+cursor. The SDK does all of this for Rust apps (`sdk.md`). An app that
+never speaks on the link sees no change, and gets no pointer.
 
 ### Transport
 
@@ -143,6 +181,21 @@ Each packet carries one message, in UTF-8. Tabs separate the fields:
 - **Version 2** messages may be 8 KB. A version 1 peer reads 512 bytes, so
   each side sends `open` and anything longer only once the other said
   `hello 2`. A message too long is never cut: it is not sent.
+- **Version 3** adds `lock`, sent only to an app that said `hello 3`, and
+  `inuse` from the app.
+- **Version 5** adds `pointer`, sent only to an app that said `hello 5`
+  while it is in front, and `mouse` from the app. Its `menu` and `back`
+  kinds and a press's `touch` came later in version 5: an app from before
+  drops a kind it doesn't know and reads past the extra field. So did
+  `close-hint`, which a shell from before ignores, and `keys`: an app
+  whose `hello` lacks it reads the keyboard as before, and a shell from
+  before never offers it.
+- **An SDK major** goes in the app's `hello` as `sdk=1`, after the
+  version. The shell then speaks to the app as that SDK expects: one
+  table in `gh0st-core` (`link::for_sdk`) maps each major to the link
+  version and the words its `hello` offers. Major 1 gets all of
+  version 5, as an app with no major does. A shell from before ignores
+  the word.
 - **A path** is one field, with `%XX` for `%`, control bytes and bytes that
   are not UTF-8, so tabs and newlines in a name survive.
 
@@ -150,8 +203,14 @@ App to shell:
 
 | Message | Meaning |
 |---|---|
-| `hello` `2` | The app speaks the link, version 2. Without it the shell treats the app as stock |
+| `hello` `5` [`keys`] [`sdk=1`] | The app speaks the link, at that version. Without it the shell treats the app as stock. `keys`: it reads no keyboard and takes the shell's `key` messages, if the shell offered them. `sdk=1`: it was built on SDK v1 |
+| `bar` `1` icon title context status tone tabs front [back] | Version 4, when the shell offered `bar`: what the top bar shows, sent again when it changes. `icon` a Lucide name, `status` one word or empty, `tone` `info`, `ok`, `warning` or `critical`, `tabs` how many sessions and `front` the one in front. `back` is `1` on a page with a step to go back: the bar then leads with a back arrow in the icon's place, and a press on it or on the title comes as `pointer back`. Left out, it is `0`. The shell lays the bar over rows 0 to 17 while the app is in front |
+| `bar` `0` | The page shows no top bar now: the shell takes its bar off |
 | `paused` | The answer to `pause`: the app draws nothing and reads no keys now |
+| `inuse` `1` or `0` | The user is at the app away from the panel (the Desktop's TV): the device doesn't lock while it holds, though the panel may go dark. Our own apps only; `0` starts the Lock after count again |
+| `mouse` `1` or `0` | The app's own session reads every mouse, as the Desktop's sway does: the shell reads none and draws no cursor while it holds. Our own apps only; `0`, or the app's end, gives the mouse back |
+| `lock` | Lock the device, as a long Tab does; with an app in front it parks first. Our own apps only: the Desktop's Lock on the TV |
+| `unlock` HEX | A password typed past the panel, as on the Desktop's TV, hex-encoded: the shell checks it as its lock screen does, the try count and waits included, and wipes it. Our own apps only. A wrong one, or one too early, gets `unlock-refused` |
 | `toast` text | A short message above the bottom bar for 1.5 s. Not shown while the device is locked |
 | `awake` `1` or `0` | Keep the screen on while the app is in front, for a player or a clock. `0` lets it go dark again |
 | `open` name | Bring up app `name` (its desktop file stem, or the program its `Exec` runs). Only the app in front may ask. It pauses, and comes back when `name` closes |
@@ -159,15 +218,21 @@ App to shell:
 | `open-file` path | Open a file in the app its type opens with, as `open` does. The path is absolute and the file exists. The shell toasts if none does |
 | `open-with` name path | Open a file in app `name`. The path is absolute and the file exists |
 | `leave` | Step back without closing: the app that opened this one comes back, or home, and this one runs on behind if it may (a player whose music plays on) |
+| `home` | Go home, as the Home key: the app is paused and the switcher opens on it. The menu's Home row sends it. Only the app in front, and only to a shell whose `hello` offered `home` |
+| `close-hint` | Esc reached the app's first page, where it has no page to go back to: the shell shows its strip at once, "Hold Esc to close" the app, for 2 s or while Esc is held. Only the app in front, and only one the user may close |
 
 Shell to app:
 
 | Message | Meaning |
 |---|---|
-| `hello` `2` | The protocol version, sent first |
+| `hello` `5` [`bar`] [`pointer`] [`home`] [`keys`] | The protocol version, sent first, as the app starts: for an app's `X-Gh0st-SDK` major, what that SDK speaks. `bar`: the shell draws the top bar, if the app sends `bar`. `pointer`: the shell reads a mouse or a touchscreen, and sends `pointer`. `home`: the shell takes `home`. `keys`: the shell types into the app, if its `hello` says `keys` too |
+| `key` code value | A key of the device's keyboard, as evdev gives it: 1 down, 0 up, 2 a repeat. Only to an app that answered `keys`, while it is in front |
+| `pointer` kind x y [n] | Version 5: the shell's mouse or a touch on the app's page, in screen pixels. `kind` is `press`, `release`, `move`, `wheel` (n notches, positive down), `cancel`, `menu` (the right button: the page's menu, on what is under it) or `back` (the middle or a side button: tap Esc). A press from a touchscreen ends in `touch`. A move comes only while the button is down. A release or a cancel goes to the app that had the press, wherever the pointer is. A cancel ends a press with no click: the mouse was pulled out, or the shell took it back |
 | `open` path | Open this file: another app opened it here. The app is in front |
 | `action` tag id | Action `id` of this app's notice `tag` was picked in the notifications |
 | `lowmem` level | Memory is short: 50 low, 100 medium, 255 critical. Drop caches. Sent to every linked app, in front or behind |
+| `lock` `1` or `0` | The device locked or unlocked: at the lock screen, or once a dark outlasts Lock after. Sent to every app on version 3, in front or behind: hide what shows past the panel |
+| `unlock-refused` SECONDS | The app's `unlock` failed: wrong, or the next try counts after SECONDS |
 | `pause` | The app runs behind now. Stop drawing, close the keyboard, answer `paused` |
 | `resume` | The app is in front again. Open the keyboard and draw all of the screen |
 
@@ -193,6 +258,76 @@ slots belong to those keys. `design.md` has the rules; in short:
   a text field has focus.
 - Slot centres follow the keys. Stock puts them at x = 49, 105, 161, 217 and
   273. Ours are in `theme.rs`.
+
+## The mouse
+
+The shell owns the mouse, as a desktop does. Where gh0st's panel driver
+holds overlays it reads every mouse, touchscreen and tablet in
+`/dev/input`, follows them coming and going with inotify, and never grabs
+one. On M5's driver, and on stock M5 OS, there is no mouse.
+
+- **One cursor**, in the driver's slot 2, over the app, the top bar,
+  the strip and toasts. It shows once a mouse moves and goes at the next key
+  press. Moving it draws no frame, and a still mouse wakes nothing. A touch
+  needs none. A driver without slot 2 shows none, and then only a touch
+  works. Screenshots leave it out.
+- **Input.** Motion, a press or the wheel counts as a key does: it puts
+  off the dim and the dark, and wakes a dark screen without doing more,
+  its release included. The lock screen still wants the keyboard for the
+  password.
+- **An app of version 5** hears what lands on its page as `pointer`: the
+  press, the release, the wheel, and motion only while the button is down,
+  one move a wake. The release, or a cancel, goes to the app that had the
+  press. The rows where the shell draws the bar are the shell's.
+- **Any other app**, stock ones included, hears nothing, and the cursor
+  hides over it.
+- **On the bar**, a click does what a key would. Over an app, its icon goes
+  home, as the Home key. On a page with a step to go back the icon is a
+  back arrow: a click or a tap on it, or on the title after it, is the
+  app's Esc. A finger and a two-button mouse go back this way, and go
+  home from there by the menu's Home row. The
+  notifications lead with the same arrow, which leaves them. On home and the switcher, the mark is home, an
+  app's slot in the dock brings it up as its card would, and the bell opens
+  the notifications. The clock, the battery, the network, tabs and titles
+  do nothing.
+- **The shell's screens.** On home a press on a tile, a row or one of the
+  row's cards selects it, and the release on it opens it, as Enter; the
+  wheel steps as the arrows, across in the row. The switcher's cards work
+  the same, its wheel across. A press on a chip on home, home's menu, the
+  power dialog, the switcher or the notifications is its key, held while
+  the button is. A press on a row of home's menu selects it and the
+  release runs it, as Enter. Off the menu or the power dialog, a press
+  closes it, as Esc. On a prompt its key pills press their keys and an
+  approval's chips theirs; off its card a press is Esc, which says no and
+  never yes. A notification's row works as a tile does: the release on it
+  opens its app. The notifications take the wheel. In search, on the lock
+  screen and in a password prompt the digits type, so chips there take no
+  press. A press on search's "Esc cancel" leaves it.
+- **Drags.** On home, the switcher and the notifications, a press that
+  moves past 6 px (`theme::DRAG_SLOP`) scrolls, mouse or finger: the list,
+  the grid a page, the row and the switcher's strip a card for each one
+  the pointer passes, and the release opens nothing. It moves at most once
+  a panel refresh and stops where the pointer lets go: there is no fling.
+  Over an app the moves go to it, and the SDK decides (`sdk.md`).
+- **The Desktop.** While sway runs, the Desktop says `mouse 1`: sway reads
+  every mouse on the TV, and the shell reads none and draws no cursor.
+
+The buttons:
+
+| Button | Over a linked app | On the shell's screens |
+|---|---|---|
+| Left | `pointer press`, `move`, `release` | Clicks, as above; a drag scrolls |
+| Right | `pointer menu`: the app's menu, as its 8 opens it, the bar over it included | Home: its menu, as 8 opens it, on the item under it; over the menu it closes it. The switcher and the notifications: nothing, as the switcher's 8 closes an app |
+| Middle, side back | `pointer back`: the app taps Esc. Held 3 s, it closes the app, as Esc held | Esc, a tap: never the hold that asks to restart |
+| Wheel | `pointer wheel` | The arrows |
+
+A stock app hears no button: the shell types into no app. Any mouse
+button held 3 s over it closes it, as Esc held does: the left and the
+right too, since they do nothing else there and a mouse may have no
+middle one. The hold is the shell's own, so a mouse alone can leave any
+app. The cursor stays hidden there, and the strip shows the hold. A finger
+held is not a hold: a stock app may read the touchscreen itself. One that
+reads the mouse itself would close under a 3 s press.
 
 ## Notifications
 
@@ -253,8 +388,8 @@ for it, as Fn+K parks it, and gets `pause` and `resume` on its link.
   sees Fn and Home pressed and released; the shell waits until every key is
   up, then sends SIGSTOP to the group.
 - Over an app Tab still reaches the app, and the shell listens too. Held
-  alone, a banner says "Hold Tab to lock" at 1.5 s; at 3 s it says to let
-  go, and the lock comes when Tab is up, so the app sees the whole press.
+  alone, the strip says "Hold Tab to lock" at 1.5 s, its line filling to
+  3 s; then it says to let go, and the lock comes when Tab is up, so the app sees the whole press.
   Another key while Tab is down means the app is in use: no lock. An app
   that grabs the keyboard hides Tab from the shell, so it can't be locked
   this way.
@@ -307,13 +442,10 @@ for it, as Fn+K parks it, and gets `pause` and `resume` on its link.
   it looks every 500 ms while such an app runs and the screen is lit: the
   one check that polls. An app on the link never needs it. While another app is in front it reads that app's keys and its
   drawing shows over it.
-- Apps run through `sudo` belong to root and cannot be paused; Fn+K says so
-  and leaves them in front. One keeps the screen on too: the shell can't stop
-  it drawing over the lock screen.
-- An app that runs as root gets `/usr/lib/gh0st/sudo` first on its PATH and
-  `SUDO_ASKPASS`: its sudo asks on the shell's screen, or needs no password
-  once the user allowed it (`isolation.md`, Root apps). One the user allowed
-  starts through `gh0st root-app`, with a clean environment.
+- A paused app is stopped as a process group and its cgroup is frozen, so
+  what it started on its own (`setsid`) stops too. One whose group won't
+  stop (a member stuck in the kernel) stays in front; Fn+K says so, and it
+  keeps the screen on, as the shell can't stop it drawing over the lock.
 
 ## The app menu
 
@@ -349,7 +481,10 @@ the same.
   scrolling. Group them under short headings.
 - Settings the user changes often go in the menu as toggles and choices.
   The rest stay on the app's settings page, opened from the menu.
-- The SDK adds Help and Close app last.
+- The SDK adds Help and Close app last. Close app is what Esc held does,
+  as a row: it asks first. Under the shell, Home sits between them: it is
+  the Home key as a row, for a finger or a mouse on a page whose bar shows
+  the back arrow.
 
 **Help**
 - Help lists the chips on screen, what Esc and Enter do, every key of the
@@ -379,11 +514,25 @@ the same.
 
 - Exit normally. The shell returns when the whole process group is gone, so
   a background child keeps the app open.
-- On an app's first page, Esc held 0.7 s closes it: the app does this
-  itself, after a "Hold to exit" toast. SDK apps get it for free.
-- For an app that doesn't answer, the shell shows a banner at 1.5 s, sends
-  SIGTERM to the group at 3 s, and SIGKILL 3 s later. Apps should exit
-  cleanly on SIGTERM.
+- Esc held 3 s closes the app in front, on any page: the shell sends
+  SIGTERM to the group, and SIGKILL 3 s later. It is the one gesture, for
+  our apps and stock ones alike, and stock's launcher keeps the same
+  timing. An SDK app's menu ends in Close app, the same close as a
+  command, for a mouse or a touch.
+  Apps should exit cleanly on SIGTERM, and never close themselves on a
+  held Esc.
+- From 0.5 s held, a strip in the top bar's place shows the app's icon,
+  "Hold Esc to close" and its name, and a line that fills to 3 s. Then it
+  says "Closing", and "Force closing" at SIGKILL. A tap shows nothing
+  unless the app sends `close-hint`, as the SDK does for an Esc on its
+  first page.
+- A mouse's middle or back button held is the same hold, over any app.
+  Over a stock app, so is its left or right button held.
+  Its strip says "Hold to close" and the name: a mouse has no Esc to
+  name.
+- An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop
+  passes Esc on to the TV, where a long Esc is an app's. It closes from
+  the switcher.
 - The shell repaints the whole panel when the app is gone, and when it is
   paused.
 

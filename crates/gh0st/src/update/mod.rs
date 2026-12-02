@@ -57,6 +57,9 @@ pub(crate) fn on_sigterm() {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    // What it writes is root's alone, whatever mask it was started with.
+    // SAFETY: umask only sets this process's mask.
+    unsafe { libc::umask(0o022) };
     // SAFETY: geteuid has no failure mode.
     let root = unsafe { libc::geteuid() } == 0;
     if !root && std::env::var_os("GH0ST_UPDATE_STATE").is_none() {
@@ -410,35 +413,57 @@ fn list_unused(st: &mut State) {
         .collect();
 }
 
-/// `apt-get -s autoremove`, keeping Gh0st OS, the kernel set and what
-/// installed Store apps use.
+/// `apt-get -s autoremove`, keeping Gh0st OS and the kernel set.
 fn simulate_autoremove() -> Vec<(String, String)> {
-    let keep = unused::keep_args(&store_extras());
+    let r = autoremove_sim().and_then(|found| {
+        if keep_old_extras(&found) {
+            autoremove_sim()
+        } else {
+            Ok(found)
+        }
+    });
+    r.unwrap_or_else(|e| {
+        eprintln!("gh0st update: autoremove: {e}");
+        Vec::new()
+    })
+}
+
+fn autoremove_sim() -> Result<Vec<(String, String)>, String> {
+    let keep = unused::keep_args();
     let mut argv = vec!["apt-get", "-s", "-q"];
     argv.extend(keep.iter().map(String::as_str));
     argv.push("autoremove");
-    match run(&argv) {
-        Ok(out) => unused::removes(&out),
-        Err(e) => {
-            eprintln!("gh0st update: autoremove: {e}");
-            Vec::new()
-        }
-    }
+    run(&argv).map(|out| unused::removes(&out))
 }
 
-/// The extras of the Store apps installed. The Store leaves one that was
-/// already there as it was, so apt doesn't know an app uses it.
-fn store_extras() -> Vec<String> {
+/// Once: the Store's old extras that autoremove would take, while a Store
+/// app is installed, are marked manual, so the apps that used them keep
+/// them. True when it marked any.
+fn keep_old_extras(found: &[(String, String)]) -> bool {
     use gh0st_core::store;
-    let Some(c) = store::Catalog::load() else {
-        return Vec::new();
+    let done = gh0st_core::update::state_dir().join("store-extras-kept");
+    if done.exists() {
+        return false;
+    }
+    let apps = store::Catalog::load().is_some_and(|c| !store::installed_apps(&c).is_empty());
+    let keep = if apps {
+        unused::old_extras(found)
+    } else {
+        Vec::new()
     };
-    let installed = store::installed_apps(&c);
-    c.apps
-        .iter()
-        .filter(|a| installed.contains_key(&a.package))
-        .flat_map(|a| a.extras.iter().cloned())
-        .collect()
+    if !keep.is_empty() {
+        let mut argv = vec!["apt-mark", "manual"];
+        argv.extend(keep.iter().map(String::as_str));
+        if let Err(e) = run(&argv) {
+            eprintln!("gh0st update: apt-mark: {e}");
+            return false;
+        }
+    }
+    let _ = std::fs::create_dir_all(gh0st_core::update::state_dir());
+    if let Err(e) = std::fs::write(&done, "") {
+        eprintln!("gh0st update: {}: {e}", done.display());
+    }
+    !keep.is_empty()
 }
 
 /// `gh0st update autoremove`, which the user starts from the Updates
@@ -838,10 +863,10 @@ fn apt_within(
             signalled = true;
         }
         let now = gh0st_core::rt::now_ms();
-        if exited.is_none() {
-            if let Ok(Some(s)) = child.try_wait() {
-                exited = Some((now, s.code()));
-            }
+        if exited.is_none()
+            && let Ok(Some(s)) = child.try_wait()
+        {
+            exited = Some((now, s.code()));
         }
         if exited.is_some_and(|(at, _)| now >= at + EXIT_GRACE_MS) {
             break;

@@ -51,6 +51,9 @@ pub struct Steps {
     /// Each step's maker and the part it is in.
     makers: Vec<(Maker, usize)>,
     at: usize,
+    /// The first step that applies, once a search from the start found
+    /// it: Esc there goes nowhere, so its bar shows no back arrow.
+    first: Option<usize>,
     on_step: Option<Box<dyn FnMut(usize)>>,
 }
 
@@ -61,6 +64,7 @@ impl Steps {
             parts: vec![name.to_string()],
             makers: Vec::new(),
             at: 0,
+            first: None,
             on_step: None,
         }
     }
@@ -128,12 +132,15 @@ impl Steps {
         let total = self.makers.len() as isize;
         let (mut i, mut forward) = (i.min(total), forward);
         let (mut front, mut end) = (false, false);
+        // Searching forward from the start: what opens is the first step.
+        let mut from_start = i <= 0 && forward;
         loop {
             if i < 0 {
                 if front {
                     break;
                 }
                 (i, forward, front) = (0, true, true);
+                from_start = true;
                 continue;
             }
             if i >= total {
@@ -146,6 +153,9 @@ impl Steps {
             let label = self.label(i as usize);
             if let Some(page) = (self.makers[i as usize].0)(&label) {
                 self.at = i as usize;
+                if from_start || i == 0 {
+                    self.first = Some(self.at);
+                }
                 if let Some(f) = self.on_step.as_mut() {
                     f(self.at);
                 }
@@ -166,11 +176,16 @@ impl Page for Steps {
     /// A step is always on top, so this shows only between two of them.
     fn draw(&self, _: &mut Ui) {}
 
+    /// Esc on the first step makes it again: no arrow there.
+    fn back_over(&self) -> bool {
+        self.first != Some(self.at)
+    }
+
     fn start(&mut self, cx: &mut Cx) {
         self.open(self.at as isize, true, cx);
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         let at = self.at as isize;
         if cx.s.done {
             self.open(at + 1, true, cx);

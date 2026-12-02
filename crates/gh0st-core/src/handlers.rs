@@ -85,14 +85,14 @@ impl MimeApps {
             if !inside {
                 continue;
             }
-            if let Some((k, v)) = t.split_once('=') {
-                if k.trim() == mime {
-                    return v
-                        .split(';')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
+            if let Some((k, v)) = t.split_once('=')
+                && k.trim() == mime
+            {
+                return v
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
             }
         }
         Vec::new()
@@ -233,12 +233,11 @@ pub fn defaults(list: &MimeApps) -> Vec<(String, String)> {
         let t = line.trim();
         if t.starts_with('[') {
             inside = t == format!("[{DEFAULTS}]");
-        } else if inside {
-            if let Some((k, v)) = t.split_once('=') {
-                if let Some(first) = v.split(';').map(str::trim).find(|s| !s.is_empty()) {
-                    out.push((k.trim().to_string(), first.to_string()));
-                }
-            }
+        } else if inside
+            && let Some((k, v)) = t.split_once('=')
+            && let Some(first) = v.split(';').map(str::trim).find(|s| !s.is_empty())
+        {
+            out.push((k.trim().to_string(), first.to_string()));
         }
     }
     out

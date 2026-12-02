@@ -368,9 +368,142 @@ fn a_radio_the_app_unblocked_is_blocked_again_on_exit() {
     let mut d = Driver::new(app);
     d.wait(50);
     assert_eq!(*SWITCHED.lock().unwrap(), [false], "Pair unblocks it");
-    // Esc back to the hosts, then Esc held closes the app.
+    // Esc back to the hosts, then the shell closes the app.
     d.keys("esc").wait(100);
-    d.keys("down esc").wait(800);
+    d.terminate();
     assert!(d.quit());
     assert_eq!(*SWITCHED.lock().unwrap(), [false, true]);
+}
+
+fn spot(d: &mut Driver, want: gh0st_app::Target) -> (i32, i32) {
+    let hits = d.hits();
+    let (r, _) = hits
+        .iter()
+        .find(|(_, t)| *t == want)
+        .unwrap_or_else(|| panic!("the frame marks {want:?}: {hits:?}"));
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+fn mice(log: &SharedLog) -> Vec<gh0st_keyboard::hid::report::Mouse> {
+    log.borrow()
+        .sent
+        .iter()
+        .filter_map(|r| match r {
+            Report::Mouse(m) => Some(*m),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_pointer_holds_a_keycap_and_presses_the_buttons() {
+    use gh0st_app::Target::Key;
+    let (mut d, log) = session("pointer-mouse", PC, MOUSE);
+    let (x, y) = spot(&mut d, Key(46));
+    d.press(x, y).wait(200).release(x, y);
+    let moved = mice(&log).len();
+    assert!(
+        moved >= 5 && mice(&log).iter().all(|m| m.dx > 0),
+        "{:?}",
+        mice(&log)
+    );
+    d.wait(200);
+    assert_eq!(mice(&log).len(), moved, "the release stops it");
+    log.borrow_mut().sent.clear();
+    let (x, y) = spot(&mut d, Key(57));
+    d.click(x, y);
+    let (x, y) = spot(&mut d, Key(19));
+    d.click(x, y).wheel(x, y, 2);
+    let got: Vec<(u8, i8)> = mice(&log).iter().map(|m| (m.buttons, m.wheel)).collect();
+    assert_eq!(
+        got,
+        [(1, 0), (0, 0), (0, 1), (0, -2)],
+        "click, r, the wheel"
+    );
+    assert!(d.lint().is_empty());
+}
+
+#[test]
+fn the_media_marks_and_keys_take_a_pointer() {
+    use gh0st_keyboard::pages::{media, session::MEDIA};
+    let (mut d, log) = session("pointer-media", PC, MEDIA);
+    for t in [
+        gh0st_app::Target::Command(media::PLAY),
+        gh0st_app::Target::Command(media::NEXT),
+        gh0st_app::Target::Key(33),
+    ] {
+        let (x, y) = spot(&mut d, t);
+        d.click(x, y);
+    }
+    use gh0st_keyboard::hid::usage::consumer;
+    let used: Vec<u16> = log
+        .borrow()
+        .sent
+        .iter()
+        .filter_map(|r| match r {
+            Report::Consumer(u) if *u != 0 => Some(*u),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        used,
+        [consumer::PLAY_PAUSE, consumer::NEXT, consumer::VOLUME_UP]
+    );
+}
+
+#[test]
+fn pairing_says_yes_on_a_press_of_enter() {
+    let mut bt = FakeBt::new();
+    bt.asking = Some(Ask::Confirm(123_456));
+    bt.queue.push(Event::Pairing {
+        device: MAC.into(),
+        ask: Ask::Confirm(123_456),
+    });
+    let log = bt.log.clone();
+    let app = App::with(
+        Box::new(bt),
+        Box::new(FakeCable::new(UsbState::Off)),
+        dir("pair-pointer"),
+    )
+    .opening(None, Open::Pair);
+    let mut d = Driver::new(app);
+    d.wait(50);
+    let (x, y) = spot(&mut d, gh0st_app::Target::Key(28));
+    d.click(x, y);
+    assert_eq!(log.borrow().answers, [true]);
+}
+
+#[test]
+fn every_mode_keeps_the_rules_on_a_taller_screen() {
+    for mode in 0..5 {
+        let bt = FakeBt::new().host(MAC, "Host", "computer", true);
+        let app = App::with(
+            Box::new(bt),
+            Box::new(FakeCable::new(UsbState::Off)),
+            dir(&format!("tall-{mode}")),
+        )
+        .opening(
+            Some(Target::Bt(address_of(MAC).unwrap())),
+            Open::Session(mode),
+        );
+        let mut d = Driver::sized(app, 320, 240);
+        d.wait(50);
+        assert!(d.lint().is_empty(), "mode {mode}: {:?}", d.lint());
+    }
+}
+
+#[test]
+fn a_pointer_picks_a_mode_from_type() {
+    use gh0st_app::Target;
+    use gh0st_keyboard::pages::{media, session::PICK};
+    let (mut d, _) = session("pointer-pick", PC, TYPE);
+    let (x, y) = spot(&mut d, Target::Command(PICK));
+    d.click(x, y);
+    let hits = d.hits();
+    let (r, _) = hits
+        .iter()
+        .find(|(_, t)| matches!(t, Target::Row { i: 2, .. }))
+        .expect("the picker's rows");
+    d.click(r.x + r.w / 2, r.y + r.h / 2);
+    spot(&mut d, Target::Command(media::PLAY));
 }

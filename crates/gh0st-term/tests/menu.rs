@@ -1,5 +1,6 @@
 //! An Esc tap while typing opens the menu. Its first row sends Esc to the
-//! program, and Close app is there too. A hold exits, as in every app.
+//! program, and Close app is there too. A hold is the shell's, as for
+//! every app.
 
 use gh0st_app::testing::Driver;
 use gh0st_term::app::{Options, Term};
@@ -23,7 +24,6 @@ fn esc_opens_the_menu_and_send_esc_reaches_the_program() {
     d.keys("esc").wait(1000);
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     assert!(d.menu_open(), "Esc opens the menu");
-    assert_ne!(d.toast(), Some("Hold to exit"));
     assert!(!d.quit());
     d.keys("enter").pump(300);
     assert!(!d.menu_open());
@@ -32,14 +32,13 @@ fn esc_opens_the_menu_and_send_esc_reaches_the_program() {
 }
 
 #[test]
-fn esc_held_closes_with_the_same_toast_as_every_app() {
+fn esc_held_is_the_shells_and_opens_no_menu() {
     let mut d = term("exec cat");
     d.wait(3000);
-    d.keys("down esc").wait(300);
-    assert_eq!(d.toast(), Some("Hold to exit"));
-    assert!(!d.menu_open());
-    d.wait(500);
-    assert!(d.quit());
+    d.keys("down esc").wait(1000).keys("up esc").wait(100);
+    assert_eq!(d.toast(), None);
+    assert!(!d.menu_open(), "let go after the shell's strip showed");
+    assert!(!d.quit(), "the shell closes it at 3 s, not the terminal");
 }
 
 #[test]

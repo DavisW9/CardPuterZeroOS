@@ -233,13 +233,13 @@ fn move_by_rename(
                     ));
                 }
                 // As root, the walk below decides whose each step is.
-                if let (Loc::Local(a), Loc::Local(t), None) = (item, &target, &b.root) {
-                    if there.kind != Kind::Dir {
-                        // One step: the old file goes as the new one lands.
-                        run.prog.file(p, name);
-                        std::fs::rename(a, t).map_err(|e| local::words(&e))?;
-                        return run.prog.add(p, size);
-                    }
+                if let (Loc::Local(a), Loc::Local(t), None) = (item, &target, &b.root)
+                    && there.kind != Kind::Dir
+                {
+                    // One step: the old file goes as the new one lands.
+                    run.prog.file(p, name);
+                    std::fs::rename(a, t).map_err(|e| local::words(&e))?;
+                    return run.prog.add(p, size);
                 }
                 delete_tree(b, p, &target, 0)?;
             }
@@ -477,13 +477,13 @@ pub fn delete_tree(b: &mut Backends, p: &mut Pump, l: &Loc, depth: u32) -> Res<(
 
 fn drop_trash_info(home: &Path, path: &Path) {
     let files = home.join(".local/share/Trash/files");
-    if path.parent() == Some(files.as_path()) {
-        if let Some(n) = path.file_name() {
-            let info = home
-                .join(".local/share/Trash/info")
-                .join(format!("{}.trashinfo", n.to_string_lossy()));
-            let _ = std::fs::remove_file(info);
-        }
+    if path.parent() == Some(files.as_path())
+        && let Some(n) = path.file_name()
+    {
+        let info = home
+            .join(".local/share/Trash/info")
+            .join(format!("{}.trashinfo", n.to_string_lossy()));
+        let _ = std::fs::remove_file(info);
     }
 }
 

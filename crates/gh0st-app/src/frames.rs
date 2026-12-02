@@ -19,7 +19,8 @@ const VERSION: u32 = 1;
 const HEAD: usize = 64;
 const SLOT_HEAD: usize = 16;
 
-/// The whole panel: the most pixels a slot needs to hold.
+/// The CardputerZero panel's pixels: what a slot holds for a frame as big
+/// as its screen.
 pub const SCREEN_PX: usize = 320 * 170;
 
 pub struct Ring {

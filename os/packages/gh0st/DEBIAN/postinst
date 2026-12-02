@@ -2,12 +2,16 @@
 # Units change with an upgrade: systemd reads them again, and the update
 # and Store engines' folders exist before anything starts them.
 set -e
+# Older versions let some apps past sudo's password; dpkg keeps a
+# conffile a new version drops unless told.
+dpkg-maintscript-helper rm_conffile /etc/sudoers.d/gh0st-root-apps @GH0ST_VERSION@ gh0st -- "$@"
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     systemd-tmpfiles --create gh0st-update.conf gh0st-store.conf || true
 fi
-# Root grants in sudo's PAM stack (docs/isolation.md, Root apps). A missing
-# check counts as no: sudo asks for the password as before.
+# Apps no longer get root (docs/isolation.md): older versions' grant list
+# goes. dpkg already took their PAM profile, sudoers file and sudo shim.
+# The Store pins no Debian package out any more.
 if [ "$1" = configure ]; then
-    pam-auth-update --package || true
+    rm -f /etc/gh0st/root-apps /etc/apt/preferences.d/gh0st-store.pref
 fi

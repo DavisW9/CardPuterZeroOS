@@ -4,6 +4,7 @@
 //! is asked. Alone in its own test binary: it sets PATH and the update
 //! folders, and the SDK reaps every child of the process.
 
+use gh0st_app::Target;
 use gh0st_app::testing::Driver;
 use gh0st_core::update::{Group, Outcome, Package, Restart, State};
 use gh0st_update::app::Updates;
@@ -56,6 +57,15 @@ fn enter_confirm_password_then_the_install_unit_starts() {
 
     let mut d = Driver::new(Updates::new());
     d.wait(50);
+    // A pointer on the Enter pill asks as Enter does.
+    let (r, _) = d
+        .hits()
+        .into_iter()
+        .find(|(_, t)| matches!(t, Target::Command(_)))
+        .expect("the Enter pill");
+    d.click(r.x + r.w / 2, r.y + r.h / 2).wait(50);
+    assert_eq!(d.dialog().map(|d| d.0), Some("Install 1 update?"));
+    d.keys("esc").wait(50);
     // Enter on the ready list opens the card; Enter on the card says yes.
     d.keys("enter").wait(50).keys("enter");
     d.jobs(5000);

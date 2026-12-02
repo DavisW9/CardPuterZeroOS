@@ -515,15 +515,15 @@ impl Fs for Sftp {
         let Some(mut e) = self.attrs_of(p, LSTAT, path)? else {
             return Ok(None);
         };
-        if e.kind == Kind::Link {
-            if let Ok(Some(t)) = self.attrs_of(p, STAT, path) {
-                e.kind = if t.kind.is_dir() {
-                    Kind::LinkDir
-                } else {
-                    Kind::Link
-                };
-                e.size = t.size;
-            }
+        if e.kind == Kind::Link
+            && let Ok(Some(t)) = self.attrs_of(p, STAT, path)
+        {
+            e.kind = if t.kind.is_dir() {
+                Kind::LinkDir
+            } else {
+                Kind::Link
+            };
+            e.size = t.size;
         }
         e.name = name_of(path);
         Ok(Some(e))

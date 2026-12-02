@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, Mask4};
 use crate::color::Color;
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Glyph {
     pub cp: u32,
     pub w: u8,
@@ -30,6 +31,7 @@ const fn g(cp: u32, w: u32, h: u32, left: i32, top: i32, adv: u32, off: u32) -> 
     }
 }
 
+#[non_exhaustive]
 pub struct BakedFont {
     pub ascent: i32,
     pub descent: i32,

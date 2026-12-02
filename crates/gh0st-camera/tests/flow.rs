@@ -358,7 +358,7 @@ fn the_cpp_helper_speaks_the_same_wire() {
     // Mono, seventh of the looks: the preview turns grey, and a photo takes it.
     let grey = |drv: &mut Driver| {
         drv.frame().row(85)[110..210].iter().all(|&c| {
-            let [r, g, b] = gh0st_app::gfx::color::to_rgb8(c);
+            let [r, g, b] = gh0st_ui::color::to_rgb8(c);
             r.abs_diff(g) <= 12 && g.abs_diff(b) <= 12
         })
     };
@@ -472,4 +472,213 @@ fn video_has_no_look() {
     drv.keys("tab").pump(150);
     drv.keys("l\nl").pump(50);
     assert_eq!(saved_look(&drv).as_deref(), Some("slide"));
+}
+
+/// What the frame marked as tiles of the gallery, with their places.
+fn cells(drv: &mut Driver) -> Vec<(gh0st_ui::Rect, usize)> {
+    drv.hits()
+        .into_iter()
+        .filter_map(|(r, t)| match t {
+            gh0st_app::Target::Cell { i, .. } => Some((r, i)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tile_pressed_selects_it_and_its_release_opens_it() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "tile");
+    drv.keys("enter").pump(150);
+    drv.keys("enter").pump(150);
+    drv.keys("p").pump(200);
+    let tiles = cells(&mut drv);
+    assert_eq!(tiles.len(), 2);
+    let r = tiles[1].0;
+    drv.click(r.x + r.w / 2, r.y + r.h / 2).pump(200);
+    assert!(
+        cells(&mut drv).is_empty(),
+        "the shot opened on the whole screen"
+    );
+    drv.keys("esc").pump(200);
+    let at = drv.hits().into_iter().find_map(|(_, t)| match t {
+        gh0st_app::Target::Cell { at, .. } => Some(at),
+        _ => None,
+    });
+    assert_eq!(at, Some(1), "the one pressed");
+}
+
+#[test]
+fn a_press_on_either_half_of_a_shot_steps_and_on_the_bar_seeks() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "halves");
+    drv.keys("enter").pump(150);
+    drv.keys("tab\nenter").wait(400).pump(1200);
+    drv.keys("enter").pump(150);
+    // The video is the newest: first in the gallery, the photo second.
+    drv.keys("p").pump(200);
+    drv.keys("enter").pump(200);
+    let b = drv.frame().bounds();
+    drv.click(b.w * 3 / 4, b.h / 2).pump(200);
+    drv.keys("esc").pump(200);
+    let at = drv.hits().into_iter().find_map(|(_, t)| match t {
+        gh0st_app::Target::Cell { at, .. } => Some(at),
+        _ => None,
+    });
+    assert_eq!(at, Some(1), "the right half is the older shot");
+    drv.keys("left\nenter").pump(200);
+    drv.keys("enter").pump(300);
+    let bar = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the bar takes a pointer");
+    let accent = gh0st_ui::theme::MINT.accent;
+    let (x, y) = (bar.x + bar.w * 3 / 4, bar.y + bar.h / 2);
+    assert_ne!(drv.frame().get(x, y), accent);
+    drv.click(bar.x + bar.w * 4 / 5, y).pump(100);
+    assert_eq!(drv.frame().get(x, y), accent, "it went four fifths in");
+}
+
+#[test]
+fn the_light_slider_follows_a_drag() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "slider-drag");
+    drv.keys("7").pump(100);
+    let r = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the light's slider takes a pointer");
+    let accent = gh0st_ui::theme::MINT.accent;
+    let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
+    drv.press(r.x + r.w / 2, y).pump(100);
+    assert_ne!(drv.frame().get(end, y), accent);
+    drv.move_to(r.right() + 30, y).pump(100);
+    assert_eq!(
+        drv.frame().get(end, y),
+        accent,
+        "past the end it stops there"
+    );
+    drv.release(r.right() + 30, y).pump(100);
+    assert_eq!(drv.frame().get(end, y), accent);
+}
+
+#[test]
+fn a_press_on_the_light_slider_sets_the_light() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "slider");
+    drv.keys("7").pump(100);
+    let r = drv
+        .hits()
+        .into_iter()
+        .find(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+        .map(|h| h.0)
+        .expect("the light's slider takes a pointer");
+    let accent = gh0st_ui::theme::MINT.accent;
+    let (end, y) = (r.right() - 2, r.y + r.h / 2 + 1);
+    assert_ne!(
+        drv.frame().get(end, y),
+        accent,
+        "at 0 the knob is in the middle"
+    );
+    drv.click(r.right() - 1, y).pump(100);
+    assert_eq!(drv.frame().get(end, y), accent, "+2, at the end");
+    drv.click(r.x, y).pump(100);
+    assert_eq!(
+        drv.frame().get(r.x + 1, y),
+        accent,
+        "\u{2212}2, at the start"
+    );
+    assert!(drv.lint().is_empty());
+    // Its Esc pill closes it.
+    let esc = gh0st_app::codes::ESC;
+    let pill = drv
+        .hits()
+        .into_iter()
+        .find(|h| h.1 == gh0st_app::Target::Key(esc))
+        .map(|h| h.0)
+        .expect("Esc takes a pointer");
+    drv.click(pill.x + 2, pill.y + 2).pump(100);
+    let raw = drv
+        .hits()
+        .into_iter()
+        .any(|h| matches!(h.1, gh0st_app::Target::Raw(_)));
+    assert!(!raw, "the slider is gone");
+}
+
+#[test]
+fn a_pointer_works_the_rails() {
+    let _one = serial();
+    let (mut drv, _d) = start(Source::Fake { camera: true }, "rails");
+    let keys = |drv: &mut Driver| -> Vec<u16> {
+        drv.hits()
+            .into_iter()
+            .filter_map(|(_, t)| match t {
+                gh0st_app::Target::Key(k) => Some(k),
+                _ => None,
+            })
+            .collect()
+    };
+    use gh0st_app::codes::{C, F, X, Z};
+    let printed = keys(&mut drv);
+    for k in [Z, C, X, F] {
+        assert!(printed.contains(&k), "each printed key takes a pointer");
+    }
+    let raw = |drv: &mut Driver| {
+        drv.hits()
+            .into_iter()
+            .any(|h| matches!(h.1, gh0st_app::Target::Raw(_)))
+    };
+    // The light's value opens its slider.
+    let w = drv.frame().bounds().w;
+    drv.click(w - 20, 70).pump(100);
+    assert!(raw(&mut drv), "the light control is open");
+    drv.keys("esc").pump(100);
+    // The last shot opens the gallery.
+    drv.keys("enter").pump(300);
+    let h = drv.frame().bounds().h;
+    drv.click(20, h - 40).pump(200);
+    assert_eq!(cells(&mut drv).len(), 1, "the gallery, with the shot");
+}
+
+#[test]
+fn the_mouse_deletes_with_a_held_chip_and_closes_from_the_menu() {
+    use gh0st_app::Target;
+    let _one = serial();
+    let (mut drv, d) = start(Source::Fake { camera: true }, "mouse-delete");
+    drv.keys("enter").pump(150);
+    drv.keys("enter").pump(150);
+    assert_eq!(count(&d, Kind::Photo), 2);
+    drv.keys("p").pump(100);
+    let chip = drv
+        .hits()
+        .iter()
+        .find(|(_, t)| *t == Target::Chip(6))
+        .map(|h| h.0)
+        .expect("Delete on 6");
+    let (x, y) = (chip.x + chip.w / 2, chip.y + chip.h / 2);
+    drv.click(x, y).pump(50);
+    assert_eq!(count(&d, Kind::Photo), 2, "a click is too short");
+    drv.press(x, y).wait(1000).release(x, y).pump(50);
+    assert_eq!(count(&d, Kind::Photo), 1);
+    // The right button's menu, then its Delete row.
+    drv.keys("rclick 160 80").pump(50);
+    assert!(drv.menu_open());
+    let rows: Vec<_> = drv
+        .hits()
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Row { list: 255, .. }))
+        .map(|h| h.0)
+        .collect();
+    // Close app asks first: one click arms it, the second closes.
+    let row = rows[rows.len() - 1];
+    let (x, y) = (row.x + 10, row.y + row.h / 2);
+    drv.click(x, y).pump(50);
+    assert!(drv.menu_open() && !drv.quit(), "it says press again");
+    assert!(drv.lint().is_empty());
+    drv.click(x, y).pump(50);
+    assert!(drv.quit());
 }

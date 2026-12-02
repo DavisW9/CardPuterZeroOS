@@ -5,5 +5,5 @@ Comment=Display, sound, appearance
 Exec=/usr/bin/gh0st-settings
 Icon=gh0st:settings
 Terminal=false
-X-Gh0st-Bars=both
 X-Gh0st-Sandbox=false
+X-Gh0st-Screen=any

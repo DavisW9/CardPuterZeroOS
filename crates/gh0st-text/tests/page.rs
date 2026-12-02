@@ -51,7 +51,22 @@ fn undo_and_redo_reach_the_saved_text() {
 fn closing_with_changes_asks_to_save() {
     let p = temp("quit.txt", b"keep\n");
     let mut d = open(&p, KeyModel::Modeless);
-    d.keys("type x\nesc");
+    // Esc has nothing to do on a saved file, and asks about an edited
+    // one: the bar's back arrow says which.
+    d.listen().shell_hello(&["5", "bar"]);
+    let arrow = |d: &mut Driver| {
+        d.frame();
+        let bars: Vec<String> = d
+            .heard()
+            .into_iter()
+            .filter(|m| m.starts_with("bar"))
+            .collect();
+        bars.last().map(|b| b.ends_with(" 1"))
+    };
+    assert_eq!(arrow(&mut d), Some(false));
+    d.keys("type x");
+    assert_eq!(arrow(&mut d), Some(true));
+    d.keys("esc");
     assert_eq!(d.dialog().map(|(t, _)| t), Some("Save quit.txt?"));
     d.keys("enter");
     d.wait(100);
@@ -214,7 +229,8 @@ fn wrapping(p: &Path, wrap: bool) -> Driver {
         wrap: Some(wrap),
         ..Options::default()
     };
-    let mut d = Driver::new(Editor::open(Some(p), opts));
+    // The panel: where a line wraps follows the screen's width.
+    let mut d = Driver::sized(Editor::open(Some(p), opts), 320, 170);
     d.wait(100);
     d
 }

@@ -8,6 +8,7 @@ use crate::color::Color;
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IconSize {
     /// A top-bar slot.
     Tiny = 12,

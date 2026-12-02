@@ -22,10 +22,40 @@ cargo test --workspace
 | Design lint | `gh0st_ui::lint`, the mockups, `crates/gh0st-settings/tests/pages.rs` | every screen in every palette keeps design.md's rules |
 | Source rules | `crates/gh0st-ui/tests/rules.rs` | colours and faces only from the theme; no em dash |
 | Idle budget | `Driver::idle_wakes`, `crates/gh0st-settings/tests/pages.rs` | an idle page wakes for the clock and nothing else |
+| Languages | `crates/gh0st-app-c/tests/languages.rs` | the C, C++ and Python hellos and a tour, built against the library, draw what the same pages in Rust draw; the header names exactly what the library exports; a language whose compiler or `python3` is missing is skipped with a line |
 | Store mirror | `os/store/test_mirror.py` | CI's mirror of M5's catalog, from a fixture registry |
+| Store registry | `gh0st_core::registry`, `crates/gh0st/tests/store_sim.rs` | the engine reads the same fixture registry as CI does, mangled registries never panic, and a bad list changes nothing |
 | Sandbox | `crates/gh0st-core/tests/sandbox_run.rs` | an app in a real bwrap keeps its files and reaches no secret, start file, process or network; runs where bwrap and user namespaces work (CI sets the sysctl Ubuntu's AppArmor needs) |
 | Compat suites | `crates/gh0st-keyringd/tests/compat.sh`, `crates/gh0st-session/tests/compat.sh`, `crates/gh0st/tests/keyring_sim.sh` | real D-Bus clients against our session services on a private bus, and the shell with both daemons |
 | Device | `scripts/measure.sh` | PSS, wakeups and CPU at idle, before a release; `boot` gives the last boot, from the kernel to the shell's first frame |
+
+## Sim scripts
+
+`--sim DIR` on the shell or an SDK app reads one step a line from stdin
+(`crates/gh0st-core/src/script.rs`), and `Driver::keys` takes the same:
+
+| Line | Does |
+|---|---|
+| `s`, `enter`, `fn+z` | Taps a key, with a modifier held |
+| `type notes` | Taps each character |
+| `down esc`, `up esc` | Presses a key and holds it, or lets it go. Alone, `down` and `up` tap the arrows |
+| `wait 3500` | Lets time pass, in ms |
+| `move 40 60` | Moves the pointer to x 40, y 60, in screen pixels |
+| `click 40 60` | Moves there, presses the button and lets it go |
+| `press 40 60`, `release 40 60` | Moves there, then presses or lets go: a `move` between them drags |
+| `wheel 40 60 2` | Turns the wheel over that spot: positive is down |
+| `rclick 40 60` | The right button there: the menu, on what is under it |
+| `mclick 40 60`, `back 40 60` | The middle button, or a side button for back, there: Esc |
+| `mdown 40 60`, `mup 40 60` | The middle button down there, then up: a hold between them closes the app in front |
+| `rdown 40 60`, `rup 40 60` | The right button down there, then up: a hold between them closes a stock app |
+| `touch press 40 60` | A finger: `touch` before `move`, `click`, `press` or `release` |
+| `cancel` | The mouse goes with its button down: the press ends with no click |
+
+An SDK app takes a pointer line as the shell would forward it. The shell
+takes it as its mouse: it draws the cursor into the sim's slot 2, acts on
+its own screens, and forwards to a linked app (`crates/gh0st/tests/bar_sim.rs`
+runs those against a fake app). With `GH0ST_LOG=debug` it logs `cursor at`,
+`cursor hidden` and each `pointer` it sends.
 
 ## On a device
 
@@ -55,6 +85,14 @@ needed, and the tests stub every system tool they touch.
   to look at.
 - **No golden images.** The lint holds the rules a picture would; a change
   of look is reviewed by eye from the mockups.
+- **A page fits other screens.** `GH0ST_SIZE=320x240 cargo test` draws
+  every mockup at that size under the lint, the shell's included, and the
+  whole suite passes there. The shell's sims run at that size too. A test that counts the panel's rows asks for the panel:
+  `Driver::sized(page, 320, 170)`. The camera's helper makes panel-sized
+  previews, so its picture is the panel's size on a bigger screen.
+- **A refactor keeps its pixels.** `scripts/frames-hash.sh` hashes every
+  mockup, with the clock fixed by `GH0ST_CLOCK`. Run it before and after and
+  diff the two. The hashes are not kept.
 - **Shared keys have one reader.** A key more than one program reads is
   named in `gh0st_core::config::key`, with its default in one place.
 - **Each setting has one home.** `no_setting_is_on_two_pages` fails if an

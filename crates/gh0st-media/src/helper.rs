@@ -1,7 +1,7 @@
 //! Starting `gh0st-mediad` and talking to it, as an SDK sidecar.
 
 use crate::proto::{Cmd, Event};
-use gh0st_app::frames::{Ring, SCREEN_PX};
+use gh0st_app::frames::Ring;
 use gh0st_app::sidecar::{self, Env, Link, Sidecar};
 use std::io;
 use std::os::fd::RawFd;
@@ -53,8 +53,9 @@ pub struct Helper {
 }
 
 impl Helper {
-    pub fn start(source: &Source) -> io::Result<Helper> {
-        let ring = Ring::create(c"gh0st-media", SLOTS, SCREEN_PX)?;
+    /// Starts the helper with a ring for frames of up to `screen_px`.
+    pub fn start(source: &Source, screen_px: usize) -> io::Result<Helper> {
+        let ring = Ring::create(c"gh0st-media", SLOTS, screen_px)?;
         let side = match source {
             Source::Exec(argv) => Sidecar::spawn(argv, ENV, ring)?,
             Source::Fake => Sidecar::thread(ring, crate::fake::serve)?,

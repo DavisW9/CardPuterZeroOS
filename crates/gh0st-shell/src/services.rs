@@ -124,10 +124,11 @@ impl Services {
         cmd.arg(which.program())
             .stdin(Stdio::null())
             .env(which.env(), child_fd.to_string());
-        if which == Which::Keyring && self.sim {
-            if let Some(v) = std::env::var_os("GH0ST_KEYRING_VAULT") {
-                cmd.arg("--vault").arg(v);
-            }
+        if which == Which::Keyring
+            && self.sim
+            && let Some(v) = std::env::var_os("GH0ST_KEYRING_VAULT")
+        {
+            cmd.arg("--vault").arg(v);
         }
         // SAFETY: fcntl is async-signal-safe: the child alone keeps its end
         // open across exec.

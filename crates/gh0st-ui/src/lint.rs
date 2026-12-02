@@ -66,10 +66,10 @@ fn on() -> bool {
 
 fn found(msg: String) {
     FOUND.with(|f| {
-        if let Some(v) = f.borrow_mut().as_mut() {
-            if !v.contains(&msg) {
-                v.push(msg);
-            }
+        if let Some(v) = f.borrow_mut().as_mut()
+            && !v.contains(&msg)
+        {
+            v.push(msg);
         }
     });
 }

@@ -3,9 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::widgets::{self, Hint};
 use gh0st_app::prelude::*;
+use gh0st_ui::widgets;
 
 use crate::app::Shared;
 use crate::hid::usage::{key, mods};
@@ -151,31 +150,20 @@ impl Slides {
     }
 
     pub fn draw(&self, ui: &mut Ui) {
-        let a = ui.area();
         let t = *ui.theme();
-        let c = ui.canvas();
         let secs = self.elapsed().as_secs();
         let clock = format!("{}:{:02}", secs / 60, secs % 60);
         let ink = if self.running() { t.c.fg } else { t.c.muted };
-        let big = Rect::new(a.x, a.y + t.m.margin_v, a.w, t.m.row_h + t.m.pad * 2);
-        widgets::text_centre(c, t.f.big, big, &clock, ink);
+        // ui.big fills the rest in fg: the clock is a band, muted while paused.
+        let big = ui.take(t.m.row_h + t.m.pad * 2);
+        widgets::text_centre(ui.canvas(), t.f.big, big, &clock, ink);
         let mut line = words::slide(self.slide);
         if self.black {
             line.push_str(" \u{b7} black");
         }
-        let r = Rect::new(a.x, big.bottom(), a.w, t.m.line_h);
-        widgets::text_centre(c, t.f.body, r, &line, t.c.soft());
-        let hints = [
-            Hint {
-                key: "Space",
-                label: "next",
-            },
-            Hint {
-                key: "Bksp",
-                label: "back",
-            },
-        ];
-        let w = widgets::key_row_w(&t, &hints);
-        widgets::key_row(c, &t, a.x + (a.w - w) / 2, r.bottom() + t.m.pad, &hints);
+        let r = ui.take(t.m.line_h);
+        widgets::text_centre(ui.canvas(), t.f.body, r, &line, t.c.soft());
+        ui.space(t.m.pad);
+        ui.keys(&[KeyHint::new("Space", "next"), KeyHint::new("Bksp", "back")]);
     }
 }

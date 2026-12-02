@@ -95,10 +95,10 @@ impl<'a> Line<'a> {
             } else {
                 Cell::new(base, &pen)
             };
-            if chars.next().is_some() {
-                if let Some(id) = clusters.intern(s) {
-                    c = c.with_cluster(id);
-                }
+            if chars.next().is_some()
+                && let Some(id) = clusters.intern(s)
+            {
+                c = c.with_cluster(id);
             }
             out.push(c);
             if w == 2 {

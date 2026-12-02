@@ -432,6 +432,38 @@ fn an_app_closed_behind_forgets_its_opener() {
 }
 
 #[test]
+fn an_app_on_a_newer_sdk_does_not_open_and_one_on_v1_does() {
+    let s = Sim::new("sdk");
+    s.app(
+        "a",
+        "Alpha",
+        "",
+        "X-Gh0st-SDK=2\n",
+        &["wait 400".into(), "exit".into()],
+    );
+    s.app(
+        "b",
+        "Beta",
+        "",
+        "X-Gh0st-SDK=1\n",
+        &["wait 400".into(), "exit".into()],
+    );
+    let (log, shell) = s.run("wait 600\nenter\nwait 500\nright\nenter\nwait 1500\n");
+    in_order(
+        &shell,
+        &[
+            "Alpha needs SDK v2, this shell knows up to v1",
+            "toast Alpha needs a newer Gh0st OS",
+            "started Beta",
+        ],
+    );
+    assert!(!shell.contains("started Alpha"), "{shell}");
+    assert!(!log.contains("a argv"), "{log}");
+    // `bar` and `pointer` follow the display; the rest is fixed.
+    in_order(&log, &["b argv", "b got hello 5", "home keys"]);
+}
+
+#[test]
 fn a_name_that_is_not_utf8_is_an_error_not_a_panic() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

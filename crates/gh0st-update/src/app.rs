@@ -5,12 +5,12 @@
 
 use crate::packages::Packages;
 use crate::words;
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::widgets::{self, Hint, Row as WRow, Trailing};
 use gh0st_app::helper::{Finished, Helper};
 use gh0st_app::prelude::*;
 use gh0st_app::system;
 use gh0st_core::update::{self, Group, MIN_BATTERY, Outcome, Phase, Progress, Restart, State};
+use gh0st_ui::Rect;
+use gh0st_ui::widgets::{self, Row as WRow, Trailing};
 
 const APP_ICON: &str = "refresh-cw";
 /// Dialog ids.
@@ -282,24 +282,19 @@ impl Updates {
     }
 
     fn draw_ready(&self, ui: &mut Ui) {
+        column(ui, |ui| self.ready_column(ui));
+    }
+
+    fn ready_column(&self, ui: &mut Ui) {
         let st = &self.state;
-        let a = ui.area();
         let t = *ui.theme();
-        let c = ui.canvas();
-        let head = Rect::new(a.x + 15, a.y + 4, a.w - 30, 18);
         let title = format!(
             "{} · {}",
             words::updates(st.packages.len()),
             update::size_text(st.download())
         );
-        widgets::text_in(c, t.f.body_bold, head, &title, t.c.fg);
-        let keys = [Hint {
-            key: "Enter",
-            label: "install",
-        }];
-        let kw = widgets::key_row_w(&t, &keys);
-        widgets::key_row(c, &t, head.right() - kw, head.y + 1, &keys);
-        let mut y = head.bottom() + 3;
+        let keys = [KeyHint::new("Enter", "install").runs(CMD_INSTALL)];
+        ui.header(&Header::new(&title).keys(&keys));
         let groups: Vec<(Group, Vec<&update::Package>)> =
             [Group::Gh0st, Group::Security, Group::System]
                 .into_iter()
@@ -316,8 +311,9 @@ impl Updates {
         }
         let notes_h = notes.len() as i32 * t.m.line_h;
         // Every group shows: with no room for their notes, one line each.
-        let room = a.bottom() - y - notes_h;
-        let full = groups.len() as i32 * t.m.app_row_h <= room;
+        // A summary, not a list: Enter installs them all, so no row is
+        // selected.
+        let full = groups.len() as i32 * t.m.app_row_h <= ui.rest().h - notes_h;
         let row_h = if full { t.m.app_row_h } else { t.m.row_h };
         for (g, mine) in groups {
             let count = mine.len().to_string();
@@ -337,30 +333,24 @@ impl Updates {
                 label: words::group_name(g),
                 trailing: Trailing::Tag(&count, tone),
             };
-            let r = Rect::new(a.x + t.m.margin, y, a.w - 2 * t.m.margin, row_h);
+            let r = ui.take(row_h);
             if full {
-                widgets::note_row(c, &t, r, &row, &words::group_note(&mine), false);
+                widgets::note_row(ui.canvas(), &t, r, &row, &words::group_note(&mine), false);
             } else {
-                widgets::list_row(c, &t, r, &row, false);
+                widgets::list_row(ui.canvas(), &t, r, &row, false);
             }
-            y += row_h;
         }
-        if y + notes_h <= a.bottom() {
+        let rest = ui.rest();
+        if rest.h >= notes_h {
             for (i, note) in notes.iter().enumerate() {
-                let r = Rect::new(
-                    a.x + t.m.margin,
-                    a.bottom() - notes_h + i as i32 * t.m.line_h,
-                    a.w - 2 * t.m.margin,
-                    t.m.line_h,
-                );
-                widgets::text_in(c, t.f.small, r, note, t.c.muted);
+                let y = rest.bottom() - notes_h + i as i32 * t.m.line_h;
+                let r = Rect::new(rest.x, y, rest.w, t.m.line_h);
+                widgets::text_in(ui.canvas(), t.f.small, r, note, t.c.muted);
             }
         }
     }
 
     fn draw_busy(&self, ui: &mut Ui, p: &Progress) {
-        let a = ui.area();
-        let t = *ui.theme();
         let n = self.state.packages.len();
         let title = match (p.install, p.phase) {
             (true, _) if p.item == update::UNUSED_ITEM => "Removing unused packages".to_string(),
@@ -393,38 +383,24 @@ impl Updates {
         } else {
             "Keep it on until it is done."
         };
-        let c = ui.canvas();
-        let w = a.w - 30;
-        widgets::text_in(
-            c,
-            t.f.body_bold,
-            Rect::new(a.x + 15, a.y + 8, w, 18),
-            &title,
-            t.c.fg,
-        );
-        widgets::progress(
-            c,
-            &t,
-            Rect::new(a.x + 15, a.y + 30, w, 24),
-            &label,
-            p.percent,
-            self.phase,
-        );
-        widgets::text_in(
-            c,
-            t.f.small,
-            Rect::new(a.x + 15, a.y + 58, w, 14),
-            note,
-            t.c.muted,
-        );
-        if p.install || self.starting == Some(true) {
-            let step = match p.phase {
-                Phase::Lists | Phase::Download => 1,
-                Phase::Install | Phase::Clean => 2,
-            };
-            let r = Rect::new(a.x + 15, a.bottom() - 34, w, 26);
-            widgets::stepper(c, &t, r, &["Check", "Download", "Install", "Restart"], step);
-        }
+        let steps = p.install || self.starting == Some(true);
+        column(ui, |ui| {
+            ui.header(&Header::new(&title));
+            ui.progress(&label, p.percent, self.phase);
+            ui.note(note);
+            if steps {
+                let step = match p.phase {
+                    Phase::Lists | Phase::Download => 1,
+                    Phase::Install | Phase::Clean => 2,
+                };
+                // At the foot, where it stays as the lines above change.
+                let t = *ui.theme();
+                ui.space(ui.rest().h - t.m.stepper_h - t.m.margin_v);
+                let r = ui.take(t.m.stepper_h);
+                let names = ["Check", "Download", "Install", "Restart"];
+                widgets::stepper(ui.canvas(), &t, r, &names, step);
+            }
+        });
     }
 
     fn draw_problem(&self, ui: &mut Ui, o: Outcome) {
@@ -523,7 +499,7 @@ impl Page for Updates {
         }
     }
 
-    fn resume(&mut self, cx: &mut Cx) {
+    fn uncovered(&mut self, cx: &mut Cx) {
         self.reload();
         self.sync_segment(cx);
     }
@@ -713,6 +689,14 @@ impl Page for Updates {
             View::Problem(o) => self.draw_problem(ui, o),
         }
     }
+}
+
+/// The page a margin in from each side: the rows fill it and the text
+/// lines up with a plain row's label.
+fn column(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
+    let a = ui.area();
+    let m = ui.theme().m;
+    ui.region(Rect::new(a.x + m.margin, a.y, a.w - 2 * m.margin, a.h), f);
 }
 
 fn state_mtime() -> Option<std::time::SystemTime> {

@@ -8,21 +8,44 @@
 //! down esc          press and hold
 //! up esc            release
 //! wait 3500         let time pass, in milliseconds
+//! move 40 60        the pointer to x 40, y 60, in screen pixels
+//! click 40 60       move there, press the button and let it go
+//! press 40 60       move there and press; `release X Y` lets go there
+//! wheel 40 60 2     turn the wheel over it: 2 notches down, -2 up
+//! rclick 40 60      the right button there: the menu
+//! rdown 40 60       the right button down there; `rup X Y` lets it go
+//! mclick 40 60      the middle button there: back
+//! back 40 60        a side button for back there
+//! mdown 40 60       the middle button down there; `mup X Y` lets it go
+//! touch press 40 60 a finger: `touch` before move, click, press, release
+//! cancel            the mouse is pulled out with its button down
 //! # comment
 //! ```
 
 use crate::keys::{self, code};
+use crate::pointer::{self, Kind};
 use std::collections::VecDeque;
 use std::os::fd::RawFd;
+
+/// One step of a script, due at its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A key event: code and value, as evdev's.
+    Key(u16, i32),
+    Pointer(pointer::Event),
+}
 
 const TAP_GAP_MS: u64 = 30;
 
 pub struct Script {
     fd: RawFd,
     buf: Vec<u8>,
-    queue: VecDeque<(u64, u16, i32)>,
+    queue: VecDeque<(u64, Step)>,
     /// When the last queued event happens; later lines follow it.
     cursor: u64,
+    /// Where the last pointer line left the pointer: a line there again
+    /// makes no motion, as a still mouse sends none.
+    at: Option<(i32, i32)>,
     eof: bool,
 }
 
@@ -34,6 +57,7 @@ impl Script {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: false,
         }
     }
@@ -45,6 +69,7 @@ impl Script {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         for l in text.lines() {
@@ -53,9 +78,9 @@ impl Script {
         s
     }
 
-    /// Every queued event, in order, without times.
-    pub fn drain_all(&mut self) -> Vec<(u16, i32)> {
-        self.queue.drain(..).map(|(_, c, v)| (c, v)).collect()
+    /// Every queued step, in order, without times.
+    pub fn drain_all(&mut self) -> Vec<Step> {
+        self.queue.drain(..).map(|(_, s)| s).collect()
     }
 
     /// Stdin until it ends, then nothing (poll ignores a negative fd).
@@ -115,8 +140,77 @@ impl Script {
     }
 
     fn push(&mut self, now: u64, code: u16, value: i32) {
+        self.step(now, Step::Key(code, value));
+    }
+
+    fn step(&mut self, now: u64, s: Step) {
         let t = self.at(now);
-        self.queue.push_back((t, code, value));
+        self.queue.push_back((t, s));
+    }
+
+    /// `move`, `click`, `press`, `release`, `wheel`, `rclick`, `mclick`,
+    /// `back`, `mdown`, `mup`, `rdown`, `rup` and `cancel`, each after `touch` for a finger, or false if
+    /// `verb` is none of them.
+    fn pointer(&mut self, now: u64, verb: &str, rest: &str) -> bool {
+        let (verb, rest, cursor) = match verb {
+            "touch" => {
+                let (v, r) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+                (v, r, false)
+            }
+            _ => (verb, rest, true),
+        };
+        if verb == "cancel" {
+            let (x, y) = self.at.unwrap_or((0, 0));
+            let e = pointer::Event {
+                kind: Kind::Cancel,
+                x,
+                y,
+                cursor,
+            };
+            self.step(now, Step::Pointer(e));
+            return true;
+        }
+        let n: Vec<i32> = rest
+            .split_whitespace()
+            .map_while(|w| w.parse().ok())
+            .collect();
+        let kinds: &[Kind] = match (verb, n.len()) {
+            ("move", 2) => &[Kind::Move],
+            ("click", 2) => &[Kind::Move, Kind::Press, Kind::Release],
+            ("press", 2) => &[Kind::Move, Kind::Press],
+            ("release", 2) => &[Kind::Move, Kind::Release],
+            ("wheel", 3) => &[Kind::Move, Kind::Wheel(n[2])],
+            ("rclick", 2) => &[Kind::Move, Kind::Menu, Kind::MenuUp],
+            ("rdown", 2) => &[Kind::Move, Kind::Menu],
+            ("rup", 2) => &[Kind::Move, Kind::MenuUp],
+            ("mclick" | "back", 2) => &[Kind::Move, Kind::Back, Kind::BackUp],
+            ("mdown", 2) => &[Kind::Move, Kind::Back],
+            ("mup", 2) => &[Kind::Move, Kind::BackUp],
+            (
+                "move" | "click" | "press" | "release" | "wheel" | "rclick" | "mclick" | "back"
+                | "mdown" | "mup" | "rdown" | "rup",
+                _,
+            ) => {
+                eprintln!(
+                    "sim: {verb} wants x and y{}",
+                    if verb == "wheel" { " and notches" } else { "" }
+                );
+                return true;
+            }
+            _ => return false,
+        };
+        let moved = self.at != Some((n[0], n[1]));
+        self.at = Some((n[0], n[1]));
+        for &kind in kinds.iter().filter(|&&k| moved || k != Kind::Move) {
+            let e = pointer::Event {
+                kind,
+                x: n[0],
+                y: n[1],
+                cursor,
+            };
+            self.step(now, Step::Pointer(e));
+        }
+        true
     }
 
     fn tap(&mut self, now: u64, code: u16) {
@@ -129,6 +223,9 @@ impl Script {
             return;
         }
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+        if self.pointer(now, verb, rest) {
+            return;
+        }
         match verb {
             "wait" => self.cursor = self.cursor.max(now) + rest.trim().parse::<u64>().unwrap_or(0),
             "type" => {
@@ -145,7 +242,8 @@ impl Script {
                     }
                 }
             }
-            "down" | "up" => match keys::code_for_name(rest.trim()) {
+            // Alone, they are the arrows.
+            "down" | "up" if !rest.is_empty() => match keys::code_for_name(rest.trim()) {
                 Some(k) => self.push(now, k, (verb == "down") as i32),
                 None => eprintln!("sim: unknown key {rest:?}"),
             },
@@ -177,14 +275,14 @@ impl Script {
         }
     }
 
-    /// Events whose time has come.
-    pub fn due(&mut self, now: u64, out: &mut Vec<(u16, i32)>) {
-        while let Some(&(at, c, v)) = self.queue.front() {
+    /// Steps whose time has come.
+    pub fn steps(&mut self, now: u64, out: &mut Vec<Step>) {
+        while let Some(&(at, s)) = self.queue.front() {
             if at > now {
                 break;
             }
             self.queue.pop_front();
-            out.push((c, v));
+            out.push(s);
         }
     }
 }
@@ -199,12 +297,19 @@ mod tests {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         for l in text.lines() {
             s.parse(l.trim(), 0);
         }
-        s.queue.into_iter().map(|(_, c, v)| (c, v)).collect()
+        s.queue
+            .into_iter()
+            .filter_map(|(_, s)| match s {
+                Step::Key(c, v) => Some((c, v)),
+                Step::Pointer(_) => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -216,6 +321,16 @@ mod tests {
         );
         assert_eq!(script("down esc\nup esc"), [(code::ESC, 1), (code::ESC, 0)]);
         assert_eq!(script("type Ab").len(), 6);
+        assert_eq!(
+            script("down\nup"),
+            [
+                (code::DOWN, 1),
+                (code::DOWN, 0),
+                (code::UP, 1),
+                (code::UP, 0)
+            ],
+            "alone, the arrows"
+        );
     }
 
     #[test]
@@ -225,6 +340,7 @@ mod tests {
             buf: Vec::new(),
             queue: VecDeque::new(),
             cursor: 0,
+            at: None,
             eof: true,
         };
         s.parse("down esc", 1000);
@@ -232,5 +348,76 @@ mod tests {
         s.parse("up esc", 1000);
         let times: Vec<u64> = s.queue.iter().map(|e| e.0).collect();
         assert_eq!(times[1] - times[0], 3500 + TAP_GAP_MS);
+    }
+
+    #[test]
+    fn pointer_lines_move_and_press_where_they_say() {
+        let mut s = Script::from_text("click 40 60\nwheel 1 2 -3\nrelease 5\ncancel\nesc");
+        let steps = s.drain_all();
+        let kinds: Vec<(Kind, i32, i32)> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some((e.kind, e.x, e.y)),
+                Step::Key(..) => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (Kind::Move, 40, 60),
+                (Kind::Press, 40, 60),
+                (Kind::Release, 40, 60),
+                (Kind::Move, 1, 2),
+                (Kind::Wheel(-3), 1, 2),
+                (Kind::Cancel, 1, 2),
+            ]
+        );
+        assert_eq!(
+            steps.last(),
+            Some(&Step::Key(code::ESC, 0)),
+            "a short line is not a key"
+        );
+        let mut s = Script::from_text("rclick 3 4\nmclick 3 4\nback 5 6\ntouch press 7 8");
+        let evs: Vec<pointer::Event> = s
+            .drain_all()
+            .into_iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some(e),
+                Step::Key(..) => None,
+            })
+            .collect();
+        let kinds: Vec<Kind> = evs.iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::Move,
+                Kind::Menu,
+                Kind::MenuUp,
+                Kind::Back,
+                Kind::BackUp,
+                Kind::Move,
+                Kind::Back,
+                Kind::BackUp,
+                Kind::Move,
+                Kind::Press
+            ]
+        );
+        assert!(evs[..8].iter().all(|e| e.cursor));
+        assert!(!evs[9].cursor, "a finger draws no cursor");
+        let mut s = Script::from_text("mdown 3 4\nmup 3 4");
+        let kinds: Vec<Kind> = s
+            .drain_all()
+            .into_iter()
+            .filter_map(|s| match s {
+                Step::Pointer(e) => Some(e.kind),
+                Step::Key(..) => None,
+            })
+            .collect();
+        assert_eq!(kinds, [Kind::Move, Kind::Back, Kind::BackUp]);
+        // In order with the keys around them.
+        let mut s = Script::from_text("s\nmove 1 1\ns");
+        let mut out = Vec::new();
+        s.steps(u64::MAX, &mut out);
+        assert!(matches!(out[2], Step::Pointer(_)), "{out:?}");
     }
 }

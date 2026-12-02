@@ -30,8 +30,9 @@ pub enum Origin {
     /// A portal request of `gh0st session`, by its id and what it asks:
     /// `account` or `wallpaper`, the verb of the answer.
     Portal(u64, &'static str),
-    /// An app's sudo, through `gh0st-askpass`, by the helper's id.
-    Sudo(u64),
+    /// An app about to open declares what is off until the user says
+    /// (`X-Gh0st-Permissions`), by its desktop file.
+    Launch(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +238,10 @@ impl Prompts {
                 if k.state != State::Press {
                     return Action::None;
                 }
-                if !matches!(a.origin, Origin::Daemon(_) | Origin::Portal(..)) {
+                if !matches!(
+                    a.origin,
+                    Origin::Daemon(_) | Origin::Portal(..) | Origin::Launch(_)
+                ) {
                     return Action::None;
                 }
                 // On chips, not Enter: Enter is the key a typing user hits
@@ -330,7 +334,7 @@ pub fn bar(origin: &Origin) -> (&'static str, &'static str) {
         Origin::Portal(_, "wallpaper") => ("images", "Wallpaper"),
         Origin::Portal(_, "shot") => ("camera", "Screenshot"),
         Origin::Portal(_, "color") => ("palette", "Pick a colour"),
-        Origin::Sudo(_) => ("shield", "Root"),
+        Origin::Launch(_) => ("keyboard", "Permissions"),
         _ => ("key-round", "Keyring"),
     }
 }
@@ -339,7 +343,7 @@ impl View<'_> {
     fn title(&self) -> &str {
         match (&self.ask.origin, &self.ask.kind) {
             (Origin::Stale, _) => "Update the keyring",
-            (Origin::Sudo(_), _) => "Allow root?",
+            (Origin::Launch(_), _) => "Direct keyboard?",
             (_, Kind::Password { reason, .. }) if reason.contains(" wants to show ") => {
                 "Show a secret"
             }
@@ -393,6 +397,18 @@ pub(crate) fn wrap(f: gh0st_ui::font::Font, s: &str, w: i32, max: usize) -> Vec<
 
 /// The prompt over the shell's ground: the top bar, a card, and keys.
 pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
+    draw_marked(c, t, status, v, &mut |_, _| {});
+}
+
+/// [`draw`], telling `mark` where the card went (with no key) and where
+/// each key pill went (with its key's name), for a pointer.
+pub fn draw_marked(
+    c: &mut Canvas,
+    t: &Theme,
+    status: &Status,
+    v: &View,
+    mark: &mut dyn FnMut(Rect, &str),
+) {
     if v.ask.kind == Kind::PickColor {
         return draw_picker(c, t, v.at);
     }
@@ -457,6 +473,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
     };
     let r = Rect::new(t.m.dialog_margin, y, w, h);
     let body = widgets::card(c, t, r, v.title(), t.c.accent);
+    mark(r, "");
     let mut y = body.y;
     if field {
         let fr = Rect::new(body.x, y, body.w, t.m.field_h);
@@ -482,7 +499,6 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
     if field {
         let enter = match v.ask.origin {
             Origin::Stale => "update",
-            Origin::Sudo(_) => "allow",
             _ => "unlock",
         };
         let hints = [
@@ -495,7 +511,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
                 label: enter,
             },
         ];
-        widgets::hint_bar(c, t, &hints, None);
+        widgets::hint_bar_marked(c, t, &hints, None, mark);
     } else {
         let ky = body.bottom() - t.m.pill_h;
         let hints = [Hint {
@@ -503,6 +519,10 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
             label: "deny",
         }];
         widgets::key_row(c, t, body.x, ky, &hints);
+        mark(
+            Rect::new(body.x, ky, widgets::key_row_w(t, &hints), t.m.pill_h),
+            "Esc",
+        );
         let none = Chip::default();
         let once = Chip {
             icon: "check",
@@ -518,17 +538,25 @@ pub fn draw(c: &mut Canvas, t: &Theme, status: &Status, v: &View) {
     }
 }
 
+/// The crosshair's ink over `under`: the palette's text or ground,
+/// whichever stands out more there. A light palette's text is dark, so
+/// lightness alone would hide it on a dark picture.
+fn reticle_ink(t: &Theme, under: gh0st_ui::Color) -> gh0st_ui::Color {
+    use gh0st_ui::color::contrast;
+    if contrast(t.c.fg, under) >= contrast(t.c.bg, under) {
+        t.c.fg
+    } else {
+        t.c.bg
+    }
+}
+
 /// The frozen screen, whole, with a crosshair and what is under it: a
 /// swatch, its hex, and the keys. The card keeps away from the crosshair.
 fn draw_picker(c: &mut Canvas, t: &Theme, at: (i32, i32)) {
     let all = c.bounds();
     c.clear(all, t.c.bg);
     let under = c.get(at.0, at.1);
-    let ink = if gh0st_ui::color::luminance(under) > 0.5 {
-        t.c.bg
-    } else {
-        t.c.fg
-    };
+    let ink = reticle_ink(t, under);
     let (x, y) = at;
     let (g, a) = (RETICLE_GAP, RETICLE_GAP + RETICLE_ARM);
     c.hline(x - a, x - g, y, ink);
@@ -712,6 +740,18 @@ mod tests {
             Action::Answer(Origin::Portal(4, "account"), Answer::Once)
         );
         assert_eq!(p.key(&key(30, Some('a')), T), Action::None);
+    }
+
+    #[test]
+    fn the_crosshair_stands_out_in_a_light_palette_too() {
+        use gh0st_ui::color::{contrast, rgb};
+        for p in gh0st_ui::theme::PALETTES {
+            let t = Theme::new(*p);
+            for under in [rgb(0, 0, 0), rgb(255, 255, 255)] {
+                let ink = reticle_ink(&t, under);
+                assert!(contrast(ink, under) >= 4.5, "{} on {under:#x}", p.name);
+            }
+        }
     }
 
     #[test]

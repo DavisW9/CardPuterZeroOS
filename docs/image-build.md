@@ -15,6 +15,7 @@ os/build.sh debs            # build our packages and the drivers
 os/build.sh image release   # os/out/gh0st-release-YYYYMMDD.img.xz
 os/build.sh check release   # tier 1 checks
 os/build.sh smoke           # first boot of the image in QEMU, about 10 min
+os/build.sh sdk             # the SDK kit for C, C++ and Python apps, os/out/sdk
 ```
 
 A clean build takes about ten minutes. `.github/workflows/os.yml` runs the
@@ -142,8 +143,7 @@ Only `gpg` is in, not `gnupg`: no agent, no keyserver. `alsa-utils` comes
 without its mixer restore: gh0st-base masks `alsa-restore.service`,
 `alsa-state.service` and its udev rule, so a boot never resets the codec.
 A device flashed before them gets them from the migration
-`0005-app-tools`. What else an app uses but doesn't ask for, the Store
-installs with it (docs/store.md, Extras).
+`0005-app-tools`.
 
 **ffmpeg.** `ffmpeg` and `ffprobe` are in the image for the terminal and
 Store apps. Media's helper links ffmpeg's libraries to decode, and Camera's
@@ -242,6 +242,9 @@ reflash. Don't resize those partitions on a computer: a `/home` that no
 longer mounts stops the boot in emergency mode, with nothing on the panel. machine-id and the random seed are made by systemd.
 SSH host keys are made the first time SSH starts, by an `ExecStartPre`
 drop-in: Debian's `sshd-keygen.service` only runs on systemd's first boot.
+gh0st-base's `sshd_config.d/50-gh0st.conf` makes an address that keeps
+failing to log in wait, up to an hour, and turns off root login and X11
+forwarding. The device's password may be short, and it is sudo's too.
 
 ## Checks
 
@@ -298,8 +301,7 @@ SSH host keys made on first start is a device test.
 - **Move libcamera:** every `libcamera*` and `python3-libcamera` entry
   takes one version, and the Store's camera set (`rpicam-apps`,
   `python3-picamera2` and theirs, `use: repo`) moves to Raspberry Pi's
-  builds of the same release. The check fails on a split, and the Store
-  mirror's install check fails on a mismatch.
+  builds of the same release. The check fails on a split.
 - **Fix a pinned deb's control:** a `control` object on its lock entry
   sets those fields as the vendor repo is made, with a new `Version`. The
   files stay as they are. `rpicam-apps-encoder` uses it: Raspberry Pi's

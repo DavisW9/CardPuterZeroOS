@@ -4,10 +4,10 @@
 //! the reward, the Phantom palette.
 
 use super::Shared;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::widgets::{self, Hint, Message, Row, Trailing};
-use gh0st_app::gfx::{Canvas, Rect, Theme};
 use gh0st_app::prelude::*;
+use gh0st_ui::Rect;
+use gh0st_ui::font::Font;
+use gh0st_ui::widgets;
 
 /// Shown first while builds are a test release. False drops the screen.
 pub const PRERELEASE: bool = false;
@@ -32,6 +32,8 @@ const RING: (i32, i32) = (3, 2);
 /// The fewest moves from the start to the ring: a sober walk.
 const SOBER: u32 = 3;
 const PARANOIA: [&str; 3] = ["Low", "Healthy", "Max"];
+/// The rows lesson's rows: the hat, the paranoia and the secrets.
+const ROWS: usize = 3;
 /// How long the pass line shows before the next lesson.
 const PASS_MS: u64 = 1100;
 /// Config keys: training done unlocks Phantom; the palette to wear it.
@@ -70,10 +72,9 @@ impl Page for Notice {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        message(
-            ui,
+        ui.notice(
             "triangle-alert",
-            Tone::Warning,
+            Some(Tone::Warning),
             "A beta test build",
             "It can still break,\nand the SDK may change.",
             &[("Enter", "go on")],
@@ -120,10 +121,9 @@ impl Page for Welcome {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        message(
-            ui,
+        ui.notice(
             widgets::LOGO,
-            Tone::Info,
+            Some(Tone::Info),
             "Welcome to Gh0st OS",
             "We know nothing about you.\nLet's keep it that way.",
             &[("Enter", "take the training")],
@@ -141,14 +141,18 @@ pub struct Lesson {
     /// Moving: the dot, and how many moves it took.
     dot: (i32, i32),
     moves: u32,
-    /// Rows: the selected row, the hat and the paranoia.
-    row: usize,
+    /// Rows: the selection, the hat and the paranoia.
+    rows: List,
     hat: bool,
     paranoia: usize,
 }
 
 impl Lesson {
     pub fn new(n: usize, label: &str, a: Shared) -> Lesson {
+        // Paranoia first: the choice is what the lesson is about.
+        let mut rows = List::stopping();
+        rows.set_len(ROWS);
+        rows.select(1);
         Lesson {
             n,
             label: label.into(),
@@ -157,7 +161,7 @@ impl Lesson {
             typed: String::new(),
             dot: START,
             moves: 0,
-            row: 1,
+            rows,
             hat: false,
             paranoia: 1,
         }
@@ -239,13 +243,14 @@ impl Lesson {
     fn row_key(&mut self, key: Key, cx: &mut Cx) {
         let n = PARANOIA.len() as i32;
         let step = |p: usize, d: i32| (p as i32 + d).clamp(0, n - 1) as usize;
-        match (key, self.row) {
-            (Key::Up, _) => self.row = self.row.saturating_sub(1),
-            (Key::Down, _) => self.row = (self.row + 1).min(2),
-            (Key::Enter, 0) => self.hat = !self.hat,
-            (Key::Enter, 2) => cx.toast("Nice try."),
-            (Key::Enter | Key::Right | Key::Soft(7), 1) => self.paranoia = step(self.paranoia, 1),
-            (Key::Left | Key::Soft(5), 1) => self.paranoia = step(self.paranoia, -1),
+        let on_choice = self.rows.selected() == 1;
+        match (self.rows.key(key), key) {
+            (Some(Action::Open(0)), _) => self.hat = !self.hat,
+            (Some(Action::Open(2)), _) => cx.toast("Nice try."),
+            (Some(Action::Open(1)), _) => self.paranoia = step(self.paranoia, 1),
+            (Some(Action::Change(1, d)), _) => self.paranoia = step(self.paranoia, d),
+            (_, Key::Soft(7)) if on_choice => self.paranoia = step(self.paranoia, 1),
+            (_, Key::Soft(5)) if on_choice => self.paranoia = step(self.paranoia, -1),
             _ => {}
         }
         if self.hat && self.paranoia == PARANOIA.len() - 1 {
@@ -279,7 +284,7 @@ impl Page for Lesson {
             4 => bars
                 .chip(5, skip)
                 .chip(7, Chip::new("triangle-alert", "Don't")),
-            5 if self.row == 1 => bars
+            5 if self.rows.selected() == 1 => bars
                 .chip(5, Chip::new("chevron-left", "Prev"))
                 .chip(6, skip)
                 .chip(7, Chip::new("chevron-right", "Next")),
@@ -346,10 +351,9 @@ impl Page for Lesson {
 
     fn draw(&self, ui: &mut Ui) {
         if self.n == 8 {
-            return message(
-                ui,
+            return ui.notice(
                 widgets::LOGO,
-                Tone::Ok,
+                Some(Tone::Ok),
                 "Training complete",
                 "You were never here.\nUnlocked: Phantom, a palette for ghosts.",
                 // Later is the chip on 6; a pill would say it twice.
@@ -357,28 +361,16 @@ impl Page for Lesson {
             );
         }
         let t = *ui.theme();
-        let area = ui.area();
-        let r = Rect::new(
-            area.x + t.m.margin,
-            area.y + t.m.margin_v,
-            area.w - 2 * t.m.margin,
-            area.h - 2 * t.m.margin_v,
-        );
         let typed = self.typed.chars().count();
-        let c = ui.canvas();
         match self.n {
-            0 => typing(c, &t, r, "opsec", typed, SWEAR),
-            1 => typing(c, &t, r, "OPSEC", typed, MEAN_IT),
-            2 => moving(c, &t, r, self.dot),
-            3 => typing(c, &t, r, FAKE_EMAIL, typed, EMAIL),
-            4 => bars(c, &t, r),
-            5 => rows(c, &t, r, self.row, self.hat, self.paranoia),
-            6 => {
-                para(c, &t, r.x, r.y, r.w, MENU, t.f.body, 18);
-            }
-            _ => {
-                para(c, &t, r.x, r.y, r.w, BOOM_TEXT, t.f.small, 15);
-            }
+            0 => typing(ui, "opsec", typed, SWEAR),
+            1 => typing(ui, "OPSEC", typed, MEAN_IT),
+            2 => moving(ui, self.dot),
+            3 => typing(ui, FAKE_EMAIL, typed, EMAIL),
+            4 => bars(ui),
+            5 => rows(ui, &self.rows, self.hat, self.paranoia),
+            6 => para(ui, MENU, t.f.body, t.m.lesson.text_h),
+            _ => para(ui, BOOM_TEXT, t.f.small, t.m.lesson.small_h),
         }
     }
 }
@@ -395,82 +387,52 @@ const HAT: &str = "Put on your tinfoil hat. Turn paranoia up.";
 const MENU: &str = "Secret menu on 8. Find Next lesson. Tell no one. Fn and H list every key.";
 const BOOM_TEXT: &str = "Hold 7 to self-destruct. Relax, it's a drill. Anything that erases wants a hold, never Enter. Leaving an app is a hold too: Esc. Fn and K switch apps.";
 
-/// A message filling the page: an icon, a line, a note, key pills.
-fn message(ui: &mut Ui, icon: &str, tone: Tone, text: &str, note: &str, keys: &[(&str, &str)]) {
-    let (t, area) = (*ui.theme(), ui.area());
-    let keys: Vec<Hint> = keys
-        .iter()
-        .map(|&(key, label)| Hint { key, label })
-        .collect();
-    let m = Message {
-        icon,
-        tone: Some(tone),
-        text,
-        note,
-        keys: &keys,
-    };
-    widgets::message(ui.canvas(), &t, area, &m);
-}
-
-/// Wrapped text from `y`; returns the y under it.
-#[allow(clippy::too_many_arguments)]
-fn para(c: &mut Canvas, t: &Theme, x: i32, y: i32, w: i32, s: &str, f: Font, lh: i32) -> i32 {
-    let mut y = y;
-    let mut line = String::new();
-    let flush = |c: &mut Canvas, line: &mut String, y: &mut i32| {
-        let lr = Rect::new(x + 3, *y, w - 6, lh);
-        widgets::text_in(c, f, lr, line, widgets::soft(t));
-        *y += lh;
-        line.clear();
-    };
-    for word in s.split(' ') {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if f.measure(&next) > w - 6 && !line.is_empty() {
-            flush(c, &mut line, &mut y);
-            line.push_str(word);
-        } else {
-            line = next;
-        }
-    }
-    if !line.is_empty() {
-        flush(c, &mut line, &mut y);
-    }
-    y
+/// Wrapped text in the soft ink, its lines `h` apart.
+fn para(ui: &mut Ui, s: &str, f: Font, h: i32) {
+    let ink = widgets::soft(ui.theme());
+    ui.styled(s, f, h, ink);
 }
 
 /// The note, then the word to type, the typed part lit, a caret after it.
-fn typing(c: &mut Canvas, t: &Theme, r: Rect, word: &str, typed: usize, note: &str) {
-    let y = para(c, t, r.x, r.y, r.w, note, t.f.small, 15) + 10;
+fn typing(ui: &mut Ui, word: &str, typed: usize, note: &str) {
+    let t = *ui.theme();
+    let l = t.m.lesson;
+    para(ui, note, t.f.small, l.small_h);
+    ui.space(l.word_gap);
     let f = t.f.big;
+    let r = ui.take(f.cap());
+    let c = ui.canvas();
     let mut x = r.x + (r.w - f.measure(word)) / 2;
-    let base = y + f.cap();
+    let base = r.y + f.cap();
     for (i, ch) in word.chars().enumerate() {
         let col = if i < typed { t.c.accent } else { t.c.border };
         x = f.draw(c, x, base, &ch.to_string(), col);
         if i + 1 == typed {
-            c.fill(Rect::new(x + 1, y - 2, 2, f.cap() + 6), t.c.accent);
+            let h = l.caret_above + f.cap() + l.caret_below;
+            widgets::caret(c, &t, x + t.m.caret_gap, r.y - l.caret_above, h, true);
         }
     }
 }
 
 /// The joke, then the board with the dot and the ring, and the keys.
-fn moving(c: &mut Canvas, t: &Theme, r: Rect, dot: (i32, i32)) {
-    let top = para(c, t, r.x, r.y, r.w, SOBRIETY, t.f.small, 15) + 4;
-    let cell = 20;
-    let board = Rect::new(r.x + 4, top, cell * BOARD.0, cell * BOARD.1);
+fn moving(ui: &mut Ui, dot: (i32, i32)) {
+    let t = *ui.theme();
+    let l = t.m.lesson;
+    para(ui, SOBRIETY, t.f.small, l.small_h);
+    ui.space(l.board_gap);
+    let cell = l.cell;
+    let r = ui.take(cell * BOARD.1);
+    let board = Rect::new(r.x + t.m.margin + l.board_in, r.y, cell * BOARD.0, r.h);
+    let c = ui.canvas();
     for gy in 0..BOARD.1 {
         for gx in 0..BOARD.0 {
             let cr = Rect::new(
-                board.x + gx * cell + 2,
-                board.y + gy * cell + 2,
-                cell - 4,
-                cell - 4,
+                board.x + gx * cell + l.cell_pad,
+                board.y + gy * cell + l.cell_pad,
+                cell - 2 * l.cell_pad,
+                cell - 2 * l.cell_pad,
             );
-            c.round_rect(cr, 3, t.c.surface);
+            c.round_rect(cr, l.cell_r, t.c.surface);
         }
     }
     let centre = |(gx, gy): (i32, i32)| {
@@ -480,58 +442,55 @@ fn moving(c: &mut Canvas, t: &Theme, r: Rect, dot: (i32, i32)) {
         )
     };
     let (tx, ty) = centre(RING);
-    c.circle(tx, ty, 7.0, t.c.accent);
-    c.circle(tx, ty, 5.0, t.c.surface);
+    c.circle(tx, ty, l.ring_r as f32, t.c.accent);
+    c.circle(tx, ty, l.dot_r as f32, t.c.surface);
     let (dx, dy) = centre(dot);
-    c.circle(dx, dy, 5.0, t.c.fg);
-    let right = board.right() + 10;
+    c.circle(dx, dy, l.dot_r as f32, t.c.fg);
+    let x = board.right() + l.legend_gap;
+    let w = r.right() - t.m.margin - x;
+    let h = t.m.keys_line_h;
     for (i, (keys, what)) in [("f", "up"), ("x", "down"), ("z", "left"), ("c", "right")]
         .iter()
         .enumerate()
     {
-        let kr = Rect::new(right - 9, top + i as i32 * 17, r.right() - right + 9, 17);
-        widgets::keys_line(c, t, kr, keys, 22, what, "");
+        let kr = Rect::new(x, board.y + i as i32 * h, w, h);
+        widgets::keys_line(c, &t, kr, keys, l.legend_key_w, what, "");
     }
 }
 
 /// Callouts up to the top bar's two ends, then the joke.
-fn bars(c: &mut Canvas, t: &Theme, r: Rect) {
+fn bars(ui: &mut Ui) {
+    let t = *ui.theme();
+    let l = t.m.lesson;
+    let (x, w) = ui.column();
+    let area = ui.area();
+    let r = ui.take(l.callout_h);
+    let c = ui.canvas();
     let ink = t.c.accent;
-    c.fill(Rect::new(r.x + 10, t.m.bar_h, 1, 7), ink);
-    let lr = Rect::new(r.x + 3, r.y + 6, 120, 14);
+    let left = area.x + t.m.margin + l.callout_in;
+    let right = area.right() - t.m.margin - l.callout_end;
+    for at in [left, right] {
+        c.fill(Rect::new(at, area.y, 1, l.callout_len), ink);
+    }
+    let y = r.y + l.callout_label_y;
+    let lr = Rect::new(x, y, w / 2, l.callout_label_h);
     widgets::text_in(c, t.f.small, lr, "where you are", ink);
-    c.fill(Rect::new(r.right() - 30, t.m.bar_h, 1, 7), ink);
-    let rr = Rect::new(r.right() - 160, r.y + 6, 157, 14);
+    let rr = Rect::new(x + w / 2, y, w - w / 2, l.callout_label_h);
     widgets::text_right(c, t.f.small, rr.right(), rr, "clock, battery, network", ink);
-    para(c, t, r.x, r.y + 28, r.w, DONT, t.f.body, 18);
+    para(ui, DONT, t.f.body, l.text_h);
 }
 
 /// Three rows whose right sides differ: a switch, a choice, a page.
-fn rows(c: &mut Canvas, t: &Theme, r: Rect, sel: usize, hat: bool, paranoia: usize) {
-    let y = para(c, t, r.x, r.y, r.w, HAT, t.f.small, 15) + 2;
-    let a = t.c.accent;
-    let items = [
-        Row {
-            icon: Some("shield"),
-            tint: a,
-            label: "Tinfoil hat",
-            trailing: Trailing::Toggle(hat),
-        },
-        Row {
-            icon: Some("eye"),
-            tint: a,
-            label: "Paranoia",
-            trailing: Trailing::Choice(PARANOIA[paranoia]),
-        },
-        Row {
-            icon: Some("lock"),
-            tint: a,
-            label: "Secrets",
-            trailing: Trailing::Chevron,
-        },
-    ];
-    for (i, it) in items.iter().enumerate() {
-        let rr = Rect::new(r.x - 2, y + i as i32 * t.m.row_h, r.w + 4, t.m.row_h);
-        widgets::list_row(c, t, rr, it, i == sel);
-    }
+fn rows(ui: &mut Ui, list: &List, hat: bool, paranoia: usize) {
+    let t = *ui.theme();
+    para(ui, HAT, t.f.small, t.m.lesson.small_h);
+    ui.space(t.m.lesson.rows_gap);
+    ui.list(
+        list,
+        &[
+            Row::toggle("Tinfoil hat", hat).icon("shield"),
+            Row::choice("Paranoia", PARANOIA[paranoia]).icon("eye"),
+            Row::link("Secrets").icon("lock"),
+        ],
+    );
 }

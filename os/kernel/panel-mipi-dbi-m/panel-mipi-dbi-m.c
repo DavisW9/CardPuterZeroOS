@@ -22,11 +22,14 @@
  * - Fast copy: rows are memcpy'd out of the write-combined GEM buffer, then
  *   swapped and transposed in one pass. Per-pixel loads from WC memory cost
  *   6.7 ms a frame.
- * - Overlays: GH0ST_FBIO_OVERLAY hands the driver up to two small images
+ * - Overlays: GH0ST_FBIO_OVERLAY hands the driver up to three small images
  *   that it lays over every send, so an fbdev app drawing underneath never
- *   paints over the shell's banner or toast. They are stored in send order
- *   and composed after the copy, before the scan wait, so a send's size and
- *   timing are unchanged. Setting or clearing one sends only its rows.
+ *   paints over the shell's banner, toast or mouse cursor (slot 2, on
+ *   top). They are stored in send order and composed after
+ *   the copy, before the scan wait, so a send's size and timing are
+ *   unchanged. Setting or clearing one sends only its rect; a far move sends
+ *   the old and new rects apart, not the span between them. Each slot is
+ *   owned by the process that set it, and only its close clears it.
  * Each is a module parameter, for tuning on the device.
  */
 
@@ -108,9 +111,10 @@ MODULE_PARM_DESC(te_vblank_high, "TE is high during vertical blanking (default t
 #define GH0ST_FBIO_PRESENT	_IO('F', 0xC0)
 
 /*
- * Sets or clears an overlay slot: slot 0 the shell's banner, 1 its popup.
- * w or h 0 clears. pixels: w*h RGB565, row-major. mask: w*h bytes, non-zero
- * where the overlay shows, or 0 for all of it. Stock fbdev: -ENOTTY.
+ * Sets or clears an overlay slot: slot 0 the shell's banner, 1 its popup,
+ * 2 its mouse cursor. w or h 0 clears. pixels: w*h RGB565, row-major.
+ * mask: w*h bytes, non-zero where the overlay shows, or 0 for all of it.
+ * Stock fbdev: -ENOTTY. A module without slot 2: -EINVAL for it.
  */
 struct gh0st_fb_overlay {
     __u32 slot;
@@ -120,8 +124,11 @@ struct gh0st_fb_overlay {
     __u64 mask;
 };
 #define GH0ST_FBIO_OVERLAY	_IOW('F', 0xC1, struct gh0st_fb_overlay)
-#define GH0ST_OVERLAY_SLOTS	2
+#define GH0ST_OVERLAY_SLOTS	3
 #define GH0ST_OVERLAY_MAX_PX	16384
+/* The cursor's slot, laid on last. A cursor is about 8x13: 32x32 at most. */
+#define GH0ST_OVERLAY_CURSOR	2
+#define GH0ST_CURSOR_MAX_PX	1024
 
 /* One slot, in tbuf's order: column x of the rect is px[x * h ...]. */
 struct gh0st_overlay {
@@ -177,7 +184,10 @@ struct panel_mipi_dbi_device {
     struct mutex ov_lock;
     struct gh0st_overlay *ov[GH0ST_OVERLAY_SLOTS];
     unsigned int ov_set;
-    pid_t ov_owner;			/* tgid that set them, cleared on its close */
+    /* tgid that set each slot, 0 when empty: its close clears that slot. */
+    pid_t ov_owner[GH0ST_OVERLAY_SLOTS];
+    /* A moved overlay's new rect, sent after the helper's damage. */
+    struct drm_rect ov_extra;
 };
 
 static inline struct panel_mipi_dbi_device *
@@ -826,6 +836,24 @@ out_exit:
     drm_dev_exit(idx);
 }
 
+static bool panel_mipi_dbi_rect_inside(const struct drm_rect *a, const struct drm_rect *b)
+{
+    return a->x1 >= b->x1 && a->y1 >= b->y1 && a->x2 <= b->x2 && a->y2 <= b->y2;
+}
+
+/* Takes the rect a far overlay move left for the next update, within fb. */
+static bool panel_mipi_dbi_take_extra(struct panel_mipi_dbi_device *panel,
+                      struct drm_framebuffer *fb, struct drm_rect *r)
+{
+    struct drm_rect all = DRM_RECT_INIT(0, 0, fb->width, fb->height);
+
+    mutex_lock(&panel->ov_lock);
+    *r = panel->ov_extra;
+    panel->ov_extra = (struct drm_rect){};
+    mutex_unlock(&panel->ov_lock);
+    return drm_rect_intersect(r, &all);
+}
+
 /* Update callback remains locked to serialize normal transfers with reset. */
 static void panel_mipi_dbi_pipe_update(struct drm_simple_display_pipe *pipe,
                        struct drm_plane_state *old_state)
@@ -836,7 +864,8 @@ static void panel_mipi_dbi_pipe_update(struct drm_simple_display_pipe *pipe,
     struct drm_plane_state *state = pipe->plane.state;
     struct drm_shadow_plane_state *shadow = to_drm_shadow_plane_state(state);
     struct drm_framebuffer *fb = state->fb;
-    struct drm_rect rect;
+    struct drm_rect rect, extra;
+    bool sent;
     int idx;
 
     if (!pipe->crtc.state->active || WARN_ON(!fb))
@@ -845,8 +874,13 @@ static void panel_mipi_dbi_pipe_update(struct drm_simple_display_pipe *pipe,
         return;
 
     mutex_lock(&panel->display_lock);
-    if (drm_atomic_helper_damage_merged(old_state, state, &rect))
+    sent = drm_atomic_helper_damage_merged(old_state, state, &rect);
+    if (sent)
         panel_mipi_dbi_fb_dirty(&shadow->data[0], fb, &rect, &shadow->fmtcnv_state);
+    /* A far overlay move's new rect goes on its own, not merged with the old. */
+    if (READ_ONCE(panel->ov_set) && panel_mipi_dbi_take_extra(panel, fb, &extra) &&
+        !(sent && panel_mipi_dbi_rect_inside(&extra, &rect)))
+        panel_mipi_dbi_fb_dirty(&shadow->data[0], fb, &extra, &shadow->fmtcnv_state);
     mutex_unlock(&panel->display_lock);
 
     drm_dev_exit(idx);
@@ -898,7 +932,11 @@ static void panel_mipi_dbi_rect_union(struct drm_rect *u, const struct drm_rect 
     u->y2 = max(u->y2, r->y2);
 }
 
-/* Swaps slot i for o under the lock; returns the old one, and grows dmg. */
+/*
+ * Swaps slot i for o under the lock; returns the old one. dmg, if given,
+ * grows by both. A cleared slot has no owner, and with none left set no
+ * move waits to be sent.
+ */
 static struct gh0st_overlay *panel_mipi_dbi_overlay_swap(struct panel_mipi_dbi_device *panel,
                              unsigned int i, struct gh0st_overlay *o,
                              struct drm_rect *dmg)
@@ -907,11 +945,45 @@ static struct gh0st_overlay *panel_mipi_dbi_overlay_swap(struct panel_mipi_dbi_d
 
     panel->ov[i] = o;
     WRITE_ONCE(panel->ov_set, o ? panel->ov_set | BIT(i) : panel->ov_set & ~BIT(i));
-    if (old)
+    if (!o)
+        panel->ov_owner[i] = 0;
+    if (!panel->ov_set)
+        panel->ov_extra = (struct drm_rect){};
+    if (dmg && old)
         panel_mipi_dbi_rect_union(dmg, &old->r);
-    if (o)
+    if (dmg && o)
         panel_mipi_dbi_rect_union(dmg, &o->r);
     return old;
+}
+
+static unsigned int panel_mipi_dbi_rect_area(const struct drm_rect *r)
+{
+    return drm_rect_visible(r) ? drm_rect_width(r) * drm_rect_height(r) : 0;
+}
+
+/*
+ * The damage for a slot that went from a to b; either may be NULL. Far
+ * apart, their union would send the whole span between them, a frame's
+ * worth for a cursor crossing the screen. Then a goes to the helper and b
+ * waits in ov_extra, sent apart by the same update. Under ov_lock.
+ */
+static void panel_mipi_dbi_overlay_moved(struct panel_mipi_dbi_device *panel,
+                     const struct drm_rect *a, const struct drm_rect *b,
+                     struct drm_rect *dmg)
+{
+    struct drm_rect u = {};
+
+    if (a)
+        panel_mipi_dbi_rect_union(&u, a);
+    if (b)
+        panel_mipi_dbi_rect_union(&u, b);
+    if (!a || !b || panel_mipi_dbi_rect_area(&u) <=
+        2 * (panel_mipi_dbi_rect_area(a) + panel_mipi_dbi_rect_area(b))) {
+        *dmg = u;
+        return;
+    }
+    *dmg = *a;
+    panel_mipi_dbi_rect_union(&panel->ov_extra, b);
 }
 
 /* Sends rows the overlays changed. The worker re-reads them from the buffer. */
@@ -949,7 +1021,8 @@ static int panel_mipi_dbi_overlay_ioctl(struct fb_info *info, unsigned long arg)
         if ((u32)req.x + req.w > info->var.xres || (u32)req.y + req.h > info->var.yres)
             return -EINVAL;
         n = (size_t)req.w * req.h;
-        if (n > GH0ST_OVERLAY_MAX_PX)
+        if (n > GH0ST_OVERLAY_MAX_PX ||
+            (req.slot == GH0ST_OVERLAY_CURSOR && n > GH0ST_CURSOR_MAX_PX))
             return -E2BIG;
         px = vmemdup_user(u64_to_user_ptr(req.pixels), n * 2);
         if (IS_ERR(px))
@@ -984,8 +1057,10 @@ static int panel_mipi_dbi_overlay_ioctl(struct fb_info *info, unsigned long arg)
         }
     }
     mutex_lock(&panel->ov_lock);
-    old = panel_mipi_dbi_overlay_swap(panel, req.slot, o, &dmg);
-    panel->ov_owner = task_tgid_nr(current);
+    old = panel_mipi_dbi_overlay_swap(panel, req.slot, o, NULL);
+    panel_mipi_dbi_overlay_moved(panel, old ? &old->r : NULL, o ? &o->r : NULL, &dmg);
+    if (o)
+        panel->ov_owner[req.slot] = task_tgid_nr(current);
     mutex_unlock(&panel->ov_lock);
     kvfree(old);
     panel_mipi_dbi_overlay_damage(info, &dmg);
@@ -995,18 +1070,23 @@ out:
     return ret;
 }
 
-/* The shell's last close, a crash included, takes its overlays with it. */
+/*
+ * A close, a crash included, takes the slots its process set with it, and
+ * no other's: an app that tried one can't take the shell's banner. fbops
+ * get no file, so a slot belongs to a process, not to one of its fds.
+ */
 static int panel_mipi_dbi_fb_release(struct fb_info *info, int user)
 {
     struct panel_mipi_dbi_device *panel = panel_mipi_dbi_of_info(info);
     struct gh0st_overlay *old[GH0ST_OVERLAY_SLOTS] = {};
     struct drm_rect dmg = {};
+    pid_t me = task_tgid_nr(current);
     unsigned int i;
 
     if (user) {
         mutex_lock(&panel->ov_lock);
-        if (panel->ov_set && panel->ov_owner == task_tgid_nr(current))
-            for (i = 0; i < GH0ST_OVERLAY_SLOTS; i++)
+        for (i = 0; i < GH0ST_OVERLAY_SLOTS; i++)
+            if (panel->ov[i] && panel->ov_owner[i] == me)
                 old[i] = panel_mipi_dbi_overlay_swap(panel, i, NULL, &dmg);
         mutex_unlock(&panel->ov_lock);
         for (i = 0; i < GH0ST_OVERLAY_SLOTS; i++)
@@ -1320,4 +1400,4 @@ module_spi_driver(panel_mipi_dbi_spi_driver);
 MODULE_DESCRIPTION("MIPI DBI compatible display panel driver");
 MODULE_AUTHOR("Noralf Trønnes");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("2");
+MODULE_VERSION("3");

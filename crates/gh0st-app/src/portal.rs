@@ -15,6 +15,7 @@ const OURS_PATH: &str = "/org/gh0st/Portal";
 const CALL_MS: u64 = 3000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PickMode {
     /// One file, or several with `multiple`.
     #[default]

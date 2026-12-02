@@ -34,8 +34,8 @@ Group apps in folders. Show home as a grid, a list or a row.
 and how many notifications wait, but never what they say. Keys pressed in a
 pocket can't unlock it, because it takes Tab and then Enter.
 
-🛍️ **A better Store.** The same CardputerZero apps as M5's Store, from a
-signed mirror of its catalog. Browse by category, search, and install,
+🛍️ **A better Store.** The same CardputerZero apps as M5's Store, read
+straight from its catalog. Browse by category, search, and install,
 update or remove with real progress. It sends no account and no device ID.
 
 📷 **A new Camera.** Photos and video with zoom, exposure, a grid, a timer and
@@ -81,7 +81,8 @@ the keyboard. The terminal has tabs, zoom and searchable history.
 found, and installs only when you say so. Your files and settings stay.
 
 🧩 **Your apps keep working.** CardputerZero apps install and launch the way
-they always have. Hold Esc to close one that hangs.
+they always have. Hold Esc 3 s to close any app, ours or theirs. With a
+mouse, hold its middle button: over their apps, any button.
 
 <img src="docs/screenshots/settings.png" width="400" alt="Settings: the network, camera and microphone switches for one app"> <img src="docs/screenshots/store.png" width="400" alt="The Store">
 
@@ -178,6 +179,7 @@ device's apps.
 - 📘 [docs/sdk.md](docs/sdk.md): write an app with the Gh0st SDK.
 - 🎨 [docs/design.md](docs/design.md): the design system.
 - 📦 [docs/apps.md](docs/apps.md): what the shell gives any app.
+- 🧩 [skills/gh0st-app](skills/gh0st-app): build an app for stock and Gh0st, in any language. A drop-in skill for AI agents too.
 - 🔄 [docs/updates.md](docs/updates.md): the update engine and the apt repo.
 - 🖥️ [docs/panel-driver.md](docs/panel-driver.md): how a frame reaches the panel.
 - 🤝 [CONTRIBUTING.md](CONTRIBUTING.md): send a pull request (to `dev`).
@@ -187,4 +189,12 @@ device's apps.
 The Rust code is MIT, see [LICENSE](LICENSE). The panel driver is GPL-2.0,
 from M5Stack and Noralf Trønnes. Inter, JetBrains Mono and Terminus are under
 the SIL Open Font License, and the Lucide icons under ISC. The mark is the
-Tabler "components" icon, MIT.
+Tabler "components" icon, MIT. The terminal's icons are a subset of Symbols
+Nerd Font, MIT, whose icon sets keep their own licences: CC BY 4.0, MIT,
+Apache-2.0, OFL and the Unlicense
+([assets/fonts/nerd/README.md](assets/fonts/nerd/README.md)).
+
+An app built on the SDK may have any licence. It ships
+[crates/gh0st-app/NOTICES.txt](crates/gh0st-app/NOTICES.txt), the
+licences of what the SDK builds into it ([docs/sdk.md](docs/sdk.md),
+Licences).

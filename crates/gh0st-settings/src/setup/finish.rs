@@ -2,11 +2,9 @@
 //! `setup-finish` hands the device to them and starts the shell.
 
 use super::{HELPER, Shared, failure};
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets::{self, Hint, Message};
-use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_core::sysconf;
+use gh0st_ui::widgets;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
@@ -49,15 +47,20 @@ impl Finish {
                 p.split_once("zoneinfo/").map(|(_, z)| z.to_string())
             })
             .unwrap_or_default();
+        Finish::with(label, a, &country, &zone, "None")
+    }
+
+    /// The page with what it would read from the system: for mockups.
+    pub fn with(label: &str, a: Shared, country: &str, zone: &str, network: &str) -> Finish {
         Finish {
             label: label.into(),
             a,
             phase: Phase::Ready,
             job: None,
             net_job: None,
-            country,
-            zone,
-            network: "None".into(),
+            country: country.into(),
+            zone: zone.into(),
+            network: network.into(),
         }
     }
 
@@ -165,6 +168,7 @@ impl Page for Finish {
                         self.network = name;
                     }
                 }
+                _ => {}
             }
             return;
         }
@@ -181,6 +185,7 @@ impl Page for Finish {
                 self.job = None;
                 self.job_done(code, &out, cx);
             }
+            _ => {}
         }
     }
 
@@ -191,23 +196,21 @@ impl Page for Finish {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        let area = ui.area();
         match &self.phase {
-            Phase::Starting => starting(ui.canvas(), &t, area),
+            Phase::Starting => starting(ui),
             Phase::Failed(why, finishing) => {
-                let keys = [Hint {
-                    key: "Enter",
-                    label: "try again",
-                }];
-                let m = Message {
-                    icon: "circle-x",
-                    tone: Some(Tone::Critical),
-                    text: "Couldn't finish",
-                    note: why,
-                    keys: if *finishing { &[] } else { &keys },
+                let keys: &[(&str, &str)] = if *finishing {
+                    &[]
+                } else {
+                    &[("Enter", "try again")]
                 };
-                widgets::message(ui.canvas(), &t, area, &m);
+                ui.notice(
+                    "circle-x",
+                    Some(Tone::Critical),
+                    "Couldn't finish",
+                    why,
+                    keys,
+                );
             }
             Phase::Ready | Phase::Making => {
                 let name = self.a.borrow().name.clone();
@@ -222,30 +225,16 @@ impl Page for Finish {
                 if self.phase == Phase::Making {
                     ui.progress(&format!("Making {name}"), None, 0);
                 } else {
-                    let r = ui.rest();
-                    let keys = [Hint {
-                        key: "Enter",
-                        label: "start",
-                    }];
-                    widgets::key_row(ui.canvas(), &t, r.x + t.m.margin + 3, r.y + 4, &keys);
+                    let gap = ui.theme().m.block_gap;
+                    ui.space(gap);
+                    ui.keys(&[KeyHint::new("Enter", "start")]);
                 }
             }
         }
     }
 }
 
-/// The mark and "Starting", the whole screen.
-fn starting(c: &mut gh0st_app::gfx::Canvas, t: &Theme, area: Rect) {
-    let s = IconSize::Large as i32;
-    let y = area.y + (area.h - s - 30) / 2;
-    icon::draw(
-        c,
-        widgets::LOGO,
-        IconSize::Large,
-        area.x + (area.w - s) / 2,
-        y,
-        t.c.accent,
-    );
-    let tr = Rect::new(area.x, y + s + 12, area.w, 18);
-    widgets::text_centre(c, t.f.body, tr, "Starting\u{2026}", t.c.fg);
+/// The mark and "Starting", the whole screen, while the shell comes up.
+pub fn starting(ui: &mut Ui) {
+    ui.notice(widgets::LOGO, Some(Tone::Ok), "Starting\u{2026}", "", &[]);
 }

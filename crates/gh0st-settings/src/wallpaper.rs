@@ -3,9 +3,8 @@
 //! so a large picture never holds up the page. A PNG is read here; any
 //! other picture goes through ffmpeg first.
 
-use gh0st_app::gfx::theme::CARDPUTER;
-use gh0st_app::gfx::wallpaper;
 use gh0st_core::{config, rt};
+use gh0st_ui::wallpaper;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -84,7 +83,8 @@ impl Read for FromStart {
 }
 
 fn import_file(file: File, dst: &Path) -> Result<(), String> {
-    let m = CARDPUTER;
+    // Home draws it, and home is the panel's size.
+    let m = gh0st_ui::Theme::default().m;
     let (w, h) = (m.width as usize, m.height as usize);
     let mut head = [0u8; 8];
     let png = file.read_at(&mut head, 0).is_ok_and(|n| n == 8) && &head == PNG_MAGIC;
@@ -191,7 +191,7 @@ mod tests {
 
         let dst = dir.join("conf/wallpaper.png");
         import(&dir.join("b.png"), &dst).unwrap();
-        let m = CARDPUTER;
+        let m = gh0st_ui::Theme::default().m;
         assert!(wallpaper::load(&dst, m.width as usize, m.height as usize).is_some());
         assert!(import(&dir.join("notes.txt"), &dst).is_err());
         // A handed-over file is read from its start, wherever its offset is.
@@ -227,7 +227,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        let m = CARDPUTER;
+        let m = gh0st_ui::Theme::default().m;
         let (w, h) = (m.width as usize, m.height as usize);
         let pic = through_ffmpeg(File::open(&jpg).unwrap(), w, h, 20_000).unwrap();
         assert_eq!((pic.w, pic.h), (w, h));

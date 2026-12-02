@@ -31,3 +31,8 @@ SUBSYSTEM=="cpu", KERNEL=="cpu0", ACTION=="add", ATTR{cpufreq/scaling_governor}=
 # The SR9900A USB Ethernet chip never suspends on its own: it keeps the hub
 # and dwc2 awake at about 8000 IRQ/s and costs about 105 mA.
 ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0fe6", ATTR{idProduct}=="9900", TEST=="power/control", ATTR{power/control}="auto"
+
+# The keyboards the shell makes for sandboxed apps (gh0st-helper
+# app-keyboard): each is one app's alone, so no seat takes it, and the
+# Desktop's sway never reads one.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="gh0st app keyboard", ENV{ID_SEAT}="seat-gh0st-app"

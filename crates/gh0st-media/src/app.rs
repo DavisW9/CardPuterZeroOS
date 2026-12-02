@@ -15,13 +15,13 @@ use crate::helper::{Helper, Source};
 use crate::mpris;
 use crate::proto::{Cmd, Event, Fail, Flags, Info, Kind, PlayState, Tags};
 use crate::resume::Resume;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{CARDPUTER, Metrics, ON_PICTURE, PANEL_OFF};
-use gh0st_app::gfx::{Canvas, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, plate, plate_text};
+use gh0st_app::media::{self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer};
 use gh0st_app::prelude::*;
 use gh0st_app::watch::{Changes, DirWatch};
 use gh0st_app::{Pick, PickSpec, Post};
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::theme::Metrics;
+use gh0st_ui::{Rect, widgets};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -62,14 +62,14 @@ const QUEUE: u32 = 25;
 const SLIDES: u32 = 26;
 const OPEN_FILE: u32 = 27;
 const CHOOSE_FOLDER: u32 = 28;
+/// A pointer press on the seek bar, as `Target::Raw`.
+const SEEK: u32 = 29;
 
 /// How far the arrows and 5 and 7 move a video.
 const SEEK_MS: u64 = 10_000;
 /// A slideshow's picture stays this long.
 const SLIDE_MS: u64 = 4000;
 /// The grid: columns, and rows on screen.
-const GRID_COLS: usize = 5;
-const GRID_ROWS: usize = 3;
 const SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
 /// Times the helper is started again with no answer between: one that
 /// dies whatever it is asked would otherwise start for ever.
@@ -123,6 +123,9 @@ struct Playback {
     id: u32,
     path: PathBuf,
     bar: SeekBar,
+    /// Where a drag on the bar is: the bar shows it, and the helper seeks
+    /// there once, on the release.
+    drag_ms: Option<u64>,
     state: PlayState,
     speed: usize,
     /// A set, waiting for B.
@@ -168,6 +171,8 @@ pub struct Media {
     next_id: u32,
     full: Picture,
     pv: PictureView,
+    /// The screen's metrics, from the theme once the page starts.
+    m: Metrics,
     show_info: bool,
     slides: Option<Timer>,
     play: Option<Playback>,
@@ -225,8 +230,9 @@ impl Media {
     /// The app over `source`, its places under `home`: for tests and
     /// mockups.
     pub fn with(source: Source, home: PathBuf, file: Option<PathBuf>) -> Media {
-        let m = &CARDPUTER;
+        let m = &gh0st_ui::Theme::default().m;
         Media {
+            m: *m,
             source,
             helper: None,
             watch: None,
@@ -243,7 +249,7 @@ impl Media {
             relist_at: None,
             trail: Vec::new(),
             entries: Vec::new(),
-            tiles: gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS),
+            tiles: gh0st_app::Tiles::fitting(m),
             sort: Sort::Newest,
             context: String::new(),
             faces: HashMap::new(),
@@ -302,7 +308,7 @@ impl Media {
     }
 
     fn launch(&mut self, cx: &mut Cx) {
-        match Helper::start(&self.source) {
+        match Helper::start(&self.source, (self.m.width * self.m.height) as usize) {
             Ok(h) => {
                 self.watch = Some(cx.watch(h.fd()));
                 if let Some(pid) = h.pid() {
@@ -337,17 +343,14 @@ impl Media {
             }
         }
         let id = self.id();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         let cmd = match &what {
-            For::Tile(path) => {
-                let (w, h) = tile_size(m);
-                Cmd::Thumb {
-                    id,
-                    w: w as u16,
-                    h: h as u16,
-                    path: p(path),
-                }
-            }
+            For::Tile(path) => Cmd::Thumb {
+                id,
+                w: m.thumb_w as u16,
+                h: m.thumb_h as u16,
+                path: p(path),
+            },
             For::Probe(path) => Cmd::Probe { id, path: p(path) },
             For::Tags(path) => Cmd::Tags { id, path: p(path) },
             For::Full(path) => Cmd::View {
@@ -410,7 +413,7 @@ impl Media {
         self.dir_title = self.title_of_dir();
         self.watch_dir(cx);
         self.entries = self.listing();
-        self.tiles = gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS);
+        self.tiles = gh0st_app::Tiles::fitting(&self.m);
         self.tiles.set_len(self.entries.len());
         self.tiles.select(select);
         self.trim();
@@ -425,8 +428,9 @@ impl Media {
     /// failed keeps its empty picture, so it is not asked for again.
     fn trim(&mut self) {
         let (first, n) = self.tiles.window();
-        let from = first.saturating_sub(GRID_COLS);
-        let to = (first + n + GRID_COLS).min(self.entries.len());
+        let cols = self.tiles.cols();
+        let from = first.saturating_sub(cols);
+        let to = (first + n + cols).min(self.entries.len());
         let near: HashSet<PathBuf> = self
             .entries
             .get(from..to)
@@ -598,7 +602,7 @@ impl Media {
             self.trim();
         }
         let (first, n) = self.tiles.window();
-        let end = (first + n + GRID_COLS).min(self.entries.len());
+        let end = (first + n + self.tiles.cols()).min(self.entries.len());
         for i in first..end {
             let e = self.entries[i].clone();
             if let Some(f) = self.face_of(&e) {
@@ -683,7 +687,7 @@ impl Media {
         // A track says it is music once started (`track`).
         self.music = false;
         let id = self.id();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         let audio = flags.audio;
         let subs = flags.subs;
         self.send(&Cmd::PlayOpen {
@@ -697,6 +701,7 @@ impl Media {
             id,
             path,
             bar: SeekBar::default(),
+            drag_ms: None,
             state: PlayState::Playing,
             speed: 2,
             mark: None,
@@ -779,6 +784,25 @@ impl Media {
         b.pos_ms = if b.dur_ms > 0 { to.min(b.dur_ms) } else { to };
         let at = b.pos_ms;
         self.send(&Cmd::Seek(at));
+    }
+
+    /// Goes to `at`, where a drag on the bar was let go.
+    fn seek_to(&mut self, at: u64) {
+        let Some(p) = &mut self.play else {
+            return;
+        };
+        p.bar.pos_ms = at.min(p.bar.dur_ms);
+        let at = p.bar.pos_ms;
+        self.send(&Cmd::Seek(at));
+    }
+
+    /// The bar as it shows: at the drag while there is one.
+    fn shown_bar(p: &Playback) -> SeekBar {
+        let mut bar = p.bar;
+        if let Some(at) = p.drag_ms {
+            bar.pos_ms = at;
+        }
+        bar
     }
 
     /// The file on screen or playing.
@@ -1073,17 +1097,17 @@ impl Media {
         match e {
             Event::Hello(_) => {}
             Event::Info { id, info } => {
-                if let Some(a) = self.answered(id) {
-                    if let For::Probe(path) = a.what {
-                        self.probed(path, info, cx);
-                    }
+                if let Some(a) = self.answered(id)
+                    && let For::Probe(path) = a.what
+                {
+                    self.probed(path, info, cx);
                 }
             }
             Event::Tags { id, tags } => {
-                if let Some(a) = self.answered(id) {
-                    if matches!(a.what, For::Tags(ref p) if Some(p) == self.track_path().as_ref()) {
-                        self.tags = Some(tags);
-                    }
+                if let Some(a) = self.answered(id)
+                    && matches!(a.what, For::Tags(ref p) if Some(p) == self.track_path().as_ref())
+                {
+                    self.tags = Some(tags);
                 }
             }
             Event::Thumb { id, slot, seq, .. } | Event::View { id, slot, seq, .. } => {
@@ -1110,10 +1134,11 @@ impl Media {
                 }
             }
             Event::Frame { slot, seq, .. } => {
-                if let Some(h) = &self.helper {
-                    if self.play.is_some() && self.view == View::Player {
-                        self.full.read_into(h.ring(), slot, seq);
-                    }
+                if let Some(h) = &self.helper
+                    && self.play.is_some()
+                    && self.view == View::Player
+                {
+                    self.full.read_into(h.ring(), slot, seq);
                 }
             }
             Event::Play {
@@ -1124,11 +1149,12 @@ impl Media {
                 ..
             } => self.played(id, pos_ms, dur_ms, state, cx),
             Event::Slow { id, .. } => {
-                if let Some(p) = &mut self.play {
-                    if p.id == id && !p.slow {
-                        p.slow = true;
-                        cx.toast_tone(Tone::Warning, "Too heavy to play smoothly here");
-                    }
+                if let Some(p) = &mut self.play
+                    && p.id == id
+                    && !p.slow
+                {
+                    p.slow = true;
+                    cx.toast_tone(Tone::Warning, "Too heavy to play smoothly here");
                 }
             }
             Event::PlayErr { id, why } => {
@@ -1201,8 +1227,8 @@ impl Media {
                 // Only if it is still what the screen wants.
                 let want = Cmd::View {
                     id: a.id,
-                    w: CARDPUTER.width as u16,
-                    h: CARDPUTER.height as u16,
+                    w: self.m.width as u16,
+                    h: self.m.height as u16,
                     zoom: self.pv.zoom(),
                     cx: self.pv.centre().0,
                     cy: self.pv.centre().1,
@@ -1237,25 +1263,25 @@ impl Media {
             return;
         }
         // The next track has begun.
-        if let Some((nid, i)) = self.next_track {
-            if nid == id {
-                self.next_track = None;
-                self.qpos = i;
-                if let Some(p) = &mut self.play {
-                    p.id = id;
-                    p.mark = None;
-                }
-                self.tags = None;
-                self.cover = Picture::default();
-                if let Some(path) = self.track_path() {
-                    if let Some(p) = &mut self.play {
-                        p.path = path.clone();
-                    }
-                    self.ask(For::Tags(path.clone()));
-                    self.ask(For::Cover(path));
-                }
-                self.ahead();
+        if let Some((nid, i)) = self.next_track
+            && nid == id
+        {
+            self.next_track = None;
+            self.qpos = i;
+            if let Some(p) = &mut self.play {
+                p.id = id;
+                p.mark = None;
             }
+            self.tags = None;
+            self.cover = Picture::default();
+            if let Some(path) = self.track_path() {
+                if let Some(p) = &mut self.play {
+                    p.path = path.clone();
+                }
+                self.ask(For::Tags(path.clone()));
+                self.ask(For::Cover(path));
+            }
+            self.ahead();
         }
         let Some(p) = self.play.as_mut().filter(|p| p.id == id) else {
             return;
@@ -1432,12 +1458,6 @@ fn shuffle_from(q: &mut [usize], first: usize, seed: u64) {
     }
 }
 
-/// A grid tile: 4:3, three rows between the bars.
-fn tile_size(m: &Metrics) -> (i32, i32) {
-    let h = (m.height - m.bar_h - m.hint_h - 3 - 2 * m.tile_gap) / GRID_ROWS as i32 - 1;
-    (h * 4 / 3, h)
-}
-
 /// A song's cover on its page: square, as tall as the page lets it be.
 fn cover_side(m: &Metrics) -> i32 {
     m.height - m.bar_h - m.hint_h - 2 * m.margin_v
@@ -1472,194 +1492,86 @@ impl Media {
     }
 
     fn draw_grid(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        let area = ui.area();
         if self.entries.is_empty() {
             ui.message("images", "Nothing to show in this folder");
             return;
         }
-        let c = ui.canvas();
-        let (tw, th) = tile_size(&t.m);
-        let gap = t.m.tile_gap;
-        let inner = Rect::new(area.x, area.y + 3, area.w, area.h - 3);
-        let mut last = Rect::new(0, 0, 0, 0);
-        for (i, r) in self.tiles.layout(inner, (tw, th), gap) {
-            let Some(e) = self.entries.get(i) else {
-                continue;
-            };
-            c.fill(r, t.c.surface);
+        ui.pictures(&self.tiles, |i| {
+            let e = &self.entries[i];
             let face = if e.look == Look::Folder {
                 self.folder_faces.get(&e.path).cloned().flatten()
             } else {
                 Some(e.path.clone())
             };
-            match face.as_ref().and_then(|f| self.faces.get(f)) {
-                Some(p) if !p.is_empty() => p.draw(c, r),
-                None if e.look == Look::Folder && face.is_none() => {
-                    let sz = IconSize::Medium as i32;
-                    icon::draw(
-                        c,
-                        "folder",
-                        IconSize::Medium,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
+            let pic = face.as_ref().and_then(|f| self.faces.get(f));
+            let thumb = match pic {
+                Some(p) if !p.is_empty() => Thumb::picture(p),
+                None if e.look == Look::Folder && face.is_none() => Thumb::icon("folder"),
                 // A song with no cover: a note, not a fault.
-                Some(_) if e.look == Look::Sound => {
-                    let sz = IconSize::Medium as i32;
-                    icon::draw(
-                        c,
-                        "music",
-                        IconSize::Medium,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                Some(_) if e.look != Look::Folder => {
-                    let sz = IconSize::Small as i32;
-                    icon::draw(
-                        c,
-                        "triangle-alert",
-                        IconSize::Small,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                _ => {}
-            }
-            // A song with no cover already shows a note: no badge on it.
-            let bare = face
-                .as_ref()
-                .and_then(|f| self.faces.get(f))
-                .is_some_and(|p| p.is_empty());
-            let badge = match e.look {
-                Look::Folder => Some("folder"),
-                Look::Video => Some("video"),
-                Look::Sound if bare => None,
-                Look::Sound => Some("music"),
-                Look::Picture => None,
+                Some(_) if e.look == Look::Sound => Thumb::icon("music"),
+                Some(_) if e.look != Look::Folder => Thumb::failed(),
+                _ => Thumb::waiting(),
             };
-            if let Some(name) = badge {
-                let sz = IconSize::Small as i32;
-                let b = Rect::new(r.x + 2, r.bottom() - sz - 4, sz + 4, sz + 2);
-                plate(c, b);
-                icon::draw(c, name, IconSize::Small, b.x + 2, b.y + 1, ON_PICTURE);
+            // A song with no cover already shows a note: no badge on it.
+            let bare = pic.is_some_and(|p| p.is_empty());
+            match e.look {
+                Look::Folder => thumb.badge("folder"),
+                Look::Video => thumb.badge("video"),
+                Look::Sound if !bare => thumb.badge("music"),
+                Look::Sound | Look::Picture => thumb,
             }
-            if i == self.tiles.at() {
-                widgets::tile_focus(c, &t, r);
-            }
-            last = last.union(&r);
-        }
-        let (first, n) = self.tiles.window();
-        widgets::scrollbar(c, &t, last, first, n, self.tiles.len());
+        });
     }
 
-    /// Over a picture on the whole screen: where it is in the folder, its
-    /// details, and a word when it failed.
-    fn draw_marks(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        let m = t.m.margin;
-        let y = t.m.margin_v;
+    /// A picture or a video on the whole screen: where it is in the
+    /// folder, its details, a word when it failed, and a video's marks.
+    fn draw_full(&self, ui: &mut Ui) {
         let Some(e) = self.entry() else {
+            ui.viewer(&Viewer::new(&self.full));
             return;
         };
+        let mut lines = Vec::new();
+        if self.show_info {
+            lines = vec![e.name.clone(), media::date(e.when), files::size(e.bytes)];
+            if let Some(i) = self.infos.get(&e.path) {
+                if i.w > 0 {
+                    lines.push(format!("{}\u{d7}{}", i.w, i.h));
+                }
+                let codecs: Vec<&str> = [i.vcodec.as_str(), i.acodec.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !codecs.is_empty() {
+                    lines.push(codecs.join(", "));
+                }
+                if i.dur_ms > 0 {
+                    lines.push(media::clock(i.dur_ms));
+                }
+            }
+        }
+        let mut v = Viewer::new(&self.full)
+            .place(&self.context)
+            .details(&lines)
+            .zoom(&self.pv)
+            .halves(Target::Command(LEFT), Target::Command(RIGHT));
         if let Some(f) = self.fails.get(&e.path) {
-            let s = IconSize::Large as i32;
-            icon::draw(
-                c,
-                "triangle-alert",
-                IconSize::Large,
-                (t.m.width - s) / 2,
-                t.m.height / 2 - s - 4,
-                ON_PICTURE,
-            );
-            widgets::text_centre(
-                c,
-                t.f.small,
-                Rect::new(0, t.m.height / 2 + 2, t.m.width, t.m.line_h),
-                f.says(),
-                ON_PICTURE,
-            );
-        } else if self.full.is_empty() {
-            widgets::text_centre(c, t.f.small, screen, "\u{2026}", ON_PICTURE);
+            v = v.failed(f.says());
         }
-        let r = plate_text(c, t, m, y, &self.context, ON_PICTURE);
-        self.pv.draw_marks(c, t, y);
-        if !self.show_info {
-            return;
-        }
-        let l = gh0st_app::rt::local_at(e.when);
-        let mut lines = vec![
-            e.name.clone(),
-            format!(
-                "{} {} {}, {:02}:{:02}",
-                l.day,
-                gh0st_app::rt::month_short(l.month),
-                l.year,
-                l.hour,
-                l.minute
-            ),
-            files::size(e.bytes),
-        ];
-        if let Some(i) = self.infos.get(&e.path) {
-            if i.w > 0 {
-                lines.push(format!("{}\u{d7}{}", i.w, i.h));
+        if self.view == View::Player && !self.is_anim(&e.path) {
+            let mark = match self.play.as_ref().map(|p| p.state) {
+                Some(PlayState::Playing) => None,
+                Some(PlayState::Paused) => Some("pause"),
+                Some(PlayState::Done) => Some("rotate-cw"),
+                None => Some("play"),
+            };
+            if let Some(name) = mark.filter(|_| !self.show_info) {
+                v = v.mark(name, Target::Command(PLAY));
             }
-            let codecs: Vec<&str> = [i.vcodec.as_str(), i.acodec.as_str()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !codecs.is_empty() {
-                lines.push(codecs.join(", "));
-            }
-            if i.dur_ms > 0 {
-                lines.push(gh0st_app::media::clock(i.dur_ms));
+            if let Some(p) = &self.play {
+                v = v.seek(Self::shown_bar(p), SEEK);
             }
         }
-        let mut y = r.bottom() + 4;
-        for line in lines {
-            let pr = plate_text(c, t, m, y, &line, ON_PICTURE);
-            y = pr.bottom() + 2;
-        }
-    }
-
-    fn draw_full(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        c.fill(screen, PANEL_OFF);
-        self.full.draw(c, screen);
-        self.draw_marks(c, t);
-        if self.view != View::Player {
-            return;
-        }
-        let mark = match self.play.as_ref().map(|p| p.state) {
-            Some(PlayState::Playing) => None,
-            Some(PlayState::Paused) => Some("pause"),
-            Some(PlayState::Done) => Some("rotate-cw"),
-            None => Some("play"),
-        };
-        let anim = self
-            .entry()
-            .and_then(|e| self.infos.get(&e.path))
-            .is_some_and(|i| i.kind == Kind::Anim);
-        if let Some(name) = mark.filter(|_| !anim && !self.show_info) {
-            let sz = IconSize::Large as i32;
-            let pad = t.m.plate_pad;
-            let cr = Rect::new(
-                (t.m.width - sz) / 2 - pad,
-                (t.m.height - sz) / 2 - pad,
-                sz + 2 * pad,
-                sz + 2 * pad,
-            );
-            plate(c, cr);
-            icon::draw(c, name, IconSize::Large, cr.x + pad, cr.y + pad, ON_PICTURE);
-        }
-        if let Some(p) = self.play.as_ref().filter(|_| !anim) {
-            p.bar.draw_over(c, t);
-        }
+        ui.viewer(&v);
     }
 
     fn draw_music(&self, ui: &mut Ui) {
@@ -1720,23 +1632,14 @@ impl Media {
         };
         let line = t.m.line_h;
         let mut y = cover.y;
-        widgets::text_in(
-            c,
-            t.f.body_bold,
-            Rect::new(x, y, w, line + 4),
-            &title,
-            t.c.fg,
-        );
-        y += line + 6;
+        let h = t.m.song_title_h;
+        widgets::text_in(c, t.f.body_bold, Rect::new(x, y, w, h), &title, t.c.fg);
+        y += h + t.m.song_title_gap;
         if !tags.artist.is_empty() {
-            widgets::text_in(
-                c,
-                t.f.body,
-                Rect::new(x, y, w, line + 2),
-                &tags.artist,
-                t.c.fg,
-            );
-            y += line + 3;
+            let h = t.m.song_artist_h;
+            let r = Rect::new(x, y, w, h);
+            widgets::text_in(c, t.f.body, r, &tags.artist, t.c.fg);
+            y += h + t.m.song_artist_gap;
         }
         if !tags.album.is_empty() {
             let soft = widgets::soft(&t);
@@ -1750,10 +1653,10 @@ impl Media {
         if self.repeat_all {
             marks.push("Repeat".into());
         }
-        if let Some(p) = &self.play {
-            if SPEEDS[p.speed] != 100 {
-                marks.push(speed_word(SPEEDS[p.speed]));
-            }
+        if let Some(p) = &self.play
+            && SPEEDS[p.speed] != 100
+        {
+            marks.push(speed_word(SPEEDS[p.speed]));
         }
         let muted = t.c.muted;
         widgets::text_in(
@@ -1764,8 +1667,11 @@ impl Media {
             muted,
         );
         if let Some(p) = &self.play {
-            let bar = Rect::new(x, cover.bottom() - t.m.track_h - line - 2, w, line);
-            p.bar.draw_in(c, &t, bar);
+            let bar = Rect::new(x, cover.bottom() - SeekBar::height_in(&t), w, line);
+            Self::shown_bar(p).draw_in(c, &t, bar);
+            if p.bar.dur_ms > 0 {
+                ui.hit(p.bar.spot_in(&t, bar), Target::Raw(SEEK));
+            }
         }
     }
 }
@@ -1793,6 +1699,29 @@ impl Page for Media {
     fn about(&self) -> &str {
         "Pictures, video and music from the card. A helper decodes every \
          file, so one that is damaged can't take the app down."
+    }
+
+    /// Where the screen has room, under the grid: the selected file's
+    /// date and size, with its pixels or length once probed. Always two
+    /// lines, so the grid keeps its rows as the selection moves.
+    fn detail(&self) -> Vec<(&str, String)> {
+        let (View::Grid, Some(e)) = (self.view, self.entry()) else {
+            return Vec::new();
+        };
+        let date = ("Date", media::date(e.when));
+        if e.look == Look::Folder {
+            return vec![date, ("Kind", "Folder".into())];
+        }
+        let mut size = vec![files::size(e.bytes)];
+        if let Some(i) = self.infos.get(&e.path) {
+            if i.w > 0 {
+                size.push(format!("{}\u{d7}{}", i.w, i.h));
+            }
+            if i.dur_ms > 0 {
+                size.push(media::clock(i.dur_ms));
+            }
+        }
+        vec![date, ("Size", size.join(" \u{b7} "))]
     }
 
     fn bars(&self) -> Bars {
@@ -1860,6 +1789,8 @@ impl Page for Media {
     }
 
     fn start(&mut self, cx: &mut Cx) {
+        self.m = cx.theme().m;
+        self.pv = PictureView::new(self.m.width, self.m.height);
         self.read_positions(cx);
         self.load(cx);
         self.launch(cx);
@@ -1947,6 +1878,10 @@ impl Page for Media {
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
+        // A pause ends a drag on the bar with no release: it seeks nowhere.
+        if let Some(p) = self.play.as_mut().filter(|_| !front) {
+            p.drag_ms = None;
+        }
         self.now_playing(cx);
         if front {
             // A moving picture paused as the app left goes on.
@@ -1995,21 +1930,21 @@ impl Page for Media {
 
     fn ready(&mut self, watch: Watch, cx: &mut Cx) {
         let s = self.mpris_state();
-        if let Some((m, w)) = &mut self.mpris {
-            if *w == watch {
-                let controls = m.ready(&s);
-                // The bus went: its fd would wake the loop for ever.
-                if m.closed() {
-                    cx.unwatch(*w);
-                    self.mpris = None;
-                    self.mpris_failed = true;
-                }
-                for c in controls {
-                    self.remote(c, cx);
-                }
-                self.sync_mpris(cx);
-                return;
+        if let Some((m, w)) = &mut self.mpris
+            && *w == watch
+        {
+            let controls = m.ready(&s);
+            // The bus went: its fd would wake the loop for ever.
+            if m.closed() {
+                cx.unwatch(*w);
+                self.mpris = None;
+                self.mpris_failed = true;
             }
+            for c in controls {
+                self.remote(c, cx);
+            }
+            self.sync_mpris(cx);
+            return;
         }
         if self.folder.as_ref().is_some_and(|(_, w, _)| *w == watch) {
             let c = self
@@ -2072,6 +2007,10 @@ impl Page for Media {
                 cx.keep_awake(false);
             }
         }
+    }
+
+    fn can_back(&self) -> bool {
+        self.view != View::Start
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -2140,13 +2079,45 @@ impl Page for Media {
             }
             return;
         }
-        if self.view == View::Music && self.showing_queue {
-            if let Some(Action::Open(i)) = self.queue_list.key(key) {
-                self.showing_queue = false;
-                self.stop_play();
-                self.qpos = i;
-                self.track(cx);
+        if self.view == View::Music
+            && self.showing_queue
+            && let Some(Action::Open(i)) = self.queue_list.key(key)
+        {
+            self.showing_queue = false;
+            self.stop_play();
+            self.qpos = i;
+            self.track(cx);
+        }
+    }
+
+    /// The seek bar follows a drag, and the helper seeks once, on the
+    /// release: one seek a drag, not one a mouse report.
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        let on_bar = e.target == Some(Target::Raw(SEEK));
+        let Some(p) = self.play.as_mut() else {
+            return false;
+        };
+        // A drag whose release went elsewhere, under the menu, ends here.
+        if e.kind == PointerKind::Press {
+            p.drag_ms = None;
+        }
+        match e.kind {
+            PointerKind::Press | PointerKind::Move if on_bar && p.bar.dur_ms > 0 => {
+                p.drag_ms = Some((p.bar.dur_ms as f32 * e.fraction()) as u64);
+                true
             }
+            // The release lands wherever the pointer is: it ends the drag
+            // on or off the bar.
+            PointerKind::Release => match p.drag_ms.take() {
+                Some(at) => {
+                    self.seek_to(at);
+                    true
+                }
+                None => false,
+            },
+            // The mouse went mid-drag: the bar goes back, with no seek.
+            PointerKind::Cancel => p.drag_ms.take().is_some(),
+            _ => false,
         }
     }
 
@@ -2158,14 +2129,7 @@ impl Page for Media {
         match self.view {
             View::Start => {}
             View::Grid => {
-                arrows(c, "Left", "Right");
-                c.add(Command::action(UP, "Up").keys("f").keys_only().repeats());
-                c.add(
-                    Command::action(DOWN, "Down")
-                        .keys("x")
-                        .keys_only()
-                        .repeats(),
-                );
+                c.arrows([LEFT, RIGHT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
                 c.add(Command::action(OPEN, "Open").keys("Enter").keys_only());
                 c.add(Command::choice(SORT, "Sort", self.sort.word()).keys("s"));
                 c.add(Command::action(SLIDES, "Slideshow").keys("p"));
@@ -2173,18 +2137,9 @@ impl Page for Media {
             View::Viewer => {
                 let moves = self.pv.moves();
                 if moves {
-                    arrows(c, "Look left", "Look right");
-                    c.add(
-                        Command::action(UP, "Look up")
-                            .keys("f")
-                            .keys_only()
-                            .repeats(),
-                    );
-                    c.add(
-                        Command::action(DOWN, "Look down")
-                            .keys("x")
-                            .keys_only()
-                            .repeats(),
+                    c.arrows(
+                        [LEFT, RIGHT, UP, DOWN],
+                        ["Look left", "Look right", "Look up", "Look down"],
                     );
                 } else {
                     arrows(c, "Previous", "Next");
@@ -2299,10 +2254,10 @@ impl Page for Media {
                     UP => (0, -1),
                     _ => (0, 1),
                 };
-                if self.pv.pan(dx, dy) {
-                    if let Some(p) = self.current() {
-                        self.ask(For::Full(p));
-                    }
+                if self.pv.pan(dx, dy)
+                    && let Some(p) = self.current()
+                {
+                    self.ask(For::Full(p));
                 }
             }
             (View::Viewer | View::Player, LEFT | RIGHT) if !self.seeking() => {
@@ -2317,10 +2272,8 @@ impl Page for Media {
                         true
                     }
                 };
-                if moved {
-                    if let Some(p) = self.current() {
-                        self.ask(For::Full(p));
-                    }
+                if moved && let Some(p) = self.current() {
+                    self.ask(For::Full(p));
                 }
             }
             (_, INFO) => self.show_info = !self.show_info,
@@ -2367,12 +2320,12 @@ impl Page for Media {
                 }
             }
             (_, MARK_B) => {
-                if let Some(p) = &mut self.play {
-                    if let Some(a) = p.mark.take().filter(|&a| p.bar.pos_ms > a) {
-                        p.bar.repeat = Some((a, p.bar.pos_ms));
-                        let r = p.bar.repeat;
-                        self.send(&Cmd::Repeat(r));
-                    }
+                if let Some(p) = &mut self.play
+                    && let Some(a) = p.mark.take().filter(|&a| p.bar.pos_ms > a)
+                {
+                    p.bar.repeat = Some((a, p.bar.pos_ms));
+                    let r = p.bar.repeat;
+                    self.send(&Cmd::Repeat(r));
                 }
             }
             (_, NO_REPEAT) => {
@@ -2388,7 +2341,6 @@ impl Page for Media {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
         if self.missing && self.view != View::Start {
             let why = if self.crashes > RESTARTS {
                 "The media helper keeps stopping"
@@ -2401,7 +2353,7 @@ impl Page for Media {
         match self.view {
             View::Start => self.draw_start(ui),
             View::Grid => self.draw_grid(ui),
-            View::Viewer | View::Player => self.draw_full(ui.canvas(), &t),
+            View::Viewer | View::Player => self.draw_full(ui),
             View::Music => self.draw_music(ui),
         }
     }

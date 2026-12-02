@@ -3,17 +3,18 @@
 //!
 //!     cargo run -p gh0st-settings --example mockups
 
-use gh0st_app::gfx::Canvas;
-use gh0st_app::gfx::snapshot::write_png;
-use gh0st_app::gfx::theme::{self, Theme};
-use gh0st_app::gfx::widgets::{self, Battery, Chip, Hint, Look, Net, Status};
+use gh0st_app::testing;
 use gh0st_core::apps::Layout;
 use gh0st_core::hotspot::Security;
 use gh0st_core::sysconf::{self, GpuMem};
 use gh0st_settings::model::pages::{
     self, AppRow, Conn, Device, Hotspot, Iface, Logs, Network, State,
 };
-use gh0st_settings::model::{self, Choice, Cursor, Dialog, PageId};
+use gh0st_settings::model::{self, Body, Choice, Dialog, PageId, Place};
+use gh0st_ui::Canvas;
+use gh0st_ui::snapshot::write_png;
+use gh0st_ui::theme::{self, Theme};
+use gh0st_ui::widgets::{self, Battery, Chip, Hint, Look, Net, Status};
 use std::path::PathBuf;
 
 /// Default apps as on a device with Text, Media, Files and one Store editor.
@@ -100,11 +101,14 @@ fn sample_state() -> State {
                 ..Default::default()
             },
         },
-        // RaspyJack runs as root, allowed without the password.
-        exempt: (file == "raspyjack.desktop").then_some(gh0st_core::apps::Exempt::Root),
-        root: (file == "raspyjack.desktop").then_some(true),
+        // The user took RaspyJack out of its sandbox.
+        exempt: (file == "raspyjack.desktop").then_some(gh0st_core::apps::Exempt::User),
         // An input method is installed: Music shows its switch.
         input_methods: file == "music.desktop",
+        ours: matches!(
+            file,
+            "files.desktop" | "camera.desktop" | "terminal.desktop"
+        ),
     };
     State {
         brightness: Some(80),
@@ -126,7 +130,7 @@ fn sample_state() -> State {
         palette: "Mint",
         palettes: theme::PALETTES
             .iter()
-            .map(|p| (p.name, gh0st_app::gfx::color::luminance(p.bg) > 0.5))
+            .map(|p| (p.name, gh0st_ui::color::luminance(p.bg) > 0.5))
             .collect(),
         wallpaper: "aurora".into(),
         own_picture: true,
@@ -326,14 +330,19 @@ fn hotspot_new() -> State {
 /// and any dialog.
 fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dialog>) -> Canvas {
     let page = pages::build(&id, st);
-    let mut cur = Cursor { selected, top: 0 };
-    cur.fit(page.len(), model::rows(t).1);
+    let mut place = Place::new();
+    place.list.select(selected);
     let mut c = Canvas::new(t.m.width, t.m.height);
     c.fill(c.bounds(), t.c.bg);
     let status = Status {
         dock: &[],
         front: None,
-        icon: model::icon(&id),
+        // Past the first page the bar leads with back, as the SDK draws it.
+        icon: if id == PageId::Root {
+            model::icon(&id)
+        } else {
+            widgets::BACK_ICON
+        },
         title: &page.title,
         context: if id == PageId::Root { "" } else { "Settings" },
         tabs: &[],
@@ -353,8 +362,15 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
         notices: 0,
     };
     widgets::status_bar(&mut c, t, &status);
-    model::draw(&mut c, t, &page, cur, None);
     let body = widgets::body(t);
+    testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, &place, None));
+    // An info page scrolls by `selected` lines once it knows its length.
+    if let Body::Info(_) = page.body {
+        for _ in 0..selected {
+            place.scroll.key(gh0st_app::Key::Down);
+        }
+        testing::draw(&mut c, t, body, |ui| model::draw(ui, &page, &place, None));
+    }
     let none = Chip::default();
     match dialog.as_ref().map(model::sdk_dialog) {
         Some(d) => {
@@ -373,7 +389,7 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
         // The Country page is a search: its query takes the action bar.
         None if id == PageId::Country => widgets::search_bar(&mut c, t, &st.country_query),
         None => {
-            let found = model::chips(&id, &page, cur, false, false);
+            let found = model::chips(&id, &page, place.selected(), false, false);
             let mut chips = [none; 5];
             let menu = Chip {
                 icon: "menu",
@@ -422,7 +438,7 @@ fn main() {
 /// Every page in a palette: the full set in Mint, or in each with `all`.
 fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
     {
-        let t = Theme::new(palette);
+        let t = sized(palette);
         let st = sample_state();
         let pending = State {
             gpu_mem: GpuMem::Set(64),
@@ -707,12 +723,12 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
 /// design lint (gh0st_ui::lint).
 #[test]
 fn every_page_keeps_the_design_rules() {
-    gh0st_app::gfx::lint::start();
+    gh0st_ui::lint::start();
     for palette in theme::PALETTES {
         scenes(*palette, true);
     }
-    let found = gh0st_app::gfx::lint::take();
-    gh0st_app::gfx::lint::stop();
+    let found = gh0st_ui::lint::take();
+    gh0st_ui::lint::stop();
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -744,4 +760,10 @@ fn updates_state() -> gh0st_core::update::State {
         packages,
         ..State::default()
     }
+}
+
+/// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
+fn sized(p: theme::Palette) -> Theme {
+    let (w, h) = gh0st_ui::display::sim_size();
+    Theme::sized(p, w, h)
 }

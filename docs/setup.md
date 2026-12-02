@@ -56,7 +56,7 @@ chip. Esc goes back to the notice when there is one.
 |---|---|---|
 | 1 | Country | A search over the `iso3166.tab` list, as in Settings: type and the list narrows, a name, code or other name (UK, England, USA) whole first. Sets the Wi-Fi country (`regdom`) and narrows the time zones. Its first row, Skip for now, keeps the world country. |
 | 2 | Time zone | The zones `zone.tab` gives that country, as far as `timedatectl list-timezones` knows them. "Other" opens the region list. 7 Skip keeps the zone. |
-| 3 | Privacy | The private defaults, five rows: Send device name (off), IPv6 privacy address (on), Keep copied text when locked, Remember recent files, and Keep logs (Off). Network time and SSH are on System, the daily update check on Updates, Bluetooth on its page: each setting has one home. Enter flips a row; Done on 6 goes on. It comes before the network, because the address and hostname choices apply when a network is joined. |
+| 3 | Privacy | The private defaults, five rows: Send device name (off), IPv6 privacy address (on), Keep copied text on lock, Remember recent files, and Keep logs (Off). Network time and SSH are on System, the daily update check on Updates, Bluetooth on its page: each setting has one home. Enter flips a row; Done on 6 goes on. It comes before the network, because the address and hostname choices apply when a network is joined. |
 | 4 | Network | The Wi-Fi list: Enter joins, 5 Scan, 7 Skip. It unblocks the radio first: the image boots with it blocked. A cable needs no step: NetworkManager connects it as soon as it is in, before setup too, and network time then syncs (System turns it off). The address and hostname defaults cover a cable from the start. Wi-Fi goes online only here. |
 | 5 | Date and time | Only when the clock has not synced. The date and the time as two fields, filled in, to correct. Saved to the system clock and the RTC. |
 | 6 | Account | The name and the password, then the password again on its own screen. |
@@ -140,8 +140,8 @@ its Wi-Fi, country, time zone, appearance and logs code without making it public
 actions keep Settings' call, `pkexec /usr/libexec/gh0st-helper ...`: the helper already
 passes a root caller without a password.
 
-**No way out but finishing.** The SDK app runs without "Close app" in its menu and without
-hold Esc to exit, and the first step ignores Esc. SIGTERM ends it, and the unit starts it
+**No way out but finishing.** The SDK app runs without "Close app" in its menu, no shell
+runs to close it on a held Esc, and the first step ignores Esc. SIGTERM ends it, and the unit starts it
 again.
 
 **Settings for the look.** Setup's `HOME` is `/var/lib/gh0st/setup-home`, so the look
@@ -210,8 +210,8 @@ chips, hint bar, menu, help and dialogs came with the design system.
   `part` numbers a part on its own.
   A step calls `cx.done()` to go on; Esc goes back. A maker that returns `None` is
   skipped. `from` resumes at a step, `on_step` hears each one.
-- `run_with(page, Options { closable: false })`: no hold Esc to exit, no Close app, the
-  last page stays. `cx.quit()` and SIGTERM still end it. Setup's `HOME` gives it its own
+- `run_with(page, Options { closable: false })`: no Close app, no strip asked of the
+  shell, the last page stays. `cx.quit()` and SIGTERM still end it. Setup's `HOME` gives it its own
   config, so no path option is needed.
 - `Form`: labelled fields, Tab between them, an error line under one, Tab shows a lone
   password. Zeroed when dropped.

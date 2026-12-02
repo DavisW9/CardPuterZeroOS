@@ -62,7 +62,8 @@ impl Page for About {
     fn draw(&self, ui: &mut Ui) {
         ui.section("This device");
         ui.readout("Kernel", &gh0st_app::system::kernel().unwrap_or_default());
-        ui.readout("SDK", gh0st_app::system::version());
+        ui.readout("Gh0st OS", gh0st_app::system::version());
+        ui.readout("SDK", &format!("v{}", gh0st_app::SDK));
     }
 }
 

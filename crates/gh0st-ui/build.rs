@@ -284,11 +284,11 @@ fn bake_fonts(dir: &Path, out: &Path) {
         font.set_variation(b"wght", f.wght);
         let upem = font.units_per_em().unwrap_or(1000.0);
         let mut em = f.em;
-        if f.snap_x_height {
-            if let Some(xh) = x_height(&font) {
-                let target = (xh / upem * em).round().max(1.0);
-                em = target * upem / xh;
-            }
+        if f.snap_x_height
+            && let Some(xh) = x_height(&font)
+        {
+            let target = (xh / upem * em).round().max(1.0);
+            em = target * upem / xh;
         }
         font.set_variation(b"opsz", em.clamp(14.0, 32.0));
         // ab_glyph's scale is the ascent-to-descent height, not the em.

@@ -6,7 +6,7 @@ use crate::home::Icon;
 use crate::switcher::{self, Card};
 use gh0st_core::child;
 use gh0st_core::esc::KILL_GRACE_MS;
-use gh0st_core::link::Link;
+use gh0st_core::link::{self, Link};
 use gh0st_core::usage::AppUsage;
 use gh0st_ui::Canvas;
 
@@ -36,6 +36,8 @@ pub struct Task {
     pub name: String,
     pub icon: Icon,
     pub pgid: i32,
+    /// Its own cgroup, frozen while it is paused. None on a host.
+    pub cgroup: Option<std::path::PathBuf>,
     pub state: State,
     pub leader_done: bool,
     /// What the panel showed when it was paused. About 106 KB.
@@ -49,8 +51,12 @@ pub struct Task {
     pub link: Option<Link>,
     /// The app answered `hello`: it speaks the link.
     pub linked: bool,
-    /// The link version its `hello` gave. Version 2 takes files.
+    /// The link version its `hello` gave, no newer than its SDK speaks.
+    /// Version 2 takes files.
     pub link_v: u32,
+    /// The SDK major it was built on: its `hello`'s word, else
+    /// `X-Gh0st-SDK`. None for an app on the raw contract.
+    pub sdk: Option<u32>,
     /// `X-Gh0st-Background` in its `.desktop` file.
     pub background: bool,
     /// Running behind and told to `pause`: it draws nothing and reads no
@@ -75,9 +81,62 @@ pub struct Task {
     /// need more than the sandbox gives.
     pub sandboxed: bool,
     pub started: u64,
+    /// Esc held closes it: false for our own app with
+    /// `X-Gh0st-Closable=false`, the Desktop.
+    pub closable: bool,
+    /// One of ours: its `inuse` holds the lock off.
+    pub ours: bool,
+    /// It said `inuse 1`: the user is at it away from the panel, the
+    /// Desktop's TV.
+    pub in_use: bool,
+    /// The top bar the app asked the shell to draw (link `bar`), while its
+    /// page shows one.
+    pub bar: Option<gh0st_core::link::Bar>,
+    /// It said `mouse 1`: its own session reads the mice (the Desktop's
+    /// sway), so the shell reads none.
+    pub takes_mouse: bool,
+    /// It answered `hello` with `keys`: it reads no keyboard, and the shell
+    /// types into it over the link.
+    pub takes_keys: bool,
+    /// Its own keyboard (uinput), the only input device its sandbox shows:
+    /// the shell types into it while the app is in front.
+    pub keyboard: Option<std::os::fd::OwnedFd>,
 }
 
 impl Task {
+    /// What the shell speaks to it, by its SDK major. A major newer than
+    /// this shell's, said only in its `hello` once it runs, gets the
+    /// newest the shell knows.
+    pub fn speaks(&self) -> link::Speak {
+        link::for_sdk(self.sdk).unwrap_or(link::NEWEST)
+    }
+
+    /// Lets its cgroup run again, if paused in it.
+    pub fn thaw(&self) {
+        if let Some(cg) = &self.cgroup {
+            child::freeze(cg, false);
+        }
+    }
+
+    /// The shell types into it, so it reads no device keyboard: the shell
+    /// holds that while it is in front.
+    pub fn typed_into(&self) -> bool {
+        self.takes_keys || self.keyboard.is_some()
+    }
+
+    /// Types a key into it, over the link or into its own keyboard.
+    pub fn type_key(&self, code: u16, value: i32) {
+        if self.takes_keys {
+            if let Some(l) = &self.link {
+                let m = gh0st_core::link::key_message(code, value);
+                l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
+            }
+        } else if let Some(k) = &self.keyboard {
+            use std::os::fd::AsRawFd;
+            gh0st_core::uinput::send_key(k.as_raw_fd(), code, value);
+        }
+    }
+
     /// Can come to the front: paused or running behind.
     pub fn resumable(&self) -> bool {
         matches!(self.state, State::Paused | State::Background)
@@ -94,10 +153,10 @@ impl Task {
     /// Undoes a `pause`. A quiet app redraws all of itself when told.
     pub fn tell_resume(&mut self) {
         self.quiet = false;
-        if std::mem::take(&mut self.told_pause) {
-            if let Some(l) = &self.link {
-                l.send(&["resume"]);
-            }
+        if std::mem::take(&mut self.told_pause)
+            && let Some(l) = &self.link
+        {
+            l.send(&["resume"]);
         }
     }
 }
@@ -169,6 +228,8 @@ impl Tasks {
             if matches!(t.state, State::Closing { .. }) {
                 return;
             }
+            // A frozen app hears nothing until it thaws.
+            t.thaw();
             child::terminate(t.pgid);
             t.state = State::Closing {
                 since: now,
@@ -193,6 +254,7 @@ impl Tasks {
             // The leader of a paused app died; what is left is stopped and
             // would never exit on its own.
             if t.leader_done && t.state == State::Paused && child::group_alive(t.pgid) {
+                t.thaw();
                 child::terminate(t.pgid);
                 t.state = State::Closing {
                     since: now,
@@ -200,11 +262,12 @@ impl Tasks {
                 };
                 t.pixels = None;
             }
-            if let State::Closing { since, killed } = &mut t.state {
-                if !*killed && now >= *since + KILL_GRACE_MS {
-                    child::kill(t.pgid);
-                    *killed = true;
-                }
+            if let State::Closing { since, killed } = &mut t.state
+                && !*killed
+                && now >= *since + KILL_GRACE_MS
+            {
+                child::kill(t.pgid);
+                *killed = true;
             }
         }
         let (gone, kept): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.list)
@@ -273,6 +336,7 @@ mod tests {
             name: id.into(),
             icon: Icon::Letter { tint: 0 },
             pgid,
+            cgroup: None,
             state: State::Paused,
             leader_done: false,
             pixels: None,
@@ -281,6 +345,7 @@ mod tests {
             link: None,
             linked: false,
             link_v: 0,
+            sdk: None,
             background: false,
             quiet: false,
             told_pause: false,
@@ -290,6 +355,13 @@ mod tests {
             sound_parked: false,
             sandboxed: false,
             started: 0,
+            closable: true,
+            ours: false,
+            in_use: false,
+            bar: None,
+            takes_mouse: false,
+            takes_keys: false,
+            keyboard: None,
         }
     }
 

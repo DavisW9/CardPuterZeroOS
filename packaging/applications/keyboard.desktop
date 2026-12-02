@@ -5,6 +5,6 @@ Comment=Type on a computer or phone
 Exec=/usr/bin/gh0st-keyboard
 Icon=gh0st:keyboard
 Terminal=false
-X-Gh0st-Bars=both
 X-Gh0st-Background=true
 X-Gh0st-Sandbox=false
+X-Gh0st-Screen=any

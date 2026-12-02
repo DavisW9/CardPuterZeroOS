@@ -128,15 +128,15 @@ impl Settings {
         let next = Appearance::of(&Config::load(&self.config));
         for k in Appearance::KEYS {
             let (old, new) = (self.now.get(k), next.get(k));
-            if old != new {
-                if let Some(v) = new {
-                    self.out.push(
-                        Message::signal(PATH, IFACE, "SettingChanged")
-                            .arg(Value::str(NS))
-                            .arg(Value::str(k))
-                            .arg(Value::variant(v)),
-                    );
-                }
+            if old != new
+                && let Some(v) = new
+            {
+                self.out.push(
+                    Message::signal(PATH, IFACE, "SettingChanged")
+                        .arg(Value::str(NS))
+                        .arg(Value::str(k))
+                        .arg(Value::variant(v)),
+                );
             }
         }
         self.now = next;

@@ -3,9 +3,18 @@
 
 use gh0st_core::keys::{self, State, code};
 
+/// The input code of digit key `n` (0 to 9), as a chip's key sends it.
+pub(crate) fn digit_code(n: u8) -> u16 {
+    match n {
+        0 => 11,
+        n => n as u16 + 1,
+    }
+}
+
 /// One key press. Held keys repeat as more presses of the same key; the SDK
 /// sends releases to no one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Key {
     /// Fn+F, or F when the page is not typing.
     Up,
@@ -17,8 +26,8 @@ pub enum Key {
     Right,
     Enter,
     /// Esc, or 4 when not typing, as template apps have it. The SDK goes
-    /// back a page on it unless [`Page::back`] says no; on the first page,
-    /// held 0.7 s, it closes the app.
+    /// back a page on it unless [`Page::back`] says no. It never closes the
+    /// first page: Esc held 3 s, the shell closes the app.
     ///
     /// [`Page::back`]: crate::Page::back
     Back,

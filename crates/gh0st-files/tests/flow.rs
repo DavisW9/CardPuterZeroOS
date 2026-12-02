@@ -732,10 +732,8 @@ impl gh0st_files::engine::Engine for HeldCopy {
         let mut b = [0u8; 8];
         // SAFETY: a non-blocking read into a live buffer from our pipe.
         let poked = unsafe { libc::read(self.pipe[0], b.as_mut_ptr().cast(), b.len()) } > 0;
-        if poked {
-            if let Some(id) = self.copy.take() {
-                v.push(gh0st_files::engine::Event::Done { id });
-            }
+        if poked && let Some(id) = self.copy.take() {
+            v.push(gh0st_files::engine::Event::Done { id });
         }
         v
     }

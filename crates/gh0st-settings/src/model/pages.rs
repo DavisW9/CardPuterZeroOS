@@ -156,36 +156,22 @@ pub struct AppRow {
     /// An input method is installed and this app can take its bridge: not
     /// ours, not exempt.
     pub input_methods: bool,
-    /// For an app that runs as root: whether it may without the password.
-    /// None for others, and for one run in a terminal, which can't be.
-    pub root: Option<bool>,
+    /// One of ours: it takes keys from the shell, so it has no switch for
+    /// the device's keyboard.
+    pub ours: bool,
 }
 
 /// An app's sandbox rows: the switch, and what it may reach inside.
 fn isolation_rows(a: &AppRow) -> Vec<Item> {
     use gh0st_core::apps::Exempt;
     let f = || a.file.clone();
-    let why = match a.exempt {
-        Some(Exempt::BuiltIn) => Some("Built in"),
-        Some(Exempt::Root) => Some("Runs as root"),
-        None => None,
-    };
-    if let Some(why) = why {
-        let mut rows = vec![Item::new(
+    if a.exempt == Some(Exempt::BuiltIn) {
+        return vec![Item::new(
             "shield",
             "Isolation",
-            Value::Text(why.into()),
+            Value::Text("Built in".into()),
             Act::None,
         )];
-        if let Some(granted) = a.root {
-            rows.push(Item::new(
-                "lock-open",
-                "Root, no password",
-                Value::Toggle(granted),
-                Act::Set(Setting::AppRoot(f())),
-            ));
-        }
-        return rows;
     }
     let iso = a.isolation;
     let mut rows = vec![Item::new(
@@ -215,6 +201,14 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
                 Act::Set(Setting::AppMic(f())),
             ),
         ]);
+        if !a.ours {
+            rows.push(Item::new(
+                "eye",
+                "Direct keyboard",
+                Value::Toggle(iso.grants.keyboard),
+                Act::Set(Setting::AppKeyboard(f())),
+            ));
+        }
     }
     // In a sandbox or not: the bridge loads either way.
     if a.input_methods {
@@ -498,11 +492,11 @@ pub fn wallpaper_label(v: &str) -> &'static str {
 /// The wallpapers a step goes through: the built-ins, the user's own once
 /// one is kept, then none.
 pub fn wallpapers(own: bool) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = gh0st_app::gfx::wallpaper::BUILTINS.to_vec();
+    let mut v: Vec<&'static str> = gh0st_ui::wallpaper::BUILTINS.to_vec();
     if own {
-        v.push(gh0st_app::gfx::wallpaper::OWN);
+        v.push(gh0st_ui::wallpaper::OWN);
     }
-    v.push(gh0st_app::gfx::wallpaper::OFF);
+    v.push(gh0st_ui::wallpaper::OFF);
     v
 }
 
@@ -1274,7 +1268,7 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
         },
         Item::new(
             "shield",
-            "MAC address",
+            "MAC",
             Value::Choice(super::net::mac_label(&c.mac)),
             Act::Set(Setting::ConnMac),
         ),
@@ -1373,7 +1367,7 @@ pub fn privacy(s: &State) -> Vec<Item> {
         ),
         set(
             "copy",
-            "Keep copied text when locked",
+            "Keep copied text on lock",
             s.clipboard_keep,
             Setting::ClipboardKeep,
         ),
@@ -1544,7 +1538,8 @@ fn system(s: &State) -> Vec<Item> {
         ),
         Item::new(
             "clock",
-            "Date and time",
+            // Not "Clock": that is Appearance's 12 or 24 h.
+            "Date",
             Value::TextChevron(s.now.clone()),
             Act::Run(Command::SetTime),
         ),
@@ -1848,19 +1843,19 @@ fn countries(s: &State) -> Vec<Item> {
         named.into_iter().chain(other).min()
     };
     let mut rows: Vec<(u16, usize, Item)> = Vec::new();
-    if s.country_skip {
-        if let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world")) {
-            rows.push((
-                r,
-                0,
-                Item::new(
-                    "",
-                    "Skip for now",
-                    Value::Text("world".into()),
-                    Act::Run(Command::SkipCountry),
-                ),
-            ));
-        }
+    if s.country_skip
+        && let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world"))
+    {
+        rows.push((
+            r,
+            0,
+            Item::new(
+                "",
+                "Skip for now",
+                Value::Text("world".into()),
+                Act::Run(Command::SkipCountry),
+            ),
+        ));
     }
     for (i, (cc, name)) in s.countries.iter().enumerate() {
         if let Some(r) = rank(cc, name) {
@@ -2385,7 +2380,7 @@ mod tests {
             [
                 "Send device name",
                 "IPv6 privacy address",
-                "Keep copied text when locked",
+                "Keep copied text on lock",
                 "Remember recent files",
                 "Keep logs"
             ]
@@ -2412,31 +2407,46 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all = labels(&s);
-        assert!(all.ends_with(&["Isolation", "Network", "Camera", "Microphone"].map(String::from)));
+        assert!(
+            all.ends_with(
+                &[
+                    "Isolation",
+                    "Network",
+                    "Camera",
+                    "Microphone",
+                    "Direct keyboard"
+                ]
+                .map(String::from)
+            )
+        );
         s.apps[0].isolation.sandbox = false;
         assert!(labels(&s).ends_with(&["Isolation".to_string()]));
         // With an input method installed, its row shows in a sandbox or not.
         s.apps[0].input_methods = true;
         assert!(labels(&s).ends_with(&["Isolation", "Input methods"].map(String::from)));
         s.apps[0].isolation.sandbox = true;
+        assert!(labels(&s).ends_with(&["Direct keyboard", "Input methods"].map(String::from)));
+        // Ours take keys from the shell: no switch.
+        s.apps[0].ours = true;
         assert!(labels(&s).ends_with(&["Microphone", "Input methods"].map(String::from)));
+        s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
-        s.apps[0].exempt = Some(Exempt::Root);
+        // Taken out by the user: the switch puts it back.
+        s.apps[0].exempt = Some(Exempt::User);
         let p = build(&id, &s);
         let last = p.item(p.len() - 1).unwrap();
-        assert_eq!(last.value, Value::Text("Runs as root".into()));
-        assert_eq!(last.act, Act::None);
-        // One that may take a grant shows its switch under it.
-        s.apps[0].root = Some(true);
-        let p = build(&id, &s);
-        let last = p.item(p.len() - 1).unwrap();
-        assert_eq!(last.label, "Root, no password");
-        assert_eq!(last.value, Value::Toggle(true));
+        assert_eq!(last.value, Value::Toggle(false));
         assert_eq!(
             last.act,
-            Act::Set(Setting::AppRoot("zsynth.desktop".into()))
+            Act::Set(Setting::AppIsolate("zsynth.desktop".into()))
         );
+        // Built in: no switch, only why.
+        s.apps[0].exempt = Some(Exempt::BuiltIn);
+        let p = build(&id, &s);
+        let last = p.item(p.len() - 1).unwrap();
+        assert_eq!(last.value, Value::Text("Built in".into()));
+        assert_eq!(last.act, Act::None);
     }
 
     /// Each setting has one home, so no row's action shows up on two pages.
@@ -2500,6 +2510,43 @@ mod tests {
         );
     }
 
+    /// Not a letter of a row is cut on the panel: drawn in the list's
+    /// width it has the ink it has with room to spare. The widest values:
+    /// a typed MAC, a full date, a switch.
+    #[test]
+    fn the_longest_rows_fit_the_panel() {
+        use gh0st_ui::widgets::{self, Row, Trailing};
+        use gh0st_ui::{Canvas, Rect, theme::Theme};
+        let t = Theme::default();
+        let ink = |w: i32, row: &Row| {
+            let mut c = Canvas::new(w, t.m.row_h);
+            c.fill(c.bounds(), t.c.bg);
+            widgets::list_row(&mut c, &t, Rect::new(0, 0, w, t.m.row_h), row, false);
+            let mut n = 0;
+            for y in 0..t.m.row_h {
+                for x in 0..w {
+                    n += (c.get(x, y) != t.c.bg) as u32;
+                }
+            }
+            n
+        };
+        let (area, _) = widgets::rows_area(&t, t.m.row_h);
+        let w = area.w - t.m.scrollbar_w;
+        for (label, trailing) in [
+            ("MAC", Trailing::Choice("AA:BB:CC:DD:EE:FF")),
+            ("Date", Trailing::ValueChevron("2026-11-21 14:32")),
+            ("Keep copied text on lock", Trailing::Toggle(true)),
+        ] {
+            let row = Row {
+                icon: Some("shield"),
+                tint: t.c.accent,
+                label,
+                trailing,
+            };
+            assert_eq!(ink(w, &row), ink(2 * w, &row), "{label} is cut");
+        }
+    }
+
     #[test]
     fn system_has_the_clock_and_the_lock() {
         let mut s = state();
@@ -2508,7 +2555,7 @@ mod tests {
         let p = build(&PageId::System, &s);
         let find = |l: &str| (0..p.len()).find_map(|i| p.item(i).filter(|it| it.label == l));
         assert_eq!(
-            find("Date and time").unwrap().value,
+            find("Date").unwrap().value,
             Value::TextChevron("2026-11-21 14:32".into())
         );
         assert_eq!(

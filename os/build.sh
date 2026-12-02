@@ -4,13 +4,14 @@
 #   os/build.sh debs              build our packages
 #   os/build.sh camd              the camera helper alone, into os/out/camd
 #   os/build.sh modules           the drivers alone, into os/out/modules
+#   os/build.sh sdk               the SDK v1 kit for C, C++ and Python, into os/out/sdk
 #   os/build.sh image release     build the disk image into os/out/
 #   os/build.sh check release     tier 1 checks
 #   os/build.sh smoke             first boot of the image in QEMU
 #   os/build.sh relock release    accept the packages and units of the last build
 #   os/build.sh publish edge      add the built debs to the apt site in os/out/pages/apt
 #   os/build.sh resign            sign the apt site again, nothing added
-#   os/build.sh store             the Store's catalog from M5's registry, after publish or resign
+#   os/build.sh store             the Store's catalog from M5's registry
 #   os/build.sh shell             a shell in the container
 # Work happens on the Docker volume gh0st-work, never on the bind-mounted
 # repo: macOS filesystems lose ownership and sparseness.
@@ -45,7 +46,8 @@ changed() {
     git -C "$root" log -1 --format="$fmt" -- "$@"
 }
 GH0ST_STAMP=$(changed '%ct.%h' crates native assets packaging Cargo.toml Cargo.lock \
-    os/packages/gh0st os/packages/gh0st-term os/packages/gh0st-camera os/packages/gh0st-media)
+    os/packages/gh0st os/packages/gh0st-term os/packages/gh0st-camera os/packages/gh0st-media \
+    os/packages/gh0st-desktop)
 # gh0st-camera's Depends pins libcamera exactly: a new pin is a new
 # version, or the repo keeps the old deb under the same name.
 libcamera=$(git -C "$root" log -1 --format='%ct.%h' -G'libcamera' -- os/lock.json)
