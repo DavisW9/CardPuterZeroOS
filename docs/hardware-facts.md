@@ -669,6 +669,45 @@ Read on the stock Raspberry Pi OS card (pi-gen 2026-09-29), kernel
 - `iw phy` on the built-in chip lists IBSS, managed, AP and the P2P modes: no
   monitor (firmware 7.95.75).
 
+## Wi-Fi country
+
+Read on one card flashed with the test build of `a5eb8b3`, booted with
+M5's overlay as shipped and with the patched one in turn: kernel
+6.18.60+rpt-rpi-v8, brcmfmac firmware BCM43439/5 7.95.75, the country BE
+from setup, and a saved network whose access points are on channel 13. The
+driver's and the kernel's rules are from the Raspberry Pi kernel
+(`rpi-6.18.y`, at 6.18.60), the region table from the pinned firmware
+package (Sources, below).
+
+- `brcmfmac` sends the country to the firmware only when the Wi-Fi node has
+  a country map (`brcm,ccode-map` or `brcm,ccode-map-trivial`). It makes an
+  exception for the chips it lists itself: 43430, 4345, 4356 and 43602. The
+  CYW43439 is not listed, and the CM0's device tree has no map. So the
+  country in `cmdline.txt` reaches the kernel, `iw reg get` says BE, and
+  the firmware keeps its own.
+- `ccode=` in the NVRAM file does not reach the firmware either: the
+  Raspberry Pi kernel comments it out.
+- The driver fills `iw phy`'s channel list from the firmware: at start, and
+  again once the firmware took a country.
+- With the overlay as shipped `iw phy` has channels 12 and 13 disabled.
+  Three scans find networks on channels 1 to 11 and none above, and the
+  device does not join its saved network. Another machine lists six
+  networks on channel 13 at the same time. M5's issue 18 has the same on
+  the stock image with the country GB.
+- With `brcm,ccode-map-trivial` on the node `iw phy` has channels 12 and 13
+  enabled. A scan lists five networks on channel 13, and the device joins
+  one. The kernel log has no `Firmware rejected country setting`.
+- The trivial map sends the ISO code at revision 0. The chip's region table
+  (`cyfmac43439-sdio.clm_blob`, dated 2023-11-22) names 240 regions, every
+  one at revision 0.
+- Once joined, the kernel takes the country the access point announces, and
+  the driver sends that one too. The access point's beacon said DE, and
+  `iw reg get` then said DE with BE in `cmdline.txt`. On disconnect the
+  kernel goes back to the country in `cmdline.txt`.
+- Our patch to M5's v5 overlay adds the property (`os/kernel/m5-patches`).
+  With the world country the driver still sends nothing. A new country
+  applies from the next boot.
+
 ## Camera (`gh0st-camd --probe`)
 
 - IMX219 at `/base/soc/i2c0mux/i2c@1/imx219@10`, libcamera v0.7.2+rpt20260817.
@@ -844,6 +883,11 @@ SSH.
 - CNX Software: https://www.cnx-software.com/2026/05/25/cardputerzero-a-raspberry-pi-cm0-pocket-computer-for-makers/
 - M5's image build: https://github.com/CardputerZero/pi-gen (branch `cardputerzero_v1.1`)
 - Drivers and overlays: https://github.com/m5stack/m5stack-linux-dtoverlays (`modules/CardputerZero`, `st7789v-1.0`)
+- The Wi-Fi country: https://github.com/m5stack/m5stack-linux-dtoverlays/issues/18 ,
+  and `cfg80211.c`, `of.c` and `firmware.c` in
+  https://github.com/raspberrypi/linux/tree/rpi-6.18.y/drivers/net/wireless/broadcom/brcm80211/brcmfmac .
+  The country an access point announces: `reg.c` and `sme.c` in
+  https://github.com/raspberrypi/linux/tree/rpi-6.18.y/net/wireless
 - The stock launcher, source and release debs: https://github.com/CardputerZero/launcher
 - A Kali image built the same way (mmdebstrap, the Raspberry Pi kernel, M5's drivers): https://github.com/on-my-machine-works/kali-on-cardputerzero
 - Power: https://github.com/InstantComet/cz-battery-saver ,

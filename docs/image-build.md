@@ -198,6 +198,9 @@ kernel pointers are root-only, and core dumps go nowhere. The hostname is
   The boot partition then keeps only what `boot-files.list` names: the
   CM0's firmware, kernel and dtb, and all overlays. Our four overlays are
   copied in by `gh0st-panel-modules`.
+- M5's overlay gets a country map on the Wi-Fi node from
+  `os/kernel/m5-patches`. Without it `brcmfmac` never sends the Wi-Fi
+  country to the firmware (`docs/hardware-facts.md`, Wi-Fi country).
 - Stock Raspberry Pi firmware, not M5's custom `start.elf` with its LCD
   splash. `gh0st boot` turns the panel on with ours once the kernel is up.
 - `config.txt` is the stock one minus the Pi 4/5 sections, `auto_initramfs`
@@ -261,6 +264,8 @@ forwarding. The device's password may be short, and it is sudo's too.
   Wi-Fi profiles.
 - Every overlay `config.txt` names is on the boot partition, and nothing for
   other boards.
+- The Wi-Fi node has a country map once M5's overlay is applied to the
+  CM0's dtb.
 - Setup's marker, no UID 1000, root locked.
 - setuid bits survive `mke2fs -d`; the helper is a hard link.
 - Every command in `exec.list` resolves. Our binaries are static, so no
