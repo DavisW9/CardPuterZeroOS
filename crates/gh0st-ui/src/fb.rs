@@ -3,6 +3,10 @@
 //! with what the mapping holds and writes only the span that differs. The
 //! kernel pushes pages that were written, so an unchanged pixel costs no SPI
 //! time. Reads from the mapping do not mark pages dirty.
+//!
+//! Each open holds a shared `flock` on the device. The boot splash takes it
+//! alone for each frame, so a drawer's first write lands after the splash's
+//! last (docs/panel-driver.md, Boot).
 
 use crate::canvas::Canvas;
 use crate::geom::Rect;
@@ -126,6 +130,9 @@ impl Framebuffer {
             .write(true)
             .open(path)?;
         let fd = file.as_raw_fd();
+        // Waits out a splash frame in flight. A filesystem without locks
+        // has no splash to wait for.
+        lock(fd, libc::LOCK_SH);
         let mut var = VarInfo::default();
         // SAFETY: the structs match linux/fb.h for this ioctl; fix is
         // zero-initialized plain data.
@@ -228,6 +235,17 @@ impl Framebuffer {
         // SAFETY: an ioctl without arguments on an fd this struct owns.
         self.can_present
             && unsafe { libc::ioctl(self.file.as_raw_fd(), GH0ST_FBIO_PRESENT as _) } == 0
+    }
+
+    /// Takes the panel alone, if no other open holds it. False means a
+    /// drawer has it.
+    pub fn try_exclusive(&self) -> bool {
+        lock(self.file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)
+    }
+
+    /// Shares the panel again after `try_exclusive`.
+    pub fn share(&self) {
+        lock(self.file.as_raw_fd(), libc::LOCK_SH);
     }
 
     /// Reads the panel back into `c`, for a screenshot of a running app.
@@ -370,6 +388,19 @@ fn write_row(src: &[u16], dst: &mut [u8], bpp: u32, var: &VarInfo, all: bool) ->
     copy_changed_32(&src[..n], &mut px[..n], var)
 }
 
+/// `flock(2)`, again after a signal. False if the lock wasn't taken.
+fn lock(fd: std::os::fd::RawFd, op: libc::c_int) -> bool {
+    loop {
+        // SAFETY: flock on a descriptor the caller owns.
+        if unsafe { libc::flock(fd, op) } == 0 {
+            return true;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
 /// Writes the span of `dst` that differs from `src`, first changed pixel to
 /// last. True if anything was written.
 pub fn copy_changed(src: &[u16], dst: &mut [u16]) -> bool {
@@ -425,6 +456,47 @@ mod tests {
             !copy_changed(&src, &mut dst),
             "a second flush writes nothing"
         );
+    }
+
+    #[test]
+    fn a_drawer_waits_out_the_splash_frame_and_then_refuses_it() {
+        let dir = std::env::temp_dir().join(format!("gh0st-fb-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fb");
+        std::fs::write(&path, b"").unwrap();
+        let splash = std::fs::File::open(&path).unwrap();
+        let (sfd, path2) = (splash.as_raw_fd(), path.clone());
+        assert!(lock(sfd, libc::LOCK_SH));
+        assert!(
+            lock(sfd, libc::LOCK_EX | libc::LOCK_NB),
+            "alone, it may draw"
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let drawer = std::thread::spawn(move || {
+            let f = std::fs::File::open(&path2).unwrap();
+            assert!(lock(f.as_raw_fd(), libc::LOCK_SH));
+            tx.send(()).unwrap();
+            // Held until the test is done with it.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(f);
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "the drawer waits while a frame is in flight"
+        );
+        assert!(lock(sfd, libc::LOCK_SH));
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(
+            !lock(sfd, libc::LOCK_EX | libc::LOCK_NB),
+            "the next frame is refused"
+        );
+        drawer.join().unwrap();
+        assert!(
+            lock(sfd, libc::LOCK_EX | libc::LOCK_NB),
+            "a closed drawer lets go"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -379,6 +379,11 @@ pub struct Metrics {
     pub knob_r: i32,
     /// Between a slider's track and what sits either side of it.
     pub slider_gap: i32,
+    /// A progress bar's own height, under its label.
+    pub progress_bar_h: i32,
+    /// The boot splash: the mark, this gap, then a bar this wide.
+    pub splash_gap: i32,
+    pub splash_bar_w: i32,
     /// Setup's training, a game drawn on the design system.
     pub lesson: Lesson,
 }
@@ -1348,6 +1353,9 @@ pub const CARDPUTER: Metrics = Metrics {
     slider_tick_h: 8,
     knob_r: 5,
     slider_gap: 8,
+    progress_bar_h: 4,
+    splash_gap: 20,
+    splash_bar_w: 96,
     lesson: Lesson {
         small_h: 15,
         text_h: 18,

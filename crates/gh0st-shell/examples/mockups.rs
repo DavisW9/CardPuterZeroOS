@@ -490,6 +490,13 @@ fn every_screen_keeps_the_design_rules() {
 
 /// The shell's screens in a palette: the full set in Mint, or in each with
 /// `all`.
+/// The boot splash (`gh0st boot`), moving or at rest.
+fn boot(t: &Theme, phase: Option<u8>) -> Canvas {
+    let mut c = Canvas::new(t.m.width, t.m.height);
+    widgets::splash(&mut c, t, phase);
+    c
+}
+
 fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'static str, Canvas)> {
     {
         // At `GH0ST_SIZE`, so another screen's layout can be seen and linted.
@@ -503,6 +510,8 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
             ("home-folders-list", folders(&t, stock, Layout::List, false)),
             ("home-folder-open", folders(&t, stock, Layout::Grid, true)),
             ("switcher", switcher_scene(&t, stock, 2, 1)),
+            ("boot", boot(&t, Some(96))),
+            ("boot-rest", boot(&t, None)),
             ("lock", lock(&t, None, true, None)),
             ("lock-unlocking", unlocking(&t, stock)),
             (

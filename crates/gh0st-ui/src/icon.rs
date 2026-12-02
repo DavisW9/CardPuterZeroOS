@@ -1,5 +1,6 @@
 //! Built-in symbols: Lucide outlines rasterized by `build.rs` into 8-bit alpha
-//! masks at five sizes. They take any colour at draw time.
+//! masks at five sizes, and the mark at a sixth. They take any colour at
+//! draw time.
 
 use crate::canvas::Canvas;
 use crate::color::Color;
@@ -18,6 +19,8 @@ pub enum IconSize {
     /// this size makes a symbol read as large as their art.
     Medium = 26,
     Large = 36,
+    /// The mark alone, on the boot splash.
+    Splash = 60,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +41,16 @@ pub fn icon(name: &str, size: IconSize) -> Option<Mask> {
 impl Mask {
     pub fn draw(&self, c: &mut Canvas, x: i32, y: i32, color: Color) {
         c.mask8(x, y, self.size, self.size, self.data, color);
+    }
+
+    /// The first and one past the last row with ink, for centring by what
+    /// shows rather than by the box.
+    pub fn ink_rows(&self) -> (i32, i32) {
+        let n = self.size as usize;
+        let inked = |y: &usize| self.data[y * n..(y + 1) * n].iter().any(|&a| a > 0);
+        let top = (0..n).find(inked).unwrap_or(0);
+        let bottom = (0..n).rev().find(inked).map_or(0, |y| y + 1);
+        (top as i32, bottom as i32)
     }
 }
 
@@ -70,5 +83,12 @@ mod tests {
                 assert!(m.data.iter().any(|&a| a > 0), "{name} at {s:?} is blank");
             }
         }
+    }
+
+    #[test]
+    fn the_mark_alone_is_baked_for_the_splash() {
+        let m = icon(crate::widgets::LOGO, IconSize::Splash).unwrap();
+        assert_eq!(m.size, 60);
+        assert!(icon("check", IconSize::Splash).is_none());
     }
 }

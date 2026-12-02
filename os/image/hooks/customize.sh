@@ -21,8 +21,10 @@ install -d -m 700 "$root/var/lib/gh0st/setup-home"
 : > "$root/var/lib/gh0st/setup"
 
 # /home shares the root filesystem. The bind mount keeps it nodev,nosuid.
+# /boot/firmware mounts on first use: at boot it held sysinit.target, and
+# every unit after it, until udev named the partition and fsck checked it.
 cat > "$root/etc/fstab" <<FSTAB
-PARTUUID=$PARTUUID_BOOT  /boot/firmware  vfat  noatime,fmask=0022,dmask=0022  0  2
+PARTUUID=$PARTUUID_BOOT  /boot/firmware  vfat  noatime,fmask=0022,dmask=0022,x-systemd.automount  0  2
 PARTUUID=$PARTUUID_ROOT  /               ext4  noatime,commit=60,errors=remount-ro  0  1
 /home                    /home           none  bind,noatime,nodev,nosuid  0  0
 FSTAB

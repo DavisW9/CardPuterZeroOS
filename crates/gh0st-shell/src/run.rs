@@ -6179,11 +6179,17 @@ impl Shell {
                 ms(flushed, Instant::now())
             );
             if self.first_frame {
+                let now = rt::now_ms();
                 eprintln!(
-                    "gh0st shell: first frame {} ms after start",
-                    rt::now_ms() - self.t0
+                    "gh0st shell: first frame {} ms after start, {now} ms after boot",
+                    now - self.t0
                 );
             }
+        }
+        if self.first_frame {
+            // gh0st.service is ready at the first frame, so its start time
+            // in systemd is what the boot took (scripts/measure.sh boot).
+            rt::notify("READY=1");
         }
         self.first_frame = false;
     }

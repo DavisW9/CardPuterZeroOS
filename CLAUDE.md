@@ -259,6 +259,7 @@ cargo run -p gh0st-shell --example mockups   # writes mockups/*.png
 GH0ST_HOST=pi@<device> scripts/deploy.sh            # build, install, restart
 GH0ST_HOST=pi@<device> scripts/deploy.sh rollback   # back to stock
 GH0ST_HOST=pi@<device> scripts/measure.sh gh0st       # PSS, wakeups, CPU idle
+GH0ST_HOST=pi@<device> scripts/measure.sh boot        # the last boot, to the first frame
 GH0ST_HOST=pi@<device> scripts/tear-test.sh 10    # full-screen stripes at the panel rate
 GH0ST_HOST=pi@<device> scripts/tear-test.sh 10 4 overlay2   # the same under two overlays
 ```
