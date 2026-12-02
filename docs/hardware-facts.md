@@ -21,6 +21,7 @@ From M5's documentation and device tree (Sources, below), not measured.
 | USB | `dwc2`, then a GL852G hub: SR9900A Ethernet, USB-A, USB-C, HAT. A switch picks host or device |
 | Camera | IMX219 on CSI, through unicam and libcamera. Not on the Lite |
 | HDMI | VC4 KMS (`vc4-kms-v3d`) |
+| SPI0 for Caps | CS1 on GPIO7 (`spidev0.1`, the Cap CC1101's radio). CS2 on GPIO22 through M5's `gpio-forwarder` (`spidev0.2`, the Cap CC1101's ST25R3916 NFC chip), only once an app loads `spi0-spidev2-gpio22-overlay` with `dtoverlay` |
 
 ## Measured
 

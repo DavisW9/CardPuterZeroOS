@@ -106,7 +106,9 @@ still builds, but maintainer scripts run without `/proc`.
 wpa_supplicant, BlueZ, PipeWire and ffmpeg. Raspberry Pi builds come only
 where `lock.json` pins them: the kernel, `raspi-firmware`, the Wi-Fi and
 Bluetooth firmware, libcamera and its IPA, libpisp, TensorFlow Lite (the
-IPA needs it) and `vcgencmd`. The device itself has no Raspberry Pi apt
+IPA needs it), `vcgencmd`, `pinctrl` and `dtoverlay`. Cap apps run the last two
+to reach the Cap CC1101's NFC chip, and the image ships M5's
+`spi0-spidev2-gpio22-overlay` for them. The device itself has no Raspberry Pi apt
 source. What Store apps need from Raspberry Pi has `use: repo` in
 `lock.json`: our repo publishes it and the image leaves it out. That is the
 full `firmware-atheros`, `firmware-mediatek` and `firmware-realtek`, and

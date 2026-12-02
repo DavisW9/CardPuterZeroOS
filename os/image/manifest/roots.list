@@ -35,6 +35,7 @@ usbutils                lsusb
 i2c-tools               i2cdetect, for the board's buses and Grove modules
 gpiod                   gpioinfo, gpioget, gpioset: the GPIO pins
 spi-tools               spi-config, spi-pipe
+raspi-utils-dt          dtoverlay, which Cap apps run to load the NFC SPI overlay
 picocom                 a serial terminal, for Grove UART modules
 python3-libgpiod        GPIO from Python
 python3-smbus2          I2C from Python

@@ -102,6 +102,20 @@
       "use": "image"
     },
     {
+      "name": "raspi-utils-dt",
+      "version": "20260626-1",
+      "url": "https://archive.raspberrypi.com/debian/pool/main/r/raspi-utils/raspi-utils-dt_20260626-1_arm64.deb",
+      "sha256": "068adfdf78097ca0429da2adac0f35769e217e8db20045c0090536e690b2d606",
+      "use": "image"
+    },
+    {
+      "name": "libdtovl0",
+      "version": "20260626-1",
+      "url": "https://archive.raspberrypi.com/debian/pool/main/r/raspi-utils/libdtovl0_20260626-1_arm64.deb",
+      "sha256": "4b81f914be83ca68cba2da4d8d4d70bdfe3ee9b3006b7e049e86c46d29968225",
+      "use": "image"
+    },
+    {
       "name": "libgpiolib0",
       "version": "20260626-1",
       "url": "https://archive.raspberrypi.com/debian/pool/main/r/raspi-utils/libgpiolib0_20260626-1_arm64.deb",

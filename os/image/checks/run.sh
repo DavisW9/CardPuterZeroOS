@@ -115,6 +115,12 @@ for o in $(sed -n 's/^dtoverlay=\([^,]*\).*/\1/p' "$build/bootfs/config.txt"); d
     grep -qx "::/overlays/$o.dtbo" "$build/overlays.list" || missing="$missing $o"
 done
 if [ -z "$missing" ]; then ok "all overlays in config.txt present"; else bad "missing overlays:$missing"; fi
+# Cap apps load this one at run time for the Cap CC1101's NFC chip.
+if grep -qx "::/overlays/spi0-spidev2-gpio22-overlay.dtbo" "$build/overlays.list"; then
+    ok "the Cap NFC overlay is present"
+else
+    bad "spi0-spidev2-gpio22-overlay missing"
+fi
 if mdir -b -i "$build/boot.vfat" ::/ | grep -qiE 'initramfs|2712|start4'; then
     bad "Pi 4/5 or initramfs files on the boot partition"
 else

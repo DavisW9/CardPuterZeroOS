@@ -50,9 +50,11 @@ $build/power/gh0st-power.ko
 $build/vfb/gh0st-vfb.ko
 "
 # The v5 overlay carries every on-board device; the others are what
-# config.txt names on top of it.
+# config.txt names on top of it, and spidev2: Cap apps load it with dtoverlay
+# for the Cap CC1101's NFC chip on spi0.2.
 overlays="
 $m5/CardputerZero/cardputerzero-v5-overlay.dtbo
+$m5/CardputerZero/spi0-spidev2-gpio22-overlay.dtbo
 $m5/bq27220-1.0/bq27220_v5.dtbo
 $m5/imu-1.0/bmi270_bmm150_overlay.dtbo
 $build/panel/gh0st-panel-te.dtbo
