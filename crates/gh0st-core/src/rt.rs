@@ -31,6 +31,16 @@ pub fn pollfd(fd: RawFd) -> libc::pollfd {
     }
 }
 
+/// A pollfd that wakes on priority data only: `/proc/self/mountinfo`
+/// raises it when a mount comes or goes, and always reads as readable.
+pub fn pollfd_priority(fd: RawFd) -> libc::pollfd {
+    libc::pollfd {
+        fd,
+        events: libc::POLLPRI,
+        revents: 0,
+    }
+}
+
 /// A pollfd that also waits for room to write, when `write` is set.
 pub fn pollfd_rw(fd: RawFd, read: bool, write: bool) -> libc::pollfd {
     let mut events = 0;
@@ -71,7 +81,7 @@ pub fn wait(fds: &mut [libc::pollfd], deadline: Option<u64>) -> io::Result<bool>
 }
 
 pub fn readable(f: &libc::pollfd) -> bool {
-    f.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
+    f.revents & (libc::POLLIN | libc::POLLPRI | libc::POLLHUP | libc::POLLERR) != 0
 }
 
 pub fn writable(f: &libc::pollfd) -> bool {

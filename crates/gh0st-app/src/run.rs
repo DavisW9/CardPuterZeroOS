@@ -201,11 +201,7 @@ fn main_loop(
         let jobs_at = fds.len();
         fds.extend(jobs.iter().map(|&(_, fd)| rt::pollfd(fd)));
         let watch_at = fds.len();
-        fds.extend(
-            watches
-                .iter()
-                .map(|&(_, fd, read, out)| rt::pollfd_rw(fd, read, out)),
-        );
+        fds.extend(watches.iter().map(|&(_, f)| f));
         let script_at = match &input {
             Input::Script(s) => s.next_at(),
             Input::Keyboard(..) => None,
@@ -357,7 +353,7 @@ fn main_loop(
                 rt_.read_job(id, now);
             }
         }
-        for (i, &(id, _, _, _)) in watches.iter().enumerate() {
+        for (i, &(id, _)) in watches.iter().enumerate() {
             let f = &fds[watch_at + i];
             if rt::writable(f) {
                 rt_.writable(id);

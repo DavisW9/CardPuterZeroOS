@@ -391,6 +391,7 @@ pub(crate) enum Request {
     Watch {
         id: u64,
         fd: RawFd,
+        priority: bool,
     },
     Unwatch(u64),
     HoldReads(u64, bool),
@@ -711,7 +712,25 @@ impl Cx<'_> {
     /// [`unwatch`](Cx::unwatch). Make it non-blocking.
     pub fn watch(&mut self, fd: RawFd) -> Watch {
         let id = self.s.id();
-        self.s.requests.push(Request::Watch { id, fd });
+        self.s.requests.push(Request::Watch {
+            id,
+            fd,
+            priority: false,
+        });
+        Watch(id)
+    }
+
+    /// Like [`watch`](Cx::watch), but [`Page::ready`] runs on priority
+    /// data only (POLLPRI). Watch an open `/proc/self/mountinfo` this way
+    /// to hear mounts come and go: it always reads as readable, so
+    /// `watch` would wake the page on every turn.
+    pub fn watch_priority(&mut self, fd: RawFd) -> Watch {
+        let id = self.s.id();
+        self.s.requests.push(Request::Watch {
+            id,
+            fd,
+            priority: true,
+        });
         Watch(id)
     }
 

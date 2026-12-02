@@ -253,13 +253,10 @@ impl Driver {
         loop {
             let left = end.saturating_sub(gh0st_core::rt::now_ms());
             let watches = self.rt.watch_fds();
-            let mut fds: Vec<_> = watches
-                .iter()
-                .map(|&(_, fd, read, out)| gh0st_core::rt::pollfd_rw(fd, read, out))
-                .collect();
+            let mut fds: Vec<_> = watches.iter().map(|&(_, f)| f).collect();
             let _ = gh0st_core::rt::wait(&mut fds, Some(gh0st_core::rt::now_ms() + left.min(10)));
             self.now += 1;
-            for (f, &(id, _, _, _)) in fds.iter().zip(&watches) {
+            for (f, &(id, _)) in fds.iter().zip(&watches) {
                 if gh0st_core::rt::writable(f) {
                     self.rt.writable(id);
                 }

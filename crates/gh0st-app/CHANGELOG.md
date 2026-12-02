@@ -25,6 +25,8 @@ The first versioned SDK. What lands on `sdk-v1` only adds to it.
   keyring, settings, sounds, the lock, and the permissions an app
   declares (`X-Gh0st-Permissions`).
 - A test driver and a sim backend, for apps tested on any host.
+- 2026-12-02: `Cx::watch_priority`, a watch that wakes on POLLPRI only,
+  for mountinfo.
 
 Other languages, through `libgh0st_app` (`crates/gh0st-app-c`):
 

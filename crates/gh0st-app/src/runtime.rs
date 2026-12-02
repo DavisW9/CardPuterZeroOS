@@ -89,6 +89,8 @@ struct WatchEntry {
     out: Vec<u8>,
     /// False while the page holds reads: [`Cx::hold_reads`].
     reads: bool,
+    /// Wakes on POLLPRI, not POLLIN: [`Cx::watch_priority`].
+    priority: bool,
 }
 
 /// What the self-drawn top bar shows. Read at start and on the minute, and
@@ -607,12 +609,13 @@ impl Runtime {
                         i.fill(0);
                     }
                 }
-                Request::Watch { id, fd } => self.watches.push(WatchEntry {
+                Request::Watch { id, fd, priority } => self.watches.push(WatchEntry {
                     id,
                     owner,
                     fd,
                     out: Vec::new(),
                     reads: true,
+                    priority,
                 }),
                 Request::Unwatch(id) => self.watches.retain(|w| w.id != id),
                 Request::HoldReads(id, hold) => {
@@ -1982,14 +1985,20 @@ impl Runtime {
             .collect()
     }
 
-    /// Watched fds for poll: id, fd, and whether output waits for room.
-    /// Watched fds to poll: id, fd, read, write. One whose reads are held
-    /// and with nothing to write is left out, so its hangup wakes nothing.
-    pub fn watch_fds(&self) -> Vec<(u64, RawFd, bool, bool)> {
+    /// Watched fds to poll, with their ids. One whose reads are held and
+    /// with nothing to write is left out, so its hangup wakes nothing.
+    pub fn watch_fds(&self) -> Vec<(u64, libc::pollfd)> {
         self.watches
             .iter()
             .filter(|w| w.reads || !w.out.is_empty())
-            .map(|w| (w.id, w.fd, w.reads, !w.out.is_empty()))
+            .map(|w| {
+                let mut f =
+                    gh0st_core::rt::pollfd_rw(w.fd, w.reads && !w.priority, !w.out.is_empty());
+                if w.reads && w.priority {
+                    f.events |= gh0st_core::rt::pollfd_priority(w.fd).events;
+                }
+                (w.id, f)
+            })
             .collect()
     }
 
@@ -3246,6 +3255,7 @@ mod tests {
             fd: fds[1],
             out: Vec::new(),
             reads: true,
+            priority: false,
         };
         let chunk = vec![b'x'; 64 * 1024];
         for _ in 0..64 {

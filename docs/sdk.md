@@ -1315,6 +1315,10 @@ or a socket, it joins its own fd to the loop:
   non-blocking.
 - `cx.write(watch, bytes)` writes without blocking. What doesn't fit waits in
   order and goes out when the fd has room.
+- `cx.watch_priority(fd)` wakes `ready` on priority data (POLLPRI) only.
+  An open `/proc/self/mountinfo` raises it when a mount comes or goes, and
+  always reads as readable, so a plain watch would spin. Files lists USB
+  drives this way.
 - `cx.unwatch(watch)` takes the fd out. The page still owns it and closes it.
 - `cx.hold_reads(watch, true)` stops `ready` for it until false. What comes
   waits in the fd, and its writer blocks once that is full. Writes still go
