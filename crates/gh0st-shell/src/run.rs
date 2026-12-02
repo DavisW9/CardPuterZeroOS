@@ -235,6 +235,9 @@ enum JobKind {
     PromptCheck,
     /// The helper restarting (true) or powering off.
     Power(bool),
+    /// `gh0st-helper drive mount NAME`.
+    DriveMount(String),
+    DriveTidy,
 }
 
 /// Where keys come from: the keyboard, or a script in `--sim`.
@@ -495,6 +498,9 @@ struct Shell {
     services: Services,
     /// Under `--sim`: tests may swap the programs that check passwords.
     sim: bool,
+    /// USB drives: when to mount them, and where to look.
+    drives: crate::drives::Drives,
+    drive_src: Option<crate::drives::Source>,
     /// Where each app's cgroup goes, when the unit delegates one.
     cgroups: Option<Cgroups>,
     /// The system is going down: restarting (true) or powering off. The
@@ -756,6 +762,12 @@ impl Shell {
                 _ => Services::start(rt::now_ms(), sim.is_some()),
             },
             prompts: Prompts::default(),
+            drive_src: if sim.is_some() {
+                crate::drives::Source::sim()
+            } else {
+                Some(crate::drives::Source::system())
+            },
+            drives: crate::drives::Drives::default(),
             sim: sim.is_some(),
             cgroups: if on_device { Cgroups::own() } else { None },
             bye: None,
@@ -838,6 +850,7 @@ impl Shell {
             // once `passwd -S` says the account has one.
             s.probe_account();
         }
+        s.scan_drives();
         Ok(s)
     }
 
@@ -974,6 +987,82 @@ impl Shell {
                 });
             }
             JobKind::Power(_) => {}
+            JobKind::DriveMount(name) => {
+                let out = j.ok().then(|| j.output());
+                if self.debug {
+                    eprintln!("gh0st shell: drive {name}: {out:?}");
+                }
+                let part = self.drive_parts().into_iter().find(|p| p.name == name);
+                self.drives.mounted(&name, part.as_ref(), out.as_deref());
+                self.scan_drives();
+            }
+            JobKind::DriveTidy => {
+                self.drives.tidied();
+                self.scan_drives();
+            }
+        }
+    }
+
+    fn drive_parts(&self) -> Vec<gh0st_core::drives::Part> {
+        let Some(src) = &self.drive_src else {
+            return Vec::new();
+        };
+        let info = std::fs::read_to_string(&src.mountinfo).unwrap_or_default();
+        gh0st_core::drives::scan(&src.sys, &info)
+    }
+
+    /// Reads what is plugged in and mounted, asks the helper for what the
+    /// drives want, and posts their notices. Mounting waits while locked.
+    fn scan_drives(&mut self) {
+        use gh0st_core::drives;
+        let Some(src) = &self.drive_src else { return };
+        let Some(user) = gh0st_core::password::user_name(my_uid()) else {
+            return;
+        };
+        let info = std::fs::read_to_string(&src.mountinfo).unwrap_or_default();
+        let parts = drives::scan(&src.sys, &info);
+        let devs: Vec<(u32, u32)> = drives::parse_mountinfo(&info)
+            .into_iter()
+            .map(|m| m.dev)
+            .collect();
+        let mounted = drives::mounts(&info, &drives::base(&user));
+        let present = |n: &str| src.present(n);
+        // Not behind a password: a drive plugged into a locked device
+        // waits for whoever unlocks it.
+        let can_mount = !self.lock_secure && !self.apps_locked && self.dark_since.is_none();
+        let acts = self.drives.plan(
+            &crate::drives::Seen {
+                parts: &parts,
+                mounted_devs: &devs,
+                drives: &mounted,
+                present: &present,
+            },
+            can_mount,
+        );
+        let helper = src.helper.clone();
+        for a in acts {
+            let (kind, args) = match &a {
+                crate::drives::Act::Mount(n) => (
+                    JobKind::DriveMount(n.clone()),
+                    vec!["drive", "mount", n.as_str()],
+                ),
+                crate::drives::Act::Tidy => (JobKind::DriveTidy, vec!["drive", "tidy"]),
+            };
+            let mut argv: Vec<&str> = helper.iter().map(String::as_str).collect();
+            argv.extend(args);
+            if !self.start_job(kind.clone(), &argv) {
+                match kind {
+                    JobKind::DriveMount(n) => self.drives.mounted(&n, None, None),
+                    _ => self.drives.tidied(),
+                }
+            }
+        }
+        let dir = notify::user_dir();
+        for n in std::mem::take(&mut self.drives.out) {
+            let _ = match n {
+                crate::drives::Note::Post(n) => notify::post(&dir, &n),
+                crate::drives::Note::Remove(tag) => notify::remove(&dir, crate::drives::APP, &tag),
+            };
         }
     }
 
@@ -2177,6 +2266,7 @@ impl Shell {
             }
             if status_changed {
                 self.refresh_status();
+                self.scan_drives();
             }
             for (i, (_, j)) in self.jobs.iter_mut().enumerate() {
                 if rt::readable(&fds[jobs_at + i]) {
@@ -3227,6 +3317,7 @@ impl Shell {
         if self.debug {
             eprintln!("gh0st shell: unlocked");
         }
+        self.scan_drives();
         self.maybe_ask_open();
         let mut slide = self.config.animations().then(|| LockSlide {
             anim: crate::motion::Anim {
@@ -6831,4 +6922,9 @@ fn menu_view<'a>(
             dim: *act == MenuAct::Pin && !has_app,
         })
         .collect()
+}
+
+fn my_uid() -> u32 {
+    // SAFETY: getuid has no failure mode.
+    unsafe { libc::getuid() }
 }
