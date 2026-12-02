@@ -15,6 +15,7 @@ pub mod child;
 pub mod config;
 pub mod debver;
 pub mod desktop;
+pub mod drives;
 pub mod esc;
 pub mod evdev;
 pub mod fdpass;
