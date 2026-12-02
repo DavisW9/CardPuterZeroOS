@@ -143,16 +143,33 @@ fn a_busy_drive_names_who_holds_it_and_tries_again() {
 }
 
 #[test]
-fn ejecting_from_inside_goes_back_to_places_first() {
+fn eject_from_inside_the_drive_goes_back_to_places_first() {
     let (mut d, f) = files("inside", "exit 0");
     keys(&mut d, TO_DRIVE);
-    keys(&mut d, "enter");
-    keys(&mut d, "esc");
-    // Esc goes up to Places, on the drive's row.
+    keys(&mut d, "enter\nenter");
+    assert_eq!(d.title(), "B · KINGSTON/DCIM");
+    // Eject the drive, first in the menu's Places group, from its end.
+    keys(&mut d, "8\nfn+n\nup\nup\nup\nup\nup\nup\nenter");
     assert_eq!(d.title(), "B · Places");
-    keys(&mut d, "6");
     d.jobs(3000);
     assert_eq!(f.log(), ["drive eject sda"]);
+}
+
+#[test]
+fn a_pull_seen_after_a_reload_still_sends_the_side_back() {
+    let (mut d, f) = files("reload", "exit 0");
+    // Side A in Places, which a reload reads again; B inside the drive.
+    keys(&mut d, "esc");
+    keys(&mut d, TO_DRIVE);
+    keys(&mut d, "enter");
+    f.pull();
+    // Back in front, Files lists its folders again before the wake.
+    d.pause();
+    d.resume();
+    d.frame();
+    d.pump(50);
+    d.frame();
+    assert_eq!(d.title(), "B · Places");
 }
 
 #[test]

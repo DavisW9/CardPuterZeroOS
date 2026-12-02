@@ -291,3 +291,6 @@ scripts.
 on every run.
 `GH0ST_SIZE=320x240` gives `--sim`, the mockups and the test driver a
 screen of that size, the shell's too.
+Under `--sim` the shell leaves USB drives alone unless `GH0ST_SYS` names a
+fake sysfs tree (with a `mountinfo` file) and `GH0ST_DRIVE_HELPER` a
+stand-in for `gh0st-helper drive`.

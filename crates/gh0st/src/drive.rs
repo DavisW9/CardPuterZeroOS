@@ -8,7 +8,8 @@
 //!   `unsupported TYPE`. A part that won't mount read-write (write
 //!   protected, a dirty NTFS) mounts read-only.
 //! - `drive eject DISK` unmounts every part of DISK there, never lazily,
-//!   then flushes the disk and takes it off the bus. A busy part exits 14
+//!   then flushes the disk and takes it off the bus. A disk that won't
+//!   leave the bus is still ejected: its writes are on it. A busy part exits 14
 //!   with `busy NAME...` on stderr, the programs that hold it.
 //! - `drive tidy` detaches what is mounted there from a device that is gone
 //!   (pulled without Eject) and removes empty folders. It prints `gone
@@ -176,7 +177,12 @@ fn try_eject(disk: &str) -> Result<(), Fail> {
     }
     // SAFETY: sync takes no arguments.
     unsafe { libc::sync() };
-    power_off(&Path::new(SYS).join("block").join(disk)).map_err(other)
+    // Unmounted and flushed, the drive is safe to pull; one that stays on
+    // the bus only keeps the hub awake.
+    if let Err(e) = power_off(&Path::new(SYS).join("block").join(disk)) {
+        eprintln!("gh0st-helper: {e}");
+    }
+    Ok(())
 }
 
 /// The mount points of `devs` under `base`. A part mounted anywhere else

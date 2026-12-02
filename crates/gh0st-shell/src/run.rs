@@ -1062,6 +1062,10 @@ impl Shell {
             let _ = match n {
                 crate::drives::Note::Post(n) => notify::post(&dir, &n),
                 crate::drives::Note::Remove(tag) => notify::remove(&dir, crate::drives::APP, &tag),
+                crate::drives::Note::Keep(tags) => {
+                    sweep_drive_notices(&dir, &tags);
+                    Ok(())
+                }
             };
         }
     }
@@ -3185,6 +3189,7 @@ impl Shell {
             self.full_flush = true;
             self.dirty = true;
             self.sync_grab();
+            self.scan_drives();
             return;
         }
         // Until the app is back, stray keys land on the lock screen, which
@@ -6927,4 +6932,19 @@ fn menu_view<'a>(
 fn my_uid() -> u32 {
     // SAFETY: getuid has no failure mode.
     unsafe { libc::getuid() }
+}
+
+/// Drops drive notices left from before a restart whose drive isn't
+/// mounted now.
+fn sweep_drive_notices(dir: &Path, keep: &[String]) {
+    let app = format!("{}.", crate::drives::APP);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(tag) = name.strip_prefix(&app)
+            && tag.starts_with("drive-")
+            && !keep.iter().any(|k| k == tag)
+        {
+            let _ = notify::remove(dir, crate::drives::APP, tag);
+        }
+    }
 }

@@ -37,6 +37,10 @@ pub struct Drives {
     tidying: bool,
     /// Drives seen mounted, so one that goes can be told apart.
     known: Vec<Drive>,
+    /// Mount points already tidied: a tidy that fails isn't asked again.
+    tidied: Vec<PathBuf>,
+    /// The first scan has run: notices from before it were swept.
+    started: bool,
     /// Notices to post or take down.
     pub out: Vec<Note>,
 }
@@ -45,6 +49,9 @@ pub struct Drives {
 pub enum Note {
     Post(Box<Notice>),
     Remove(String),
+    /// Every drive notice but these tags goes: the first scan, after a
+    /// restart that left notices for drives no longer mounted.
+    Keep(Vec<String>),
 }
 
 pub const APP: &str = "gh0st";
@@ -62,13 +69,32 @@ impl Drives {
             seen.parts.iter().map(|p| (p.name.clone(), p.seq)).collect();
         // Forget tries for parts that are gone, so a replug is new.
         self.tried.retain(|t| plugged.contains(t));
-        let pulled: Vec<&Drive> = seen
+        if !self.started {
+            self.started = true;
+            let keep = seen
+                .drives
+                .iter()
+                .filter_map(|d| d.device())
+                .map(tag)
+                .collect();
+            self.out.push(Note::Keep(keep));
+        }
+        self.tidied
+            .retain(|p| seen.drives.iter().any(|d| d.point == *p));
+        // Mounts whose device is gone: pulled out without Eject.
+        let dead: Vec<&Drive> = seen
             .drives
             .iter()
             .filter(|d| d.device().is_some_and(|n| !(seen.present)(n)))
             .collect();
+        let pulled: Vec<&Drive> = dead
+            .iter()
+            .copied()
+            .filter(|d| !self.tidied.contains(&d.point))
+            .collect();
         if !pulled.is_empty() && !self.tidying {
             self.tidying = true;
+            self.tidied.extend(pulled.iter().map(|d| d.point.clone()));
             acts.push(Act::Tidy);
             for d in &pulled {
                 self.out.push(Note::Post(Box::new(Notice {
@@ -85,7 +111,7 @@ impl Drives {
         // A drive ejected, or unmounted some other way: its notice goes.
         for d in &self.known {
             let still = seen.drives.iter().any(|n| n.point == d.point);
-            let warned = pulled.iter().any(|p| p.point == d.point);
+            let warned = dead.iter().any(|p| p.point == d.point);
             if !still
                 && !warned
                 && let Some(dev) = d.device()
@@ -100,7 +126,7 @@ impl Drives {
         self.known = seen
             .drives
             .iter()
-            .filter(|d| !pulled.iter().any(|p| p.point == d.point))
+            .filter(|d| !dead.iter().any(|p| p.point == d.point))
             .cloned()
             .collect();
         if can_mount && !self.mounting {
@@ -123,9 +149,10 @@ impl Drives {
         self.mounting = false;
         let Some(out) = out else { return };
         let line = out.lines().next().unwrap_or_default();
-        let size = part
-            .map(|p| gh0st_core::update::size_text(p.bytes))
-            .unwrap_or_default();
+        let what = match part {
+            Some(p) => format!("USB drive, {}", gh0st_core::update::size_text(p.bytes)),
+            None => "USB drive".into(),
+        };
         if let Some(path) = line.strip_prefix("mounted ") {
             let point = PathBuf::from(path);
             let label = point
@@ -136,7 +163,7 @@ impl Drives {
                 app: APP.into(),
                 tag: tag(name),
                 title: format!("{label} is ready"),
-                body: format!("USB drive, {size}. Eject it in Files before you pull it out."),
+                body: format!("{what}. Eject it in Files before you pull it out."),
                 tone: Tone::Info,
                 time: notify::now_secs(),
                 file: Some(point),
@@ -247,11 +274,36 @@ mod tests {
     fn titles(d: &mut Drives) -> Vec<String> {
         std::mem::take(&mut d.out)
             .into_iter()
-            .map(|n| match n {
-                Note::Post(n) => n.title,
-                Note::Remove(t) => format!("-{t}"),
+            .filter_map(|n| match n {
+                Note::Post(n) => Some(n.title),
+                Note::Remove(t) => Some(format!("-{t}")),
+                Note::Keep(_) => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_first_scan_keeps_notices_of_mounted_drives_only() {
+        let mut d = Drives::default();
+        let parts = [part("sda1", (8, 1), 3)];
+        let m = [drive("KINGSTON", "sda1")];
+        plan(&mut d, &parts, &m, &[], true);
+        assert_eq!(d.out[0], Note::Keep(vec!["drive-sda1".into()]));
+        d.out.clear();
+        plan(&mut d, &parts, &m, &[], true);
+        assert!(d.out.is_empty());
+    }
+
+    #[test]
+    fn a_tidy_that_leaves_the_mount_is_not_asked_again() {
+        let mut d = Drives::default();
+        let m = [drive("KINGSTON", "sda1")];
+        plan(&mut d, &[part("sda1", (8, 1), 3)], &m, &[], true);
+        assert_eq!(plan(&mut d, &[], &m, &["sda1"], true), [Act::Tidy]);
+        d.tidied();
+        titles(&mut d);
+        assert!(plan(&mut d, &[], &m, &["sda1"], true).is_empty());
+        assert!(titles(&mut d).is_empty(), "one warning");
     }
 
     #[test]

@@ -143,7 +143,8 @@ here. Its row in Places shows its name and the space left, or "read only".
   "Ejecting…" until the writes are on the drive, which can take a while
   after a big copy; then "safe to remove". A side inside the drive goes
   back to Places first. A program with a file open on it holds it: Files
-  names it and offers Try again. Eject waits for Files' own transfers.
+  names it and offers Try again. Eject is refused while Files copies or
+  moves.
 - A delete on a drive is for good: a drive has no Trash.
 - Pulled out without Eject, the drive is unmounted and a notice warns that
   recent changes may be lost. A side inside it goes back to Places. The

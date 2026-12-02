@@ -1269,7 +1269,6 @@ impl Files {
     }
 
     fn look_at_places(&mut self) {
-        self.drive_rows = self.drives.read();
         self.has_downloads = self.downloads().is_dir();
         self.trash_n = std::fs::read_dir(self.trash())
             .map(|r| r.count())
@@ -2673,6 +2672,9 @@ impl Page for Files {
         if let Some(p) = self.servers_path() {
             self.servers = servers::load(&p);
         }
+        // Read here and on a mount change only: a side inside a drive that
+        // went must hear it from `drives_changed`.
+        self.drive_rows = self.drives.read();
         self.look_at_places();
         self.drive_watch = match self.drives.watch() {
             Some((fd, true)) => Some(cx.watch_priority(fd)),
