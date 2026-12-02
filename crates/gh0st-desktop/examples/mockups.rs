@@ -3,7 +3,6 @@
 //!
 //!     cargo run -p gh0st-desktop --example mockups
 
-use gh0st_app::Options;
 use gh0st_app::testing::Driver;
 use gh0st_core::status::Net;
 use gh0st_desktop::app::App;
@@ -92,7 +91,7 @@ const SCENES: &[Scene] = &[
 
 fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
     for s in SCENES {
-        let mut d = Driver::with((s.make)(), Options { closable: false });
+        let mut d = Driver::new((s.make)());
         d.wait(50);
         for step in s.keys.split('\n').filter(|k| !k.is_empty()) {
             d.keys(step);

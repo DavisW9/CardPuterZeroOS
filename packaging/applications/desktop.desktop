@@ -7,4 +7,3 @@ TryExec=/usr/bin/gh0st-desktop
 Icon=gh0st:monitor
 X-Gh0st-Background=true
 X-Gh0st-Sandbox=false
-X-Gh0st-Closable=false

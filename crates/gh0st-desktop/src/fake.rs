@@ -124,6 +124,10 @@ impl Tv for Fake {
 
     fn kill_rest(&mut self) {}
 
+    fn finish(&mut self, _: u64) {
+        self.note("finish".into());
+    }
+
     fn launch(&mut self, app: &Entry) -> Result<(), String> {
         self.note(format!("launch {}", app.label));
         Ok(())

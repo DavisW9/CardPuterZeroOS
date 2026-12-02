@@ -15,13 +15,7 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [] | ["--sim", _] => {
-            // Esc belongs to the TV, so the app closes from its menu.
-            gh0st_app::run_with(
-                app::App::new(Box::new(real::Real::new())),
-                gh0st_app::Options { closable: false },
-            )
-        }
+        [] | ["--sim", _] => gh0st_app::run(app::App::new(Box::new(real::Real::new()))),
         ["session"] => {
             let paths = match session::Paths::from_env() {
                 Ok(p) => p,

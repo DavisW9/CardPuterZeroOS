@@ -54,7 +54,7 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
 |---|---|---|
 | Windows | the open windows, the focused one marked | Enter focuses one and sends the keys there; 5 Apps, 6 Close, 7 TV; T floats or tiles, F fills the TV |
 | Apps | the apps that come with the desktop, then the device's own | Enter opens one and sends the keys there |
-| Keys on TV | the focused window's title | every key goes to the TV, Esc and the digits too; Fn+Tab comes back; Fn+Space is the mouse |
+| Keys on TV | the focused window's title | every key goes to the TV, the digits too; Fn+Esc sends Esc; Esc or Fn+Tab comes back; Fn+Space is the mouse |
 | Mouse on TV | the same | the arrows and bare F, Z, X, C move; Enter clicks, Space right-clicks, Backspace middle-clicks, PgUp and PgDn scroll; Esc goes back to typing |
 
 - The keys go through `zwp_virtual_keyboard_manager_v1`, the pointer
@@ -69,9 +69,9 @@ It starts on Enter, at `gh0st.desktop.mode`, and shows the TV's windows.
 - The app lets go of every key when it leaves the front or something
   covers its page. Fn+K leaves the session running behind
   (`X-Gh0st-Background=true`).
-- Esc belongs to the TV, so the app has no hold to close
-  (`X-Gh0st-Closable=false`, `docs/apps.md`). Stop desktop in its menu
-  ends the session, and the app with it.
+- Esc goes back and Fn+Esc is the Esc key, as in every app. Esc held
+  3 s closes the app, and Close app in its menu does too: either ends
+  the session first, and kills what is left after 2 s.
 - One session at a time: `$XDG_RUNTIME_DIR/gh0st-desktop.lock`. sway gets
   a death signal from the app, and the app, a subreaper, ends sway's apps
   when sway goes.

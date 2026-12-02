@@ -1,6 +1,5 @@
 //! The Desktop app's page over a fake TV: what each key sends.
 
-use gh0st_app::Options;
 use gh0st_app::testing::Driver;
 use gh0st_desktop::app::App;
 use gh0st_desktop::fake::{Fake, Log};
@@ -8,10 +7,7 @@ use gh0st_desktop::menu::APPS;
 
 fn drive(fake: Fake) -> (Driver, Log) {
     let log = fake.log.clone();
-    let mut d = Driver::with(
-        App::with_apps(Box::new(fake), APPS.to_vec()),
-        Options { closable: false },
-    );
+    let mut d = Driver::new(App::with_apps(Box::new(fake), APPS.to_vec()));
     // A list learns its rows when drawn.
     d.wait(50);
     (d, log)
@@ -50,12 +46,12 @@ fn enter_on_a_window_focuses_it_and_sends_keys_there() {
 }
 
 #[test]
-fn on_the_tv_every_key_goes_there_digits_and_esc_too() {
+fn on_the_tv_every_key_goes_there_digits_too_and_fn_esc_is_esc() {
     let (mut d, log) = running();
     d.keys("7");
     assert_eq!(d.title(), "Keys on TV");
     take(&log);
-    d.keys("a\n4\n8\nesc");
+    d.keys("a\n4\n8\nfn+esc");
     assert_eq!(
         take(&log),
         [
@@ -69,11 +65,27 @@ fn on_the_tv_every_key_goes_there_digits_and_esc_too() {
             "key 1 up",
         ]
     );
-    // Esc stayed on the TV; Fn+Tab comes back and lets go.
+    assert_eq!(d.title(), "Keys on TV");
+    // Esc goes back, as in every app, and lets go.
+    d.keys("esc");
+    assert_eq!(d.title(), "Desktop");
+    assert_eq!(take(&log), ["release"]);
+    // Fn+Tab goes there and back too.
+    d.keys("fn+tab");
     assert_eq!(d.title(), "Keys on TV");
     d.keys("fn+tab");
     assert_eq!(d.title(), "Desktop");
-    assert_eq!(take(&log), ["release"]);
+}
+
+#[test]
+fn close_app_is_the_sdk_s_and_ends_the_session() {
+    let (mut d, log) = running();
+    d.keys("8");
+    assert!(d.menu_open());
+    take(&log);
+    d.terminate();
+    assert!(d.quit());
+    assert_eq!(take(&log), ["stop", "finish"]);
 }
 
 #[test]
@@ -266,11 +278,19 @@ fn device_apps_open_on_a_panel_and_get_the_keys_as_they_are() {
     d.keys("enter");
     assert_eq!(take(&log), ["device settings.desktop"]);
     assert_eq!(d.title(), "Keys on TV");
-    // Sym and Fn go too, and Esc: the app reads the device's own codes.
-    d.keys("a\nesc");
+    // Sym and Fn go too, and Fn+Esc as Esc: the app reads the device's
+    // own codes.
+    d.keys("a\nfn+esc");
     assert_eq!(
         take(&log),
-        ["panel 30 down", "panel 30 up", "panel 1 down", "panel 1 up"]
+        [
+            "panel 30 down",
+            "panel 30 up",
+            "panel 464 down",
+            "panel 1 down",
+            "panel 1 up",
+            "panel 464 up"
+        ]
     );
 }
 

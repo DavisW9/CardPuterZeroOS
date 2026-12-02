@@ -919,6 +919,27 @@ impl Tv for Real {
         true
     }
 
+    fn finish(&mut self, grace_ms: u64) {
+        if let Some(pid) = self.running.as_ref().map(|r| r.pid) {
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(grace_ms);
+            loop {
+                let mut status = 0;
+                // SAFETY: waitpid(2) on sway, our own child. The poll loop
+                // has stopped, so nothing else reaps it.
+                let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                if r != 0 {
+                    self.exited(pid);
+                    break;
+                }
+                if std::time::Instant::now() >= end {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        self.kill_rest();
+    }
+
     fn kill_rest(&mut self) {
         if let Some(r) = &self.running {
             session::signal_group(r.pid, libc::SIGKILL);

@@ -35,6 +35,9 @@ pub trait Tv {
     fn exited(&mut self, pid: i32) -> bool;
     /// The grace after `stop` ran out: kill what is left.
     fn kill_rest(&mut self);
+    /// The app is quitting after `stop`: wait up to `grace_ms` for sway
+    /// to end, then kill what is left.
+    fn finish(&mut self, grace_ms: u64);
     fn launch(&mut self, app: &Entry) -> Result<(), String>;
     /// The device's own apps that can show on the TV: (desktop file, name).
     fn device_apps(&self) -> Vec<(String, String)>;

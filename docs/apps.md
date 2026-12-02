@@ -18,7 +18,7 @@ launcher ships.
 - It reads these keys: `Name`, `Exec`, `Icon`, `Comment`, `TryExec`,
   `Terminal`, `Sysplause`, `Hidden`, `NoDisplay`, `MimeType`, `Type` (which
   must be `Application`), and our own `X-Gh0st-Background` (see Pausing)
-  and `X-Gh0st-Sandbox` and `X-Gh0st-Closable`, which only our own apps
+  and `X-Gh0st-Sandbox`, which only our own apps
   may use (`isolation.md`, Leaving).
 - `X-Gh0st-Permissions` names what the app needs from its sandbox. A
   request only: the shell asks the user about what is off by default
@@ -530,9 +530,6 @@ the same.
   Over a stock app, so is its left or right button held.
   Its strip says "Hold to close" and the name: a mouse has no Esc to
   name.
-- An app of ours with `X-Gh0st-Closable=false` gets no hold: the Desktop
-  passes Esc on to the TV, where a long Esc is an app's. It closes from
-  the switcher.
 - The shell repaints the whole panel when the app is gone, and when it is
   paused.
 

@@ -31,9 +31,6 @@ pub struct DesktopEntry {
     /// `X-Gh0st-Sandbox=false`: runs outside the sandbox. Honoured only
     /// for our own apps, which need the whole home or pkexec.
     pub no_sandbox: bool,
-    /// `X-Gh0st-Closable=false`: Esc held doesn't close the app. Honoured
-    /// only for our own apps: the Desktop app passes Esc on to the TV.
-    pub no_esc_close: bool,
     /// `X-Gh0st-Screen=any`: the app lays out on a screen of any size, as
     /// SDK apps do. On the TV its window gets a screen of the window's own
     /// size at the user's scale; any other app gets the panel's 320x170.
@@ -157,7 +154,6 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
             "X-Gh0st-Background" => e.background = truthy(&v),
             "X-Gh0st-Sandbox" => e.no_sandbox = !truthy(&v),
             "X-Gh0st-Screen" => e.any_screen = v == "any",
-            "X-Gh0st-Closable" => e.no_esc_close = !truthy(&v),
             "X-Gh0st-SDK" => e.sdk = sdk_major(&v),
             "MimeType" => {
                 e.mime_types = v
@@ -426,17 +422,6 @@ mod tests {
                 .unwrap()
                 .permissions
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn closable_false_is_read() {
-        let e = parse("[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-Closable=false\n").unwrap();
-        assert!(e.no_esc_close);
-        assert!(
-            !parse("[Desktop Entry]\nName=A\nExec=/bin/a\n")
-                .unwrap()
-                .no_esc_close
         );
     }
 

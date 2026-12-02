@@ -5,8 +5,9 @@
 //! - **Windows**, the first: the TV's windows. Enter focuses one and sends
 //!   the keys there.
 //! - **Apps**: the apps that come with the desktop. Enter opens one.
-//! - **TV**: every key goes to the focused window, Esc too. Fn+Tab comes
-//!   back; Fn+Space turns the arrows into a mouse.
+//! - **TV**: every key goes to the focused window. Esc comes back, as it
+//!   goes back everywhere; Fn+Esc is the Esc key. Fn+Space turns the
+//!   arrows into a mouse.
 
 use crate::keys::{self, Mouse, Send};
 use crate::menu::{self, Entry};
@@ -23,7 +24,6 @@ const APPS: u32 = 2;
 const CLOSE_WINDOW: u32 = 3;
 const MOUSE: u32 = 4;
 const MODE: u32 = 5;
-const QUIT: u32 = 6;
 const START: u32 = 7;
 const FLOAT: u32 = 8;
 const FULLSCREEN: u32 = 9;
@@ -49,6 +49,8 @@ const SCALES: &[(&str, &str)] = &[
 
 /// After asking the session to end, the wait before killing what is left.
 const GRACE_MS: u64 = 3000;
+/// The same as the app quits. The shell kills the app 3 s after asking.
+const QUIT_GRACE_MS: u64 = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum View {
@@ -190,7 +192,7 @@ impl App {
         }
     }
 
-    /// Ends the session, then the app.
+    /// Ends the session, then the app: Stop desktop on the TV's bar.
     fn stop_desktop(&mut self, cx: &mut Cx) {
         match self.tv.phase() {
             Phase::On | Phase::Starting => {
@@ -254,6 +256,13 @@ impl App {
     fn type_key(&mut self, key: &RawKey) {
         // A device app reads the device's own codes, Fn and Sym included.
         if self.tv.panel_focused() {
+            if key.code == gh0st_core::keys::code::ESC {
+                if key.state == KeyState::Press {
+                    self.tv.panel_key(key.code, true);
+                    self.tv.panel_key(key.code, false);
+                }
+                return;
+            }
             match key.state {
                 KeyState::Press => {
                     if !self.panel_pressed.contains(&key.code) {
@@ -269,6 +278,15 @@ impl App {
                 }
                 // Its keyboard repeats by itself.
                 KeyState::Repeat => {}
+            }
+            return;
+        }
+        // Fn+Esc, the Esc key: a tap, since its release may come without
+        // Fn and go to back.
+        if key.code == gh0st_core::keys::code::ESC {
+            if key.state == KeyState::Press {
+                self.tv.key(key.code, true);
+                self.tv.key(key.code, false);
             }
             return;
         }
@@ -343,7 +361,8 @@ impl Page for App {
 
     fn about(&self) -> &str {
         "The desktop runs on a TV or monitor on the HDMI port. Its windows are listed here. \
-         Keys on TV sends every key to the focused window, Esc too; Fn+Tab comes back. \
+         Keys on TV sends every key to the focused window; Esc comes back, and Fn+Esc \
+         sends Esc. \
          Fn+Space turns the arrows into a mouse: Enter clicks, Space right-clicks, \
          PgUp and PgDn scroll."
     }
@@ -420,15 +439,6 @@ impl Page for App {
         c.group("Settings");
         c.add(Command::choice(MODE, "Resolution", self.mode_label()));
         c.add(Command::choice(SCALE, "App scale", self.scale_label()));
-        c.group("");
-        let quit = Command::action(
-            QUIT,
-            match self.tv.phase() {
-                Phase::On | Phase::Starting => "Stop desktop",
-                _ => "Close",
-            },
-        );
-        c.add(if on { quit.confirm() } else { quit });
     }
 
     fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
@@ -497,7 +507,6 @@ impl Page for App {
                     cx.toast("At the next start");
                 }
             }
-            QUIT => self.stop_desktop(cx),
             _ => {}
         }
         self.sync(cx);
@@ -541,22 +550,16 @@ impl Page for App {
         self.sync(cx);
     }
 
-    /// Esc leaves the app list, and the pointer for typing.
+    /// Esc leaves the app list, the TV, and the pointer for typing.
     fn can_back(&self) -> bool {
-        matches!(self.view, View::Apps | View::Tv { mouse: true })
+        self.view != View::Windows
     }
 
     fn back(&mut self, _: &mut Cx) -> bool {
         match self.view {
-            // Esc belongs to the window on the TV.
             View::Tv { mouse: false } => {
-                if self.tv.panel_focused() {
-                    self.tv.panel_key(1, true);
-                    self.tv.panel_key(1, false);
-                } else {
-                    self.tv.key(1, true);
-                    self.tv.key(1, false);
-                }
+                self.let_go();
+                self.view = View::Windows;
                 false
             }
             View::Tv { mouse: true } => {
@@ -666,9 +669,12 @@ impl Page for App {
         }
     }
 
+    /// Close app, Esc held, or the shell's close: the session ends with
+    /// the app, and nothing it started stays.
     fn stop(&mut self, _: &mut Cx) {
         self.let_go();
         self.tv.stop();
+        self.tv.finish(QUIT_GRACE_MS);
     }
 
     fn draw(&self, ui: &mut Ui) {

@@ -2591,12 +2591,7 @@ impl Shell {
         if self.tab_hold.update(now).lock {
             self.pending = Some(Pending::Lock);
         }
-        // An app that passes Esc on (the Desktop's TV) closes from the
-        // switcher instead.
-        let closable = self.tasks.front().is_none_or(|t| t.closable);
-        let d = self
-            .esc
-            .update(now, (self.esc_down || self.mouse_held != 0) && closable);
+        let d = self.esc.update(now, self.esc_down || self.mouse_held != 0);
         let pgid = self.tasks.front().map_or(0, |t| t.pgid);
         if d.terminate {
             child::terminate(pgid);
@@ -3506,7 +3501,7 @@ impl Shell {
                     }
                     Some("leave") if front => leave = true,
                     Some("home") if front => home = true,
-                    Some("close-hint") if front && t.closable => close_hint = true,
+                    Some("close-hint") if front => close_hint = true,
                     Some("open-with") if front => {
                         if let (Some(app), Some(p)) = (m.get(1), m.get(2)) {
                             open_files.push((Some(app.clone()), link::path_of(p)));
@@ -5832,7 +5827,6 @@ impl Shell {
             sound_parked: false,
             sandboxed,
             started: now,
-            closable: !(app.ours && app.entry.no_esc_close),
             ours: app.ours,
             in_use: false,
             bar: None,
