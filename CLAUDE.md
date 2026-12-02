@@ -96,7 +96,7 @@ are in `docs/hardware-facts.md`.
   hold`, `src/link/usb.rs`). `src/engine.rs` turns keys into HID reports,
   `src/link/fake.rs` stands in for both links. `examples/mockups.rs` renders
   its screens into `mockups/keyboard`; `docs/keyboard.md` is its guide.
-- `crates/gh0st-desktop`: the HDMI desktop, its own package outside the
+- `crates/gh0st-desktop`: the HDMI desktop, its own package in the
   image, and Desktop, the SDK app on the panel that runs it. sway on card0
   with the device's look: `src/sway.rs` writes sway's config from the
   palette and speaks its IPC, `src/look.rs` the GTK, editor and foot
@@ -222,8 +222,9 @@ are in `docs/hardware-facts.md`.
   preview), libwebpdemux (animated WebP) and libass (subtitles); all but
   libwebpdemux, and libavfilter, load only when a file needs them. Its
   picture, player and link code is the camera helper's, in `native/av`.
-  The desktop package, outside the image, brings sway, swaybg
-  and Xwayland, and light apps that share GTK 3: no daemons behind them.
+  The desktop package brings sway, swaybg and Xwayland, and light
+  apps that share GTK 3: no daemons behind them. They cost disk, not
+  memory, until the desktop opens.
 
 ## Build and test
 

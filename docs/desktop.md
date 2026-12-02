@@ -1,8 +1,9 @@
 # Desktop
 
-`gh0st-desktop` puts a window desktop on the HDMI port. It is a package of
-its own, not in the image: `sudo apt install gh0st-desktop`. Nothing of it
-runs until the desktop opens, and closing it ends everything it started.
+`gh0st-desktop` puts a window desktop on the HDMI port. It is a work in
+progress. The image ships it, and migration `0007-desktop` adds it to
+devices flashed before. Nothing of it runs until the desktop opens, and
+closing it ends everything it started.
 
 ## What runs
 

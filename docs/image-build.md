@@ -118,8 +118,9 @@ the live index has moved on (libcamera-ipa 0.8, kernel 6.18.60), so a build
 from it would not resolve.
 
 **Base apps.** gh0st, Settings, Updates, the Store, the terminal, Files,
-Text, Media, Camera, Keyboard and Keyring, which are ours, and the stock
-Recorder at the version the dev device runs. M5's AppStore, Camera, Files
+Text, Media, Camera, Keyboard and Keyring, which are ours, the HDMI
+desktop (`gh0st-desktop`, `docs/desktop.md`), and the stock Recorder at
+the version the dev device runs. M5's AppStore, Camera, Files
 and Music are not in the image: migration `0002-store` removes the AppStore
 from older devices, `0003-camera` swaps M5's Camera for ours, and
 `0004-files-media` swaps M5's Files and Music for Files and Media, keeping
