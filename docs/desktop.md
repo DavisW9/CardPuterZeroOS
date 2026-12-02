@@ -273,6 +273,12 @@ keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
   or tiled, it takes the largest whole scale that fits, centred on black;
   it is never smaller than the panel. Its keys go to the pair as the
   device's own codes.
+- The app gets a link as the shell gives one (`docs/apps.md`, Shell
+  link), offering only `pointer`: no bar, keys or home. An app that
+  answers `hello`, every SDK app, hears the TV's mouse over its window as
+  the shell's: a press, moves while it is held and the release, the wheel,
+  the right button as its menu and the middle or a side one as Esc. The
+  black around the picture takes no press. A stock app hears nothing.
 - Closing the window ends the app; the app ending closes the window.
   Ending the Desktop ends them all. Killed outright, it can't: each device
   app gets SIGTERM from the kernel when the Desktop dies

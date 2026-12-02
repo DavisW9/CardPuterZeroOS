@@ -13,9 +13,9 @@ use crate::tv::{Phase, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
 use gh0st_core::{apps, child, config, sandbox};
 use gh0st_ui::theme::TV;
-use gh0st_wayland::{Change, Client, SurfaceId};
+use gh0st_wayland::{Change, Client, Pointer, SurfaceId};
 use std::ffi::OsString;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -88,6 +88,23 @@ struct Panel {
     pid: i32,
     /// Drawn since the window last took a frame.
     dirty: bool,
+    /// The link the shell would give it, for the pointer alone: no bar,
+    /// keys or home are offered, so it reads its pair's keyboard.
+    link: Option<gh0st_core::link::Link>,
+    /// It said `hello`: it reads `pointer`.
+    linked: bool,
+    pointer: panel::Pointer,
+}
+
+impl Panel {
+    fn tell(&self, events: Vec<gh0st_core::pointer::Event>) {
+        if let (Some(l), true) = (&self.link, self.linked) {
+            for e in events {
+                let m = gh0st_core::link::pointer_message(&e);
+                l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
+            }
+        }
+    }
 }
 
 /// The device's apps that can show on the TV: all on home but the Desktop
@@ -538,7 +555,9 @@ impl Real {
         let Some(i) = self.panels.iter().position(|p| p.window == w) else {
             return;
         };
-        let p = self.panels.remove(i);
+        let mut p = self.panels.remove(i);
+        let held = p.pointer.cancel();
+        p.tell(held.into_iter().collect());
         if p.pid > 0 {
             child::terminate(p.pid);
         }
@@ -742,6 +761,27 @@ impl Real {
                         p.pair.key(code, down as i32);
                     }
                 }
+                Change::Pointer(w, ev) if self.panels.iter().any(|p| p.window == w) => {
+                    let size = self.client.as_ref().and_then(|c| c.surface_size(w));
+                    if let (Some(p), Some(win)) =
+                        (self.panels.iter_mut().find(|p| p.window == w), size)
+                    {
+                        let panel = (p.pair.w, p.pair.h);
+                        let out = match ev {
+                            Pointer::Enter { x, y } | Pointer::Motion { x, y } => {
+                                p.pointer.moved(x, y, panel, win);
+                                Vec::new()
+                            }
+                            Pointer::Leave => {
+                                p.pointer.left();
+                                p.pointer.flush()
+                            }
+                            Pointer::Button { button, down } => p.pointer.button(button, down),
+                            Pointer::Scroll(v) => p.pointer.scroll(v),
+                        };
+                        p.tell(out);
+                    }
+                }
                 Change::Windows => {
                     if self.ipc.is_none()
                         && let (Some(t), Some(c)) = (self.topbar.as_mut(), self.client.as_mut())
@@ -754,6 +794,11 @@ impl Real {
                 }
                 _ => shown = true,
             }
+        }
+        // Moves go once a batch, after the events that made them.
+        for p in &mut self.panels {
+            let moved = p.pointer.flush();
+            p.tell(moved);
         }
         for a in asks {
             self.ask(a);
@@ -1053,8 +1098,27 @@ impl Tv for Real {
             // kernel does.
             parent_death: Some(libc::SIGTERM),
         };
-        let pid = child::spawn_with(&argv, &dev, false, None, &extra)
-            .map_err(|e| format!("{} didn't start: {e}", app.entry.name))?;
+        // Only an app this OS can speak to gets a link.
+        let (link, app_end) = match gh0st_core::link::for_sdk(app.entry.sdk)
+            .map(|_| gh0st_core::link::Link::pair())
+        {
+            Some(Ok((l, a))) => (Some(l), Some(a)),
+            _ => (None, None),
+        };
+        let spawned = child::spawn_with(
+            &argv,
+            &dev,
+            false,
+            app_end.as_ref().map(|f| f.as_raw_fd()),
+            &extra,
+        );
+        // The app holds its own copy now.
+        drop(app_end);
+        let pid = spawned.map_err(|e| format!("{} didn't start: {e}", app.entry.name))?;
+        if let (Some(l), Some(s)) = (&link, gh0st_core::link::for_sdk(app.entry.sdk)) {
+            let v = s.link.to_string();
+            l.send(&["hello", &v, gh0st_core::link::OFFERS_POINTER]);
+        }
         // The panel it got: a module too old to size one gives the device's.
         let (pw, ph) = (pair.w, pair.h);
         let s = match fit {
@@ -1081,6 +1145,9 @@ impl Tv for Real {
             window,
             pid,
             dirty: true,
+            link,
+            linked: false,
+            pointer: panel::Pointer::default(),
         });
         self.fresh.push(pid);
         self.show_opening(&app.entry.name);
@@ -1224,6 +1291,11 @@ impl Tv for Real {
             v.push(l.fd());
         }
         v.extend(self.panels.iter().map(|p| p.pair.fd()));
+        v.extend(
+            self.panels
+                .iter()
+                .filter_map(|p| p.link.as_ref().map(|l| l.fd())),
+        );
         v
     }
 
@@ -1290,6 +1362,25 @@ impl Tv for Real {
                 Err(_) => {
                     self.ipc = None;
                     self.refresh_bar();
+                }
+            }
+            return false;
+        }
+        if let Some(p) = self
+            .panels
+            .iter_mut()
+            .find(|p| p.link.as_ref().is_some_and(|l| l.fd() == fd))
+        {
+            // Only its hello matters: the rest asks a shell for what the
+            // TV has no place for.
+            if let Some(l) = &p.link {
+                while let Some(m) = l.recv() {
+                    if m.first().is_some_and(|v| v == "hello") {
+                        p.linked = true;
+                    }
+                }
+                if l.closed() {
+                    p.link = None;
                 }
             }
             return false;

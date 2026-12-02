@@ -194,6 +194,113 @@ pub fn fit(w: u32, h: u32, sw: u32, sh: u32) -> u32 {
     (w / sw.max(1)).min(h / sh.max(1)).max(1)
 }
 
+/// Where window point `(x, y)` lands on a panel of `sw` by `sh` drawn
+/// into a window of `dw` by `dh` as `draw` draws it, and whether it is on
+/// the picture rather than the black around it. Off it, the nearest edge.
+pub fn to_panel(x: f64, y: f64, sw: u32, sh: u32, dw: u32, dh: u32) -> ((i32, i32), bool) {
+    let s = fit(dw, dh, sw, sh) as f64;
+    let x0 = (dw as f64 - (sw as f64 * s).min(dw as f64)) / 2.0;
+    let y0 = (dh as f64 - (sh as f64 * s).min(dh as f64)) / 2.0;
+    let (px, py) = ((x - x0) / s, (y - y0) / s);
+    let on = px >= 0.0 && py >= 0.0 && px < sw as f64 && py < sh as f64;
+    let clamp = |v: f64, n: u32| (v.floor() as i32).clamp(0, n as i32 - 1);
+    ((clamp(px, sw), clamp(py, sh)), on)
+}
+
+/// The pointer over a device app's window, as the shell's link says it to
+/// the app: a press and its release with moves while the button is down,
+/// the wheel, the right button as the menu and the middle or a side one as
+/// back. A press on the black around the picture does nothing.
+#[derive(Debug, Default)]
+pub struct Pointer {
+    at: (i32, i32),
+    on: bool,
+    held: bool,
+    /// A move not yet sent: moves go once a batch, before the next button.
+    moved: bool,
+}
+
+/// Linux button codes.
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+const BTN_SIDE: u32 = 0x113;
+const BTN_BACK: u32 = 0x116;
+
+impl Pointer {
+    /// The pointer moved to window point `(x, y)`.
+    pub fn moved(&mut self, x: f64, y: f64, panel: (u32, u32), window: (u32, u32)) {
+        let (at, on) = to_panel(x, y, panel.0, panel.1, window.0, window.1);
+        self.on = on;
+        if at != self.at {
+            self.at = at;
+            self.moved |= self.held;
+        }
+    }
+
+    /// The pointer left the window. A press held stays the app's, as the
+    /// shell's does, until its release.
+    pub fn left(&mut self) {
+        self.on = false;
+    }
+
+    /// A button: what to tell the app, oldest first.
+    pub fn button(&mut self, button: u32, down: bool) -> Vec<gh0st_core::pointer::Event> {
+        use gh0st_core::pointer::Kind;
+        let mut out = self.flush();
+        let kind = match (button, down) {
+            (BTN_LEFT, true) if self.on && !self.held => {
+                self.held = true;
+                Some(Kind::Press)
+            }
+            (BTN_LEFT, false) if self.held => {
+                self.held = false;
+                Some(Kind::Release)
+            }
+            (BTN_RIGHT, true) if self.on && !self.held => Some(Kind::Menu),
+            (BTN_MIDDLE | BTN_SIDE | BTN_BACK, true) if self.on && !self.held => Some(Kind::Back),
+            _ => None,
+        };
+        out.extend(kind.map(|k| self.event(k)));
+        out
+    }
+
+    /// The wheel, down positive: a notch a step.
+    pub fn scroll(&mut self, v: f64) -> Vec<gh0st_core::pointer::Event> {
+        let mut out = self.flush();
+        if self.on && v != 0.0 {
+            let n = if v > 0.0 { 1 } else { -1 };
+            out.push(self.event(gh0st_core::pointer::Kind::Wheel(n)));
+        }
+        out
+    }
+
+    /// The move waiting, if any: at the end of a batch of events.
+    pub fn flush(&mut self) -> Vec<gh0st_core::pointer::Event> {
+        if std::mem::take(&mut self.moved) && self.held {
+            vec![self.event(gh0st_core::pointer::Kind::Move)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The window closed or the app went with a press held: end it with
+    /// no click.
+    pub fn cancel(&mut self) -> Option<gh0st_core::pointer::Event> {
+        self.moved = false;
+        std::mem::take(&mut self.held).then(|| self.event(gh0st_core::pointer::Kind::Cancel))
+    }
+
+    fn event(&self, kind: gh0st_core::pointer::Kind) -> gh0st_core::pointer::Event {
+        gh0st_core::pointer::Event {
+            kind,
+            x: self.at.0,
+            y: self.at.1,
+            cursor: true,
+        }
+    }
+}
+
 /// A panel of `sw` by `sh` into a window of `dw` by `dh`, XRGB8888: at the
 /// largest whole scale that fits, centred, the rest black.
 pub fn draw(src: &[u16], sw: u32, sh: u32, dst: &mut [u32], dw: u32, dh: u32) {
@@ -367,5 +474,56 @@ mod tests {
             vec![],
         );
         assert_eq!(l.devices.len(), 3);
+    }
+
+    #[test]
+    fn a_window_point_lands_on_the_panel_at_its_scale() {
+        // 320x170 at 3x in 1000x600: 960x510, 20 px and 45 px of black.
+        assert_eq!(to_panel(20.0, 45.0, W, H, 1000, 600), ((0, 0), true));
+        assert_eq!(to_panel(979.0, 554.0, W, H, 1000, 600), ((319, 169), true));
+        assert_eq!(to_panel(500.0, 300.0, W, H, 1000, 600), ((160, 85), true));
+        // On the black, the nearest edge.
+        assert_eq!(to_panel(5.0, 5.0, W, H, 1000, 600), ((0, 0), false));
+        assert_eq!(to_panel(999.0, 599.0, W, H, 1000, 600), ((319, 169), false));
+    }
+
+    #[test]
+    fn the_pointer_speaks_as_the_shell_does() {
+        use gh0st_core::pointer::Kind;
+        let (panel, win) = ((W, H), (960, 510));
+        let kinds = |v: Vec<gh0st_core::pointer::Event>| {
+            v.into_iter()
+                .map(|e| (e.kind, e.x, e.y))
+                .collect::<Vec<_>>()
+        };
+        let mut p = Pointer::default();
+        p.moved(30.0, 30.0, panel, win);
+        // No button down: no move goes.
+        assert!(p.flush().is_empty());
+        assert_eq!(kinds(p.button(BTN_LEFT, true)), [(Kind::Press, 10, 10)]);
+        p.moved(60.0, 30.0, panel, win);
+        p.moved(90.0, 30.0, panel, win);
+        assert_eq!(
+            kinds(p.button(BTN_LEFT, false)),
+            [(Kind::Move, 30, 10), (Kind::Release, 30, 10)]
+        );
+        assert_eq!(kinds(p.scroll(15.0)), [(Kind::Wheel(1), 30, 10)]);
+        assert_eq!(kinds(p.button(BTN_RIGHT, true)), [(Kind::Menu, 30, 10)]);
+        assert!(p.button(BTN_RIGHT, false).is_empty());
+        assert_eq!(kinds(p.button(BTN_MIDDLE, true)), [(Kind::Back, 30, 10)]);
+        // A press held past the window's edge stays the app's.
+        p.button(BTN_LEFT, true);
+        p.left();
+        assert_eq!(kinds(p.button(BTN_LEFT, false)), [(Kind::Release, 30, 10)]);
+        // A press on the black does nothing, and neither does its release.
+        let mut p = Pointer::default();
+        p.moved(-5.0, -5.0, panel, (1000, 600));
+        assert!(p.button(BTN_LEFT, true).is_empty());
+        assert!(p.button(BTN_LEFT, false).is_empty());
+        // A window gone mid-press cancels it.
+        p.moved(500.0, 300.0, panel, (1000, 600));
+        p.button(BTN_LEFT, true);
+        assert_eq!(p.cancel().map(|e| e.kind), Some(Kind::Cancel));
+        assert_eq!(p.cancel(), None);
     }
 }
