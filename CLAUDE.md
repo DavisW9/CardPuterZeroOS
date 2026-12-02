@@ -120,8 +120,8 @@ are in `docs/hardware-facts.md`.
   app's streams on a null sink, run by the shell.
 - `skills/gh0st-app`: the guide for third-party app developers, also a
   drop-in AI skill. Rules, the contract in short, packaging, starters in
-  Python and C++ on the SDK and one in Python that draws itself
-  (`starter/`), and Quartermaster and RaspyJack reviewed.
+  Python, C++ and Rust on the SDK and one in Python that draws itself
+  (`starter/`), and how to port an app to the rules.
 - `os/store/mirror.py`: CI's mirror of M5's registry, a signed catalog on
   our Pages for older engines (`os/build.sh store`).
 - `assets/`: Inter, JetBrains Mono and Terminus (OFL; the Terminus BDFs are

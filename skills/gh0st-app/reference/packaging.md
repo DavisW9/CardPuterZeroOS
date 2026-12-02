@@ -169,9 +169,6 @@ fi
 exit 0
 ```
 
-Quartermaster's radio helper is a complete, real example
-(`examples.md`).
-
 ## A service that runs all the time
 
 A system service you install runs outside the sandbox and is never

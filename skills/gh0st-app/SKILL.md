@@ -129,6 +129,9 @@ Pillow and shows how. On a PC it needs `pip install pillow` first.
 
 ## Steps
 
+Porting an app that already exists? Follow `reference/migrate.md` first,
+then step 4 on.
+
 1. Copy `starter/python`, `starter/cpp` or `starter/rust`, and rename
    `hello-zero` to your app's name in every file (`DEBIAN/control`,
    `Cargo.toml`, the `.desktop` file, `APP_ID` in `app.py`, the keys in
@@ -184,7 +187,7 @@ Pillow and shows how. On a PC it needs `pip install pillow` first.
   screen on, and pausing well. Any language can use it.
 - `reference/packaging.md`: the `.deb`, install scripts, the root helper
   pattern, and the Store's checks.
-- `reference/examples.md`: two real Store apps. What one does right, and
-  what the other must change.
+- `reference/migrate.md`: porting an existing app. How to find what
+  breaks, the fix for each problem, and splitting out a helper.
 - `starter/`: `python`, `cpp` and `rust` on SDK v1, and `plain-python`,
   which draws with Pillow and speaks the contract by hand.
