@@ -1,7 +1,7 @@
 # Gh0st OS beta: notes for testers
 
 Gh0st OS for the M5Stack CardputerZero. This is a beta build. It is ready to
-use every day, but it can still break, and the SDK can still change.
+use every day, but it can still break. Apps built on SDK v1 keep working.
 Flashing it erases the card.
 
 ## What you need
@@ -112,6 +112,7 @@ Open an issue on GitHub and include:
   mode. A USB adapter can do it: the image carries firmware for the common
   monitor-capable chips (Atheros AR9271, Ralink RT5370, MediaTek MT7601U and
   MT7612U, Realtek RTL8812AU and RTL8811AU, and more; `gh0st-wifi`).
+- The HDMI desktop is a work in progress.
 - The hotspot takes the Wi-Fi: the device leaves its network while it runs.
 - The training runs only in setup.
 - After some hours up, a photo can fail with "The photo wasn't saved": the

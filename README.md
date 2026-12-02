@@ -5,7 +5,7 @@
 **A lean, private OS for the M5Stack CardputerZero.**
 Faster than stock, private by default, and every CardputerZero app still runs.
 
-[⬇️ Download v0.5.2 beta](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.5.2) ·
+[⬇️ Download v0.6.0 beta](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.6.0) ·
 [⚡ Flash in 5 minutes](#-flash-it) ·
 [🧪 Tester notes](docs/beta.md) ·
 [📝 Changelog](CHANGELOG.md)
@@ -41,9 +41,9 @@ update or remove with real progress. It sends no account and no device ID.
 📷 **A new Camera.** Photos and video with zoom, exposure, a grid, a timer and
 a shutter sound, on the CardputerZero's camera.
 
-📁 **Files.** One pane with two sides, archives that open as folders, and
-SFTP, FTP and WebDAV servers with their passwords in the keyring. Enter opens
-a file in the app for its type; O offers the others.
+📁 **Files.** One pane with two sides, archives that open as folders, USB
+drives, and SFTP, FTP and WebDAV servers with their passwords in the
+keyring. Enter opens a file in the app for its type; O offers the others.
 
 📝 **Text.** A code and text editor that opens files of any size, colours
 the common languages, finds and replaces, holds four files at once, and
@@ -79,6 +79,11 @@ the keyboard. The terminal has tabs, zoom and searchable history.
 
 🔄 **Updates over the air.** The device checks once a day, tells you what it
 found, and installs only when you say so. Your files and settings stay.
+
+🖱️ **Mouse.** Plug in a USB mouse and click, drag and scroll anywhere.
+
+📺 **A desktop on your TV.** Tiled windows, light apps and your device apps
+on HDMI. It uses no memory until you open it. A work in progress.
 
 🧩 **Your apps keep working.** CardputerZero apps install and launch the way
 they always have. Hold Esc 3 s to close any app, ours or theirs. With a
@@ -116,7 +121,7 @@ You need a CardputerZero, a genuine microSD card of 8 GB or more, and
 [Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2.0.2 or later.
 Flashing erases the card.
 
-1. ⬇️ From the [v0.5.2 release](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.5.2),
+1. ⬇️ From the [v0.6.0 release](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.6.0),
    download `gh0st-release-DATE.img.xz`.
 2. 🍓 In Imager, pick **Raspberry Pi Zero 2 W** as the device, then
    **Use custom** as the OS, and choose the `.img.xz`. Don't unpack it.
@@ -151,8 +156,8 @@ too.
 
 ## 🚧 Status
 
-**v0.5.2 is a beta.** It runs every day on our test device, but it can
-still break, and the SDK can still change. To report a bug,
+**v0.6.0 is a beta.** It runs every day on our test device, but it can
+still break. Apps built on SDK v1 keep working. To report a bug,
 open an issue with the Build from Settings > About. The
 [tester notes](docs/beta.md) list what else to include.
 
@@ -172,11 +177,8 @@ cargo run -p gh0st -- shell --sim DIR                       # the shell on any h
 GH0ST_HOST=<user>@<device> scripts/deploy.sh                # install on a device
 ```
 
-Under `--sim`, keys come from a script on stdin and frames land in DIR as
-PNGs. The screenshots above come from the simulator, home with a real
-device's apps.
-
-- 📘 [docs/sdk.md](docs/sdk.md): write an app with the Gh0st SDK.
+- 📘 [docs/sdk.md](docs/sdk.md): write an app with SDK v1, in Rust, or
+  [C and C++](docs/sdk-c.md) or [Python](docs/sdk-python.md).
 - 🎨 [docs/design.md](docs/design.md): the design system.
 - 📦 [docs/apps.md](docs/apps.md): what the shell gives any app.
 - 🧩 [skills/gh0st-app](skills/gh0st-app): build an app for stock and Gh0st, in any language. A drop-in skill for AI agents too.
