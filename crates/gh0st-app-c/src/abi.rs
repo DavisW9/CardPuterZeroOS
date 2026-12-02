@@ -303,6 +303,9 @@ pub fn sound_in(s: u32) -> Option<Sound> {
 /// A struct the app filled, as far as its `size` says: the fields past
 /// that keep their defaults, so an app built against an older header
 /// sends what it knew. None for NULL or a size too small to hold `size`.
+/// A field added to the header must make `sizeof` grow: one that fits in
+/// the old tail padding leaves the size alone, and is read from whatever
+/// that padding held.
 ///
 /// # Safety
 /// A non-null `p` points at a struct whose first field is a `size_t` and
@@ -353,12 +356,14 @@ pub unsafe fn versioned_slice<T: Default>(p: *const T, n: usize) -> Vec<T> {
 mod tests {
     use super::*;
 
+    // `b` must grow the struct: a field in One's tail padding would leave
+    // the size alone, and old apps' padding holds anything.
     #[repr(C)]
     #[derive(Default)]
     struct Two {
         size: usize,
         a: u32,
-        b: u32,
+        b: u64,
     }
 
     #[repr(C)]
