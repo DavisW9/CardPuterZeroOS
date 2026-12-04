@@ -380,15 +380,17 @@ impl Buffer {
         // Typing at the end of the last thing typed grows that piece.
         if len == 0 && new.len() == 1 && new[0].src == Src::Add && at > 0 {
             let (i, s) = self.find(at - 1);
-            if let Some(p) = self.pieces.get_mut(i) {
-                if p.src == Src::Add && s + p.len == at && p.off + p.len == new[0].off {
-                    p.len += new[0].len;
-                    self.len += new[0].len;
-                    for st in &mut self.starts[i + 1..] {
-                        *st += new[0].len;
-                    }
-                    return Vec::new();
+            if let Some(p) = self.pieces.get_mut(i)
+                && p.src == Src::Add
+                && s + p.len == at
+                && p.off + p.len == new[0].off
+            {
+                p.len += new[0].len;
+                self.len += new[0].len;
+                for st in &mut self.starts[i + 1..] {
+                    *st += new[0].len;
                 }
+                return Vec::new();
             }
         }
         let split = |b: &mut Buffer, off: u64| -> usize {

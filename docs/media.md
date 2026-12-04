@@ -13,7 +13,7 @@ draws each into `mockups/media`.
 | View | What it shows | Keys |
 |---|---|---|
 | Start | Camera, Pictures, Videos, Music (the XDG folders) and Home, with how much each holds, then Other folder | Up and Down, Enter |
-| Grid | A folder as tiles, five across: subfolders first with their cover or newest picture, then pictures, videos and songs, newest first. A folder of songs goes by name. The top bar names the tile | the arrows, Enter opens, 6 sorts by name or date, `p` starts a slideshow at the first picture or video from the tile on |
+| Grid | A folder as tiles, five across on the panel: subfolders first with their cover or newest picture, then pictures, videos and songs, newest first. A folder of songs goes by name. The top bar names the tile | the arrows, Enter opens, 6 sorts by name or date, `p` starts a slideshow at the first picture or video from the tile on |
 | Viewer | A picture on the whole screen: fitted, or filling it (6), closer in steps up to its own pixels (5 and 7). Zoomed or filled, a map shows where the view is | Left and Right step through the folder; zoomed, the arrows look around. Enter shows the details |
 | Player | A video, or a moving picture that loops. Its time and a line over the buttons | Enter or 6 plays and pauses, 5 and 7 or Left and Right move 10 s. The menu has speed, the sound track, subtitles, A to B and the next picture |
 | Music | A song with its cover, title, artist and album; the folder is the queue | 6 plays and pauses, 5 and 7 the previous and next song. `q` the queue, `s` shuffle, `r` repeat |
@@ -57,6 +57,15 @@ draws each into `mockups/media`.
   neither is asked for again on its own; music goes on from the next song.
   One restarted three times with no answer between is left stopped until
   a folder opens.
+- A pointer: a press on a tile selects it and the release opens it. On a
+  picture or a video, either half goes to the one before or after, as Left
+  and Right. The play mark plays and pauses. On the seek bar, over a
+  video or on a song's page, the bar follows a press and a drag, and the
+  release goes there: one seek for the drag.
+- Any screen. Tiles keep their size, so a bigger screen shows more of
+  them; pictures, videos and covers are asked of the helper at the
+  screen's size. Where there is room, the grid shows the selected file's
+  date and size under it, with its pixels or length once known.
 - `src/fake.rs` stands in for the helper on a host: it paints each file by
   its name, so the mockups and `tests/flow.rs` need no decoders.
 

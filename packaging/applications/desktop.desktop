@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop
+Comment=Windows and apps on the TV
+Exec=/usr/bin/gh0st-desktop
+TryExec=/usr/bin/gh0st-desktop
+Icon=gh0st:monitor
+X-Gh0st-Background=true
+X-Gh0st-Sandbox=false

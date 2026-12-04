@@ -140,14 +140,13 @@ impl Notice {
                 "default" if valid_name(v) => n.default = v.into(),
                 "via" => n.via_bus = v == "bus",
                 k => {
-                    if let Some(id) = k.strip_prefix("action.") {
-                        if valid_name(id)
-                            && !v.is_empty()
-                            && n.actions.len() < MAX_ACTIONS
-                            && !n.actions.iter().any(|(i, _)| i == id)
-                        {
-                            n.actions.push((id.into(), clip(v, LABEL_MAX)));
-                        }
+                    if let Some(id) = k.strip_prefix("action.")
+                        && valid_name(id)
+                        && !v.is_empty()
+                        && n.actions.len() < MAX_ACTIONS
+                        && !n.actions.iter().any(|(i, _)| i == id)
+                    {
+                        n.actions.push((id.into(), clip(v, LABEL_MAX)));
                     }
                 }
             }

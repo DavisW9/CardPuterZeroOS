@@ -317,7 +317,7 @@ fn braille(c: &mut Canvas, r: Rect, bits: u32, fg: u16) -> bool {
 /// Powerline's arrows: solid E0B0 and E0B2, thin E0B1 and E0B3.
 fn arrow(c: &mut Canvas, r: Rect, cp: u32, fg: u16) -> bool {
     let left = cp >= 0xe0b2;
-    let solid = cp % 2 == 0;
+    let solid = cp.is_multiple_of(2);
     let mid = (r.h - 1) as f32 / 2.0;
     for y in 0..r.h {
         let d = 1.0 - ((y as f32 - mid).abs() / (mid + 0.5));
@@ -341,7 +341,7 @@ fn arrow(c: &mut Canvas, r: Rect, cp: u32, fg: u16) -> bool {
 /// The solid ones blend their curve into the background.
 fn cap(c: &mut Canvas, r: Rect, cp: u32, fg: u16, bg: u16) -> bool {
     let flat_right = cp >= 0xe0b6;
-    let solid = cp % 2 == 0;
+    let solid = cp.is_multiple_of(2);
     let mid = r.h as f32 / 2.0;
     // Columns from the flat edge, so one loop draws either side.
     let mut at = |i: i32, y: i32, w: i32, color: u16| {

@@ -7,6 +7,7 @@ use crate::key::Key;
 use crate::ui::Ui;
 use gh0st_core::config::{self, Config};
 use gh0st_core::keys::Key as RawKey;
+use gh0st_core::notify;
 use gh0st_ui::Theme;
 use gh0st_ui::theme::Tone;
 use std::os::fd::RawFd;
@@ -56,6 +57,15 @@ pub trait Page {
     /// Draws the page into the area its bars leave.
     fn draw(&self, ui: &mut Ui);
 
+    /// Facts about what the page has selected, as label and value pairs: a
+    /// file's size and date. The SDK shows them under the page only where
+    /// the screen has room to spare (a 320x240 screen, a TV window), never
+    /// on the CardputerZero's own panel, so keep anything the user needs
+    /// in the page itself. Asked before each frame.
+    fn detail(&self) -> Vec<(&str, String)> {
+        Vec::new()
+    }
+
     /// The OS bars this page shows: the top bar and the action bar, with the
     /// menu on 8.
     fn bars(&self) -> Bars {
@@ -75,16 +85,34 @@ pub trait Page {
     }
 
     /// Esc, or 4, was pressed: go back one step. Return false to stay, for
-    /// example after leaving a mode. The default closes the page; on the
-    /// first page the SDK asks for a 0.7 s hold before the app closes.
+    /// example after leaving a mode. The default closes the page. The
+    /// first page stays: Esc held 3 s is how the shell closes an app.
     fn back(&mut self, cx: &mut Cx) -> bool {
         let _ = cx;
         true
     }
 
-    /// On the first page, an Esc let go before the hold ends opens the app
-    /// menu. The hold still closes the app, with the same toast. For a page
-    /// with no other way to the menu, as the terminal while typing.
+    /// Esc has a step to take here that keeps the page: a folder to go
+    /// up, a view to leave, a search to clear. The top bar then leads with
+    /// a back arrow that a click or a tap presses as Esc, so a finger or
+    /// a two-button mouse can go back. A page over the first one always
+    /// shows it. Say what [`back`](Page::back) would do: true where it
+    /// would return false.
+    fn can_back(&self) -> bool {
+        false
+    }
+
+    /// Esc on the page over this one has somewhere to go: the bar there
+    /// leads with the back arrow. False from a page that is never seen
+    /// and sends Esc nowhere, as [`Steps`](crate::Steps) under its first
+    /// step.
+    fn back_over(&self) -> bool {
+        true
+    }
+
+    /// On the first page, an Esc tapped, let go before the shell's strip
+    /// shows, opens the app menu. Held, it is the shell's. For a page with
+    /// no other way to the menu, as the terminal while typing.
     fn esc_menu(&self) -> bool {
         false
     }
@@ -106,7 +134,19 @@ pub trait Page {
         let _ = cx;
     }
 
-    /// The page is on top again after the page above it closed.
+    /// The page is on top again: the page above it closed. Help, the
+    /// menu, a dialog or the busy card closing is not this: those end
+    /// without a call. The default calls [`resume`](Page::resume), so a
+    /// page written before SDK v1 still hears it.
+    fn uncovered(&mut self, cx: &mut Cx) {
+        #[allow(deprecated)]
+        self.resume(cx);
+    }
+
+    /// The old name of [`uncovered`](Page::uncovered). The SDK calls it
+    /// only through `uncovered`'s default, so a page that overrides
+    /// `uncovered` never hears it. Kept until SDK v2.
+    #[deprecated(note = "override `uncovered` instead")]
     fn resume(&mut self, cx: &mut Cx) {
         let _ = cx;
     }
@@ -139,6 +179,21 @@ pub trait Page {
     /// it, the one on top first, in front or not.
     fn low_memory(&mut self, level: u8, cx: &mut Cx) {
         let _ = (level, cx);
+    }
+
+    /// The device locked (true) or unlocked. Every page on the stack hears
+    /// it, in front or behind: an app that shows something past the panel,
+    /// as the Desktop's TV, hides it here. Needs a shell on link version 3.
+    fn locked(&mut self, locked: bool, cx: &mut Cx) {
+        let _ = (locked, cx);
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// The shell refused [`Cx::unlock_device`]: a wrong password, or too
+    /// many tries. `wait_ms` is how long before another try counts.
+    fn unlock_refused(&mut self, wait_ms: u64, cx: &mut Cx) {
+        let _ = (wait_ms, cx);
     }
 
     /// The answer to [`Cx::pick`]: the paths picked, or None when the user
@@ -220,6 +275,20 @@ pub trait Page {
         let _ = (front, cx);
     }
 
+    /// A pointer pressed, let go or scrolled over the page. Return true
+    /// to take it. Otherwise the SDK acts as the keys would: a press on a
+    /// list's row selects it and the release opens it (Enter), a chip
+    /// runs as its key, a command runs, and the wheel moves as Up and
+    /// Down. Mark what the page draws itself with
+    /// [`Ui::hit`](crate::Ui::hit). A press the page holds ends in a
+    /// release or in [`PointerKind::Cancel`](crate::PointerKind::Cancel):
+    /// the mouse went, the app was paused, or the menu, Help or a dialog
+    /// came over the page. Stop a drag's timer on either.
+    fn pointer(&mut self, e: &crate::hit::Pointer, cx: &mut Cx) -> bool {
+        let _ = (e, cx);
+        false
+    }
+
     /// The least time between two frames, in ms. A page that changes faster
     /// than the panel can show (a terminal under a flood of output) sets it
     /// near the panel's refresh, and the SDK draws the latest state at most
@@ -229,7 +298,8 @@ pub trait Page {
     }
 }
 
-/// What [`Cx::post_with`] adds to a notice.
+/// What [`Cx::post_with`] adds to a notice. Build it with
+/// `..Post::default()`: SDK v1 may add fields.
 #[derive(Clone, Debug, Default)]
 pub struct Post {
     /// `(id, label)`: lowercase ids, short labels. At most three show.
@@ -238,6 +308,25 @@ pub struct Post {
     pub default: Option<&'static str>,
     /// A file Enter opens in its app.
     pub file: Option<PathBuf>,
+    /// A number on the app's tile, such as how many updates wait. 0 shows
+    /// none.
+    pub count: u32,
+    /// How the notice reads: Info unless it says otherwise.
+    pub tone: Tone,
+    /// Another app Enter opens, by its desktop file stem or its program.
+    /// None opens this one.
+    pub open: Option<String>,
+}
+
+/// The SDK's tone as the notice file says it.
+pub(crate) fn notice_tone(t: Tone) -> notify::Tone {
+    match t {
+        Tone::Info => notify::Tone::Info,
+        Tone::Ok => notify::Tone::Ok,
+        Tone::Warning => notify::Tone::Warning,
+        Tone::Critical => notify::Tone::Critical,
+        _ => notify::Tone::Info,
+    }
 }
 
 /// A question from [`Cx::pick`], to match its answer.
@@ -246,6 +335,7 @@ pub struct Pick(pub(crate) u64);
 
 /// An app that opens a file, from [`Cx::handlers`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Handler {
     /// Its desktop file stem, for [`Cx::open_with`].
     pub id: String,
@@ -270,6 +360,7 @@ pub struct Job(pub(crate) u64);
 
 /// What a job did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobEvent {
     /// One line of its output, without the newline.
     Line(String),
@@ -300,6 +391,7 @@ pub(crate) enum Request {
     Watch {
         id: u64,
         fd: RawFd,
+        priority: bool,
     },
     Unwatch(u64),
     HoldReads(u64, bool),
@@ -312,6 +404,10 @@ pub(crate) enum Request {
     Links,
     Notify(String),
     KeepAwake(bool),
+    InUse(bool),
+    TakesMouse(bool),
+    LockDevice,
+    UnlockDevice(Vec<u8>),
     Open(String),
     /// Step back to the app that opened this one, running on behind.
     Leave,
@@ -350,8 +446,10 @@ impl Settings {
         }
     }
 
-    /// The whole file, for the typed readers of shared keys such as
-    /// [`Config::clock_24h`].
+    /// The whole file, for the typed readers of the OS's own keys, as our
+    /// own apps use them. Outside SDK v1's promise: it may change in any
+    /// release. Read your keys with the getters below.
+    #[doc(hidden)]
     pub fn config(&self) -> &Config {
         &self.config
     }
@@ -407,10 +505,10 @@ pub(crate) struct Shared {
     /// back. See [`Cx::hold_screen`].
     pub held: bool,
     /// The page that just closed called [`Cx::done`]: its parent hears it
-    /// in [`Page::resume`], as [`Steps`](crate::Steps) does.
+    /// in [`Page::uncovered`], as [`Steps`](crate::Steps) does.
     pub done: bool,
-    /// False for an app the user can't close (first-boot setup): no hold
-    /// to exit, no Close app, and its last page stays. SIGTERM and
+    /// False for an app the user can't close (first-boot setup): no close
+    /// strip asked of the shell, no Close app, and its last page stays. SIGTERM and
     /// [`Cx::quit`] still end it.
     pub closable: bool,
     /// A dialog is open, waiting for its answer.
@@ -421,6 +519,10 @@ pub(crate) struct Shared {
     pub clip: crate::clipboard::Clip,
     /// Whose recent list: the home folder, or a test's own.
     pub home: PathBuf,
+    /// The loop's time at this call, and whether its minutes are the test
+    /// driver's own: for [`Cx::to_next_minute`].
+    pub now: u64,
+    pub own_minutes: bool,
 }
 
 impl Shared {
@@ -437,11 +539,13 @@ impl Shared {
             done: false,
             closable: true,
             asking: false,
-            notices: crate::notify::user_dir(),
+            notices: notify::user_dir(),
             clip: crate::clipboard::Clip::default(),
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp")),
+            now: 0,
+            own_minutes: false,
         }
     }
 
@@ -451,18 +555,21 @@ impl Shared {
     }
 }
 
-/// The app's id: `$GH0ST_APP_ID` if set (the shell will set it once the
-/// shell link lands), else the program's file name.
+/// The app's id: `$GH0ST_APP_ID` if set, else the program's file name. The
+/// shell doesn't set it: the id names `data_dir`, so a new one would move
+/// every app's files.
 fn app_id() -> String {
-    std::env::var("GH0ST_APP_ID").ok().unwrap_or_else(|| {
-        std::env::args()
-            .next()
-            .and_then(|a| {
-                std::path::Path::new(&a)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "app".into())
+    std::env::var("GH0ST_APP_ID")
+        .ok()
+        .unwrap_or_else(|| program().unwrap_or_else(|| "app".into()))
+}
+
+/// The program's file name, as a desktop file's `Exec` names it.
+fn program() -> Option<String> {
+    std::env::args().next().and_then(|a| {
+        std::path::Path::new(&a)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
     })
 }
 
@@ -537,6 +644,17 @@ impl Cx<'_> {
                 .any(|r| matches!(r, Request::Ask(..)))
     }
 
+    /// Milliseconds until the clock's next minute: the wall clock's on a
+    /// device, the test driver's own in tests. For a page that shows the
+    /// time: [`after`](Cx::after) this, and again from its timer.
+    pub fn to_next_minute(&self) -> u64 {
+        if self.s.own_minutes {
+            return 60_000 - self.s.now % 60_000;
+        }
+        let (_, at) = gh0st_core::rt::clock_text(true);
+        at.saturating_sub(gh0st_core::rt::now_ms()).max(1)
+    }
+
     /// Fires [`Page::timer`] once, `ms` from now.
     pub fn after(&mut self, ms: u64) -> Timer {
         let id = self.s.id();
@@ -594,7 +712,25 @@ impl Cx<'_> {
     /// [`unwatch`](Cx::unwatch). Make it non-blocking.
     pub fn watch(&mut self, fd: RawFd) -> Watch {
         let id = self.s.id();
-        self.s.requests.push(Request::Watch { id, fd });
+        self.s.requests.push(Request::Watch {
+            id,
+            fd,
+            priority: false,
+        });
+        Watch(id)
+    }
+
+    /// Like [`watch`](Cx::watch), but [`Page::ready`] runs on priority
+    /// data only (POLLPRI). Watch an open `/proc/self/mountinfo` this way
+    /// to hear mounts come and go: it always reads as readable, so
+    /// `watch` would wake the page on every turn.
+    pub fn watch_priority(&mut self, fd: RawFd) -> Watch {
+        let id = self.s.id();
+        self.s.requests.push(Request::Watch {
+            id,
+            fd,
+            priority: true,
+        });
         Watch(id)
     }
 
@@ -726,33 +862,22 @@ impl Cx<'_> {
 
     /// Posts a notice that stays until the user clears it or this app
     /// replaces it: a toast now, a row in the shell's notifications, a
-    /// count on this app's tile. Posting `tag` again replaces it. See
-    /// [`notify`](crate::notify).
+    /// count on this app's tile. Posting `tag` again replaces it.
     pub fn post(&mut self, tag: &str, title: &str, body: &str) {
-        let n = crate::notify::Notice {
-            app: self.s.app_id.clone(),
-            tag: tag.into(),
-            title: title.into(),
-            body: body.into(),
-            time: crate::notify::now_secs(),
-            ..Default::default()
-        };
-        if let Err(e) = crate::notify::post(&self.s.notices, &n) {
-            eprintln!("gh0st app: notice {tag}: {e}");
-        }
+        self.post_with(tag, title, body, Post::default());
     }
 
-    /// As [`post`](Cx::post), with actions the notifications panel shows
-    /// as chips (at most three, each `(id, label)`), the one Enter runs, and
-    /// a file Enter opens in its app. Actions come to
-    /// [`Page::notice_action`].
+    /// As [`post`](Cx::post), with what [`Post`] adds: chips the
+    /// notifications panel shows (at most three, each `(id, label)`), the
+    /// one Enter runs, a file or another app Enter opens, a count for the
+    /// tile and a tone. Actions come to [`Page::notice_action`].
     pub fn post_with(&mut self, tag: &str, title: &str, body: &str, extra: Post) {
-        let n = crate::notify::Notice {
+        let n = notify::Notice {
             app: self.s.app_id.clone(),
             tag: tag.into(),
             title: title.into(),
             body: body.into(),
-            time: crate::notify::now_secs(),
+            time: notify::now_secs(),
             actions: extra
                 .actions
                 .into_iter()
@@ -760,9 +885,12 @@ impl Cx<'_> {
                 .collect(),
             default: extra.default.unwrap_or_default().to_string(),
             file: extra.file,
+            count: extra.count,
+            tone: notice_tone(extra.tone),
+            open: extra.open.unwrap_or_default(),
             ..Default::default()
         };
-        if let Err(e) = crate::notify::post(&self.s.notices, &n) {
+        if let Err(e) = notify::post(&self.s.notices, &n) {
             eprintln!("gh0st app: notice {tag}: {e}");
         }
     }
@@ -800,7 +928,7 @@ impl Cx<'_> {
             return;
         }
         let mime = gh0st_core::mime::of_path(path).unwrap_or("application/octet-stream");
-        let exec = format!("gh0st-{} %u", self.s.app_id);
+        let exec = format!("{} %u", program().unwrap_or_else(|| self.s.app_id.clone()));
         let _ = gh0st_core::recent::add(&self.s.home, path, mime, &self.s.app_id, &exec);
     }
 
@@ -815,7 +943,7 @@ impl Cx<'_> {
 
     /// Takes back notice `tag`, posted by [`post`](Cx::post).
     pub fn unpost(&mut self, tag: &str) {
-        let _ = crate::notify::remove(&self.s.notices, &self.s.app_id, tag);
+        let _ = notify::remove(&self.s.notices, &self.s.app_id, tag);
     }
 
     /// Asks the shell for a system sound, for an event the SDK can't see:
@@ -834,6 +962,46 @@ impl Cx<'_> {
     /// clock the user watches without typing. False lets it go dark again.
     pub fn keep_awake(&mut self, on: bool) {
         self.s.requests.push(Request::KeepAwake(on));
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// The user is at this app away from the panel, as on the Desktop's
+    /// TV: the device doesn't lock while this holds, in front or behind.
+    /// The panel may still go dark. The shell honours it for our own apps
+    /// only; false lets the lock count start again.
+    pub fn in_use(&mut self, on: bool) {
+        self.s.requests.push(Request::InUse(on));
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// This app's own session reads every mouse, as the Desktop's sway
+    /// does on the TV: the shell reads none and draws no cursor while it
+    /// holds. Our own apps only; false gives the mouse back.
+    pub fn takes_mouse(&mut self, on: bool) {
+        self.s.requests.push(Request::TakesMouse(on));
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// Locks the device, as a long Tab does: the lock screen asks for the
+    /// password, and every linked app hears `lock`. The shell honours it
+    /// for our own apps only, as the Desktop's power menu on the TV.
+    pub fn lock_device(&mut self) {
+        self.s.requests.push(Request::LockDevice);
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// Unlocks the device with `password`, typed somewhere past the panel
+    /// (the Desktop's lock screen on the TV). The shell checks it as its
+    /// own lock screen does, tries and waits included: right, every app
+    /// hears `locked(false)`; wrong, this one hears
+    /// [`Page::unlock_refused`]. Our own apps only. The password is wiped
+    /// once sent.
+    pub fn unlock_device(&mut self, password: Vec<u8>) {
+        self.s.requests.push(Request::UnlockDevice(password));
     }
 
     /// False while the shell has another app, or itself, in front.

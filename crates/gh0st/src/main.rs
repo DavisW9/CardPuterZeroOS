@@ -4,12 +4,12 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-mod askpass;
 mod audio;
 mod auth;
+mod boot;
+mod drive;
 mod helper;
 mod open;
-mod root;
 mod store;
 mod update;
 
@@ -43,13 +43,11 @@ fn main() {
         "--version" | "version" => println!("gh0st {}", env!("CARGO_PKG_VERSION")),
         "shell" | "gh0st-shell" => std::process::exit(gh0st_shell::run::main(&text(args))),
         "helper" | "gh0st-helper" => std::process::exit(helper::main(&text(args))),
-        "gh0st-askpass" => std::process::exit(askpass::main(&text(args))),
-        "gh0st-root-check" => std::process::exit(root::check_main()),
-        "root-app" => std::process::exit(root::trampoline_main(&text(args))),
         "update" => std::process::exit(update::main(&text(args))),
         "keyring" => std::process::exit(gh0st_keyringd::run::main(&text(args))),
         "session" => std::process::exit(gh0st_session::run::main(&text(args))),
         "audio" => std::process::exit(audio::main(&text(args))),
+        "boot" => std::process::exit(boot::main(&text(args))),
         "store" => std::process::exit(store::main(&text(args))),
         // Paths: any bytes.
         "open" | "xdg-open" => std::process::exit(open::main(&args.collect::<Vec<_>>())),
@@ -58,7 +56,7 @@ fn main() {
         "wallpaper" => std::process::exit(open::wallpaper(&args.collect::<Vec<_>>())),
         _ => {
             eprintln!(
-                "usage: gh0st <shell|helper|update|store|keyring|session|open|screenshot|pick-color|wallpaper|audio|version>"
+                "usage: gh0st <shell|helper|update|store|keyring|session|open|screenshot|pick-color|wallpaper|audio|boot|version>"
             );
             std::process::exit(2);
         }

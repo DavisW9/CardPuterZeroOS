@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The Store for the CardputerZero: CardputerZero apps from a signed catalog, a gh0st app"
+description = "The Store for the CardputerZero: CardputerZero apps from M5Stack's catalog, a gh0st app"
 
 [[bin]]
 name = "gh0st-store"
@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 gh0st-app.workspace = true
+gh0st-ui.workspace = true
 gh0st-core.workspace = true
 
 [dev-dependencies]

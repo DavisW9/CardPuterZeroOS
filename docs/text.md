@@ -68,6 +68,28 @@ cargo run --release -p gh0st-text --example bench -- FILE   # timings
   new file asks for a name on its first save.
 - Files the shell hands over open the same way.
 
+## Scrolling and a pointer
+
+The mark on the right edge is where the screen is in the file, by bytes:
+the line count is a guess until the index is done.
+
+A bigger screen shows more rows and columns at the same text size.
+
+A mouse press in the text puts the cursor on the character drawn there:
+on the line numbers, at the line's start; past a line's end, at its end;
+under the last line, at the file's end. A drag selects, as on a desktop,
+from the press to the pointer. Held past the top or the foot, it scrolls
+a row every 40 ms and selects on, and stops when the mouse comes back or
+lets go. A press leaves find.
+
+A finger scrolls instead: a drag moves the text a row for each row the
+finger passes, and a tap puts the cursor where it lands. Fine selection
+by finger is left to the keys.
+
+The wheel scrolls three rows a notch, mouse or finger, and the cursor
+moves with the text, so it keeps its row on screen. In hex, a press picks
+the byte, and a drag selects nothing.
+
 ## Wrap
 
 Wrap long lines, in the menu, breaks a line into rows the screen's width;

@@ -4,30 +4,41 @@
 
 use crate::field::TextField;
 use crate::form::Form;
+use crate::hit::{HitMap, Scroller, Target};
 use crate::list::{List, Row, Scroll, Trail};
 use gh0st_ui::font::Font;
 use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::text::wrap;
 use gh0st_ui::theme::Tone;
-use gh0st_ui::widgets::{self, Trailing};
+use gh0st_ui::widgets::{self, Trailing, Visual};
 use gh0st_ui::{Canvas, Color, Rect, Theme};
 
 pub struct Ui<'a> {
     c: &'a mut Canvas,
     t: &'a Theme,
+    hits: &'a mut HitMap,
     area: Rect,
     y: i32,
 }
 
 impl<'a> Ui<'a> {
-    pub(crate) fn new(c: &'a mut Canvas, t: &'a Theme, area: Rect) -> Ui<'a> {
+    pub(crate) fn new(c: &'a mut Canvas, t: &'a Theme, hits: &'a mut HitMap, area: Rect) -> Ui<'a> {
         c.set_clip(area);
         c.fill(area, t.c.bg);
         Ui {
             c,
             t,
+            hits,
             area,
             y: area.y + t.m.margin_v,
         }
+    }
+
+    /// Marks `r` (screen pixels, clipped to the page) as `target` for a
+    /// pointer, for what the page draws itself: a press there comes to
+    /// [`Page::pointer`](crate::Page::pointer), or runs the command.
+    pub fn hit(&mut self, r: Rect, target: Target) {
+        self.hits.add(r.intersect(&self.area), target);
     }
 
     /// The page's whole area: the screen minus the bars it asked for.
@@ -68,13 +79,13 @@ impl<'a> Ui<'a> {
     /// A page heading.
     pub fn heading(&mut self, s: &str) {
         let t = self.t;
-        self.line(t.f.title, 26, s, t.c.fg);
+        self.line(t.f.title, t.m.head_h, s, t.c.fg);
     }
 
     /// Body text, wrapped to the width.
     pub fn text(&mut self, s: &str) {
         let t = self.t;
-        self.wrapped(t.f.body, 21, s, t.c.fg);
+        self.wrapped(t.f.body, t.m.text_h, s, t.c.fg);
     }
 
     /// Body text wrapped to at most `max` lines, so what follows stays on
@@ -88,14 +99,26 @@ impl<'a> Ui<'a> {
             lines.push(rest);
         }
         for l in lines {
-            self.line(t.f.body, 21, &l, t.c.fg);
+            self.line(t.f.body, t.m.text_h, &l, t.c.fg);
         }
+    }
+
+    /// Text in face `f` and `color`, its lines `h` apart, wrapped to the
+    /// width: for a page with a voice of its own, as setup's training.
+    pub fn styled(&mut self, s: &str, f: Font, h: i32, color: Color) {
+        self.wrapped(f, h, s, color);
+    }
+
+    /// The text column: where text starts, and how wide it wraps. For what
+    /// a page draws by hand in line with its text.
+    pub fn column(&self) -> (i32, i32) {
+        self.inner()
     }
 
     /// Secondary text, smaller and softer, wrapped.
     pub fn note(&mut self, s: &str) {
         let t = self.t;
-        self.wrapped(t.f.small, 18, s, t.c.muted);
+        self.wrapped(t.f.small, t.m.note_h, s, t.c.muted);
     }
 
     fn wrapped(&mut self, f: Font, h: i32, s: &str, color: Color) {
@@ -124,6 +147,141 @@ impl<'a> Ui<'a> {
             value,
         );
         self.y += self.t.m.line_h;
+    }
+
+    /// `h` rows of the page, the whole width, for drawing by hand. What is
+    /// drawn next stacks under them.
+    pub fn take(&mut self, h: i32) -> Rect {
+        let r = Rect::new(self.area.x, self.y, self.area.w, h.max(0));
+        self.y += r.h;
+        r
+    }
+
+    /// Draws `f` into `r` as a page of its own: its calls stack inside `r`
+    /// from the top, a list in it fills it, and its spots are marked as
+    /// usual. Clipped to this page.
+    pub fn region<R>(&mut self, r: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let r = r.intersect(&self.area);
+        self.c.set_clip(r);
+        let out = {
+            let mut sub = Ui {
+                c: &mut *self.c,
+                t: self.t,
+                hits: &mut *self.hits,
+                area: r,
+                y: r.y + self.t.m.margin_v,
+            };
+            f(&mut sub)
+        };
+        self.c.set_clip(self.area);
+        out
+    }
+
+    /// The rest of the page side by side, each part a [`region`](Ui::region)
+    /// as wide as its [`Size`]. `f` hears each part and its index.
+    pub fn columns(&mut self, sizes: &[Size], mut f: impl FnMut(&mut Ui, usize)) {
+        let rest = self.rest();
+        let fixed: i32 = sizes
+            .iter()
+            .map(|s| if let Size::Px(px) = s { *px } else { 0 })
+            .sum();
+        let shares: i32 = sizes
+            .iter()
+            .map(|s| if let Size::Share(n) = s { *n as i32 } else { 0 })
+            .sum();
+        let spare = (rest.w - fixed).max(0);
+        let mut x = rest.x;
+        let (mut given, mut used) = (0, 0);
+        for (i, size) in sizes.iter().enumerate() {
+            let w = match *size {
+                Size::Px(px) => px,
+                // The last share takes what rounding left of the spare.
+                Size::Share(n) if shares > 0 => {
+                    given += n as i32;
+                    let w = if given == shares {
+                        spare - used
+                    } else {
+                        spare * n as i32 / shares
+                    };
+                    used += w;
+                    w
+                }
+                Size::Share(_) => 0,
+            };
+            self.region(Rect::new(x, rest.y, w, rest.h), |ui| f(ui, i));
+            x += w;
+        }
+        self.y = rest.bottom();
+    }
+
+    /// Keys and what they do, centred on a line: `Enter open`, `Esc back`.
+    /// A pointer press on one runs its command, or presses the key.
+    pub fn keys(&mut self, keys: &[KeyHint]) {
+        let t = self.t;
+        let hints = hints(keys);
+        let w = widgets::key_row_w(t, &hints);
+        let x = self.area.x + (self.area.w - w) / 2;
+        let y = self.y;
+        widgets::key_row(self.c, t, x, y, &hints);
+        self.key_hits(x, y, keys, &hints);
+        self.y += t.m.pill_h + t.m.margin_v;
+    }
+
+    /// Marks each key of a key row drawn from `x`: its command, or the
+    /// key its pill names. Pills for two keys, `f x`, are marked apart,
+    /// and only when each names a key.
+    fn key_hits(&mut self, mut x: i32, y: i32, keys: &[KeyHint], hints: &[widgets::Hint]) {
+        let t = self.t;
+        for (k, h) in keys.iter().zip(hints) {
+            let kw = widgets::key_row_w(t, std::slice::from_ref(h));
+            let whole = Rect::new(x, y, kw, t.m.pill_h);
+            match k.command {
+                Some(id) => self.hit(whole, Target::Command(id)),
+                None => mark_key(self.hits, t, whole, self.area, k.key),
+            }
+            x += kw + widgets::KEY_ROW_GAP;
+        }
+    }
+
+    /// Key pills from `x` on the line at `y`, as a control prints the keys
+    /// that move it: `z c`. A pointer press on one presses its key, when
+    /// each names one. Returns where they end.
+    pub fn pills(&mut self, x: i32, y: i32, keys: &str) -> i32 {
+        let end = widgets::pills(self.c, self.t, x, y, keys, widgets::Pill::Normal);
+        let r = Rect::new(x, y, end - x, self.t.m.pill_h);
+        mark_key(self.hits, self.t, r, self.area, keys);
+        end
+    }
+
+    /// A [`Slider`](crate::Slider) across `r`, in `ink`: `theme().c.fg` on
+    /// a page, `ON_PICTURE` over a picture. A pointer press on it comes to
+    /// [`Page::pointer`](crate::Page::pointer) as `Target::Raw(id)`, and
+    /// [`Slider::point`](crate::Slider::point) sets it there.
+    pub fn slider(&mut self, r: Rect, s: &crate::Slider, ink: Color, id: u32) {
+        widgets::slider(self.c, self.t, r, s.at(), s.stops(), s.ticked(), ink);
+        // The knob's last stop is at the right edge: one more pixel takes it.
+        self.hit(Rect::new(r.x, r.y, r.w + 1, r.h), Target::Raw(id));
+    }
+
+    /// A header: the title in bold, with a picture and a meta line beside
+    /// it, a tag or keys on its right, and tags under it, as [`Header`]
+    /// gives. A pointer press on a key runs its command, or presses it.
+    pub fn header(&mut self, h: &Header) {
+        let t = self.t;
+        let (x, w) = self.inner();
+        let hints = hints(h.keys);
+        let spec = widgets::Header {
+            picture: h.picture.as_ref(),
+            title: h.title,
+            meta: h.meta,
+            tag: h.tag,
+            keys: &hints,
+            tags: h.tags,
+        };
+        let r = Rect::new(x, self.y, w, widgets::header_h(t, &spec));
+        let keys_x = widgets::header(self.c, t, r, &spec);
+        self.key_hits(keys_x, r.y, h.keys, &hints);
+        self.y = r.bottom();
     }
 
     /// Empty space, in pixels.
@@ -159,7 +317,8 @@ impl<'a> Ui<'a> {
     }
 
     /// A message that fills the rest: an icon in a tone (none: muted), a line,
-    /// a note, and the keys that act on it: `&[("Enter", "scan")]`.
+    /// a note, and the keys that act on it: `&[("Enter", "scan")]`. A
+    /// pointer press on a key presses it.
     pub fn notice(
         &mut self,
         icon_name: &str,
@@ -169,18 +328,21 @@ impl<'a> Ui<'a> {
         keys: &[(&str, &str)],
     ) {
         let r = self.rest();
-        let keys: Vec<widgets::Hint> = keys
+        let keys: Vec<KeyHint> = keys
             .iter()
-            .map(|&(key, label)| widgets::Hint { key, label })
+            .map(|&(key, label)| KeyHint::new(key, label))
             .collect();
+        let hints = hints(&keys);
         let m = widgets::Message {
             icon: icon_name,
             tone,
             text,
             note,
-            keys: &keys,
+            keys: &hints,
         };
-        widgets::message(self.c, self.t, r, &m);
+        if let Some((x, y)) = widgets::message(self.c, self.t, r, &m) {
+            self.key_hits(x, y, &keys, &hints);
+        }
         self.y = r.bottom();
     }
 
@@ -188,9 +350,9 @@ impl<'a> Ui<'a> {
     /// isn't known: a segment at `phase` (0 to 255), moved only while shown.
     pub fn progress(&mut self, label: &str, value: Option<u8>, phase: u8) {
         let (x, w) = self.inner();
-        let r = Rect::new(x, self.y, w, 23);
+        let r = Rect::new(x, self.y, w, self.t.m.progress_h);
         widgets::progress(self.c, self.t, r, label, value, phase);
-        self.y = r.bottom() + 6;
+        self.y = r.bottom() + self.t.m.block_gap;
     }
 
     /// Rows with `list`'s selection, scrolled to keep it in view. A long list
@@ -204,7 +366,20 @@ impl<'a> Ui<'a> {
         let alone = self.y == self.area.y + t.m.margin_v;
         let rest = if alone { self.area } else { self.rest() };
         let visible = (rest.h / row_h).max(1) as usize;
+        let id = self.hits.next_list();
+        if let Some(f) = self.hits.take_scroll(false, id) {
+            list.scroll_to(f);
+        }
         let first = list.layout(rows.len(), visible);
+        self.hits.add_scroller(Scroller {
+            grid: false,
+            id,
+            first,
+            rows: visible,
+            len: rows.len(),
+            cols: 1,
+            pitch: row_h,
+        });
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = if alone {
@@ -215,6 +390,14 @@ impl<'a> Ui<'a> {
         for (i, row) in rows.iter().enumerate().skip(first).take(visible) {
             let r = Rect::new(x, top + (i - first) as i32 * row_h, w, row_h);
             let selected = i == list.selected();
+            self.hit(
+                r,
+                Target::Row {
+                    list: id,
+                    i,
+                    at: list.selected(),
+                },
+            );
             let (icon, tint) = if row.marked {
                 if !selected {
                     widgets::marked_row(self.c, t, r);
@@ -222,6 +405,8 @@ impl<'a> Ui<'a> {
                 ("check", t.c.accent)
             } else if row.dim {
                 (row.icon, t.c.muted)
+            } else if row.danger {
+                (row.icon, t.c.critical)
             } else {
                 (row.icon, t.c.icon_tint(row.icon))
             };
@@ -230,6 +415,7 @@ impl<'a> Ui<'a> {
                 continue;
             }
             let trailing = match row.trail {
+                _ if row.armed => Trailing::Armed,
                 Trail::None | Trail::Check(false) => Trailing::None,
                 Trail::Link(None) => Trailing::Chevron,
                 Trail::Link(Some(v)) => Trailing::ValueChevron(v),
@@ -242,7 +428,7 @@ impl<'a> Ui<'a> {
                 Trail::Signal(level, secure) => Trailing::Signal { level, secure },
             };
             let w_row = widgets::Row {
-                icon: (!icon.is_empty()).then_some(icon),
+                icon: (!icon.is_empty() || row.blank).then_some(icon),
                 tint,
                 label: row.label,
                 trailing,
@@ -290,12 +476,33 @@ impl<'a> Ui<'a> {
         };
         let row_h = t.m.app_row_h;
         let visible = (rest.h / row_h).max(1) as usize;
+        let id = self.hits.next_list();
+        if let Some(f) = self.hits.take_scroll(false, id) {
+            list.scroll_to(f);
+        }
         let first = list.layout(items.len(), visible);
+        self.hits.add_scroller(Scroller {
+            grid: false,
+            id,
+            first,
+            rows: visible,
+            len: items.len(),
+            cols: 1,
+            pitch: row_h,
+        });
         let x = rest.x + t.m.margin;
         let w = rest.w - 2 * t.m.margin - t.m.scrollbar_w;
         let top = rest.y + (rest.h - visible as i32 * row_h) / 2;
         for (i, item) in items.iter().enumerate().skip(first).take(visible) {
             let r = Rect::new(x, top + (i - first) as i32 * row_h, w, row_h);
+            self.hit(
+                r,
+                Target::Row {
+                    list: id,
+                    i,
+                    at: list.selected(),
+                },
+            );
             widgets::app_row(self.c, t, r, item, i == list.selected());
         }
         let track = Rect::new(x, top, w, visible as i32 * row_h);
@@ -322,7 +529,20 @@ impl<'a> Ui<'a> {
         let rows = t.m.rows.max(1) as usize;
         let tile_w = (area.w - (cols as i32 - 1) * t.m.gap) / cols as i32;
         let tile_h = (area.h - (rows as i32 - 1) * t.m.gap) / rows as i32;
+        let id = self.hits.next_grid();
+        if let Some(f) = self.hits.take_scroll(true, id) {
+            grid.scroll_to(f);
+        }
         let first = grid.layout(items.len(), cols, rows);
+        self.hits.add_scroller(Scroller {
+            grid: true,
+            id,
+            first: first / cols,
+            rows,
+            len: items.len().div_ceil(cols),
+            cols,
+            pitch: tile_h + t.m.gap,
+        });
         for (i, item) in items.iter().enumerate().skip(first).take(cols * rows) {
             let k = i - first;
             let r = Rect::new(
@@ -331,12 +551,75 @@ impl<'a> Ui<'a> {
                 tile_w,
                 tile_h,
             );
+            self.hit(
+                r,
+                Target::Cell {
+                    grid: id,
+                    i,
+                    at: grid.selected(),
+                },
+            );
             widgets::tile(self.c, t, r, item, i == grid.selected());
         }
         let total_rows = items.len().div_ceil(cols);
         let track = Rect::new(area.x, area.y, area.w + t.m.scrollbar_w, area.h);
         widgets::scrollbar(self.c, t, track, first / cols, rows, total_rows);
         self.y = rest.bottom();
+    }
+
+    /// A grid of pictures, as the camera's gallery and Media's folders:
+    /// as many [`Tiles`](crate::Tiles) as fit, `metrics.thumb_w` by
+    /// `thumb_h`, the selection ringed and a scrollbar when there are more.
+    /// `tile` says what each one on screen shows. A pointer press on one
+    /// selects it, as the arrows would, and the release opens it (Enter).
+    /// Fills the rest.
+    pub fn pictures<'p>(
+        &mut self,
+        tiles: &crate::Tiles,
+        mut tile: impl FnMut(usize) -> crate::media::Thumb<'p>,
+    ) {
+        let t = self.t;
+        let rest = if self.y == self.area.y + t.m.margin_v {
+            self.area
+        } else {
+            self.rest()
+        };
+        let inner = crate::tiles::inner(&t.m, rest);
+        let (cols, rows) = crate::tiles::fit(&t.m, inner);
+        let id = self.hits.next_grid();
+        if let Some(f) = self.hits.take_scroll(true, id) {
+            tiles.scroll_to(f);
+        }
+        tiles.fit(cols, rows);
+        self.hits.add_scroller(Scroller {
+            grid: true,
+            id,
+            first: tiles.window().0 / tiles.cols(),
+            rows: tiles.rows(),
+            len: tiles.len().div_ceil(tiles.cols()),
+            cols: tiles.cols(),
+            pitch: t.m.thumb_h + t.m.tile_gap,
+        });
+        let mut drawn = Rect::new(0, 0, 0, 0);
+        let size = (t.m.thumb_w, t.m.thumb_h);
+        for (i, r) in tiles.layout(inner, size, t.m.tile_gap) {
+            let at = tiles.at();
+            tile(i).draw(self.c, t, r, i == at);
+            self.hit(r, Target::Cell { grid: id, i, at });
+            drawn = drawn.union(&r);
+        }
+        let (first, n) = tiles.window();
+        widgets::scrollbar(self.c, t, drawn, first, n, tiles.len());
+        self.y = rest.bottom();
+    }
+
+    /// A picture on the whole screen with its marks, as [`Viewer`]
+    /// gives them. For a page whose bars leave it the whole screen.
+    ///
+    /// [`Viewer`]: crate::media::Viewer
+    pub fn viewer(&mut self, v: &crate::media::Viewer) {
+        v.draw(self);
+        self.y = self.area.bottom();
     }
 
     /// A QR code for a phone camera on the left, as large as the rest
@@ -378,42 +661,139 @@ impl<'a> Ui<'a> {
     }
 }
 
-/// Greedy word wrap. A word wider than the line is left to elide.
-pub(crate) fn wrap(f: Font, s: &str, w: i32) -> Vec<String> {
-    let mut lines = Vec::new();
-    for para in s.split('\n') {
-        let mut line = String::new();
-        for word in para.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if f.measure(&candidate) <= w || line.is_empty() {
-                line = candidate;
-            } else {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            }
-        }
-        lines.push(line);
+/// Marks a printed key at `r`, its pills from `r.x` and maybe a label
+/// after, within `clip`: the whole as the key it names, or each pill as
+/// its own key when all do. All or none: in `Fn h` the h alone is another
+/// key. A bar draws keys outside the page, so this takes the map, not a
+/// [`Ui`].
+pub(crate) fn mark_key(hits: &mut HitMap, t: &Theme, r: Rect, clip: Rect, key: &str) {
+    if let Some(code) = crate::command::printed(key) {
+        return hits.add(r.intersect(&clip), Target::Key(code));
     }
-    lines
+    let pills = key.split(' ').filter(|p| !p.is_empty());
+    if !pills.clone().all(|p| crate::command::printed(p).is_some()) {
+        return;
+    }
+    let mut px = r.x;
+    for p in pills {
+        let pw = widgets::pills_w(t, p);
+        if let Some(code) = crate::command::printed(p) {
+            let pill = Rect::new(px, r.y, pw, t.m.pill_h);
+            hits.add(pill.intersect(&r).intersect(&clip), Target::Key(code));
+        }
+        px += pw + widgets::PILL_GAP;
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// How wide a part of [`Ui::columns`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Size {
+    /// This many pixels.
+    Px(i32),
+    /// A share of what the fixed parts leave: two `Share(1)` halve it.
+    Share(u16),
+}
 
-    #[test]
-    fn wraps_on_spaces() {
-        let t = Theme::default();
-        let lines = wrap(t.f.body, "one two three four five six seven", 80);
-        assert!(lines.len() > 1);
-        assert!(
-            lines
-                .iter()
-                .all(|l| t.f.body.measure(l) <= 80 || !l.contains(' '))
-        );
-        assert_eq!(wrap(t.f.body, "a\nb", 300), ["a", "b"]);
+fn hints<'a>(keys: &[KeyHint<'a>]) -> Vec<widgets::Hint<'a>> {
+    keys.iter()
+        .map(|k| widgets::Hint {
+            key: k.key,
+            label: k.label,
+        })
+        .collect()
+}
+
+/// What [`Ui::header`] shows: a title, and what else is given.
+///
+/// ```
+/// use gh0st_app::prelude::*;
+///
+/// let keys = [KeyHint::new("Enter", "install")];
+/// let tags = [("Network", Tone::Info)];
+/// let h = Header::new("AcidZero")
+///     .meta("0.2.0 \u{b7} 58 kB")
+///     .tag("Update", Tone::Info)
+///     .keys(&keys)
+///     .tags(&tags);
+/// # let _ = h;
+/// ```
+pub struct Header<'a> {
+    title: &'a str,
+    picture: Option<Visual<'a>>,
+    meta: &'a str,
+    tag: Option<(&'a str, Tone)>,
+    keys: &'a [KeyHint<'a>],
+    tags: &'a [(&'a str, Tone)],
+}
+
+impl<'a> Header<'a> {
+    pub fn new(title: &'a str) -> Header<'a> {
+        Header {
+            title,
+            picture: None,
+            meta: "",
+            tag: None,
+            keys: &[],
+            tags: &[],
+        }
+    }
+
+    /// A badge on the left, an app's: the title and the meta line sit
+    /// beside it.
+    pub fn picture(mut self, v: Visual<'a>) -> Header<'a> {
+        self.picture = Some(v);
+        self
+    }
+
+    /// A line under the title in Caption: who made it, a version, a size.
+    pub fn meta(mut self, s: &'a str) -> Header<'a> {
+        self.meta = s;
+        self
+    }
+
+    /// A word in a tone on the title's right: "Installed".
+    pub fn tag(mut self, word: &'a str, tone: Tone) -> Header<'a> {
+        self.tag = Some((word, tone));
+        self
+    }
+
+    /// Keys on the title's right, and what they do.
+    pub fn keys(mut self, keys: &'a [KeyHint<'a>]) -> Header<'a> {
+        self.keys = keys;
+        self
+    }
+
+    /// Words in tones in a row under it, as many as fit: what an app may
+    /// do, the risks first.
+    pub fn tags(mut self, tags: &'a [(&'a str, Tone)]) -> Header<'a> {
+        self.tags = tags;
+        self
+    }
+}
+
+/// A key and what it does, for [`Ui::keys`].
+#[derive(Clone, Copy, Debug)]
+pub struct KeyHint<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub command: Option<u32>,
+}
+
+impl<'a> KeyHint<'a> {
+    pub fn new(key: &'a str, label: &'a str) -> KeyHint<'a> {
+        KeyHint {
+            key,
+            label,
+            command: None,
+        }
+    }
+
+    /// A pointer press on it runs command `id`.
+    pub fn runs(self, id: u32) -> KeyHint<'a> {
+        KeyHint {
+            command: Some(id),
+            ..self
+        }
     }
 }

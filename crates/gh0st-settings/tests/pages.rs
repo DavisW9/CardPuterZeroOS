@@ -19,6 +19,7 @@ fn pages() -> Vec<PageId> {
         PageId::Bluetooth,
         PageId::Display,
         PageId::Sound,
+        PageId::Usb,
         PageId::Appearance,
         PageId::Apps,
         PageId::DefaultApps,
@@ -37,6 +38,7 @@ fn pages() -> Vec<PageId> {
         PageId::Pictures,
         PageId::NetInfo,
         PageId::Choose(Choice::Palette),
+        PageId::AppFolder("none.desktop".into()),
     ]
 }
 

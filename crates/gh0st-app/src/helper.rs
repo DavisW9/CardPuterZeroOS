@@ -67,10 +67,13 @@ pub const PATH: &str = "/usr/libexec/gh0st-helper";
 
 /// What a finished helper run means for the user.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Outcome {
     Done,
-    /// Ask for the password, with this title.
-    Ask(&'static str),
+    /// Ask for the password: [`password_dialog`]. `wrong` after a refused one.
+    Ask {
+        wrong: bool,
+    },
     /// Too many wrong passwords: wait this many seconds.
     Locked(u64),
     Failed(String),
@@ -80,8 +83,8 @@ pub enum Outcome {
 pub fn outcome(code: Option<i32>, out: &str) -> Outcome {
     match code {
         Some(0) => Outcome::Done,
-        Some(10) => Outcome::Ask("Password"),
-        Some(11) => Outcome::Ask("Wrong password"),
+        Some(10) => Outcome::Ask { wrong: false },
+        Some(11) => Outcome::Ask { wrong: true },
         Some(12) => Outcome::Locked(
             out.lines()
                 .find_map(|l| l.trim().strip_prefix("gh0st-helper: locked "))
@@ -90,6 +93,18 @@ pub fn outcome(code: Option<i32>, out: &str) -> Outcome {
         ),
         _ => Outcome::Failed(failure(out)),
     }
+}
+
+/// The card that asks for the password a verb needs, the same in every
+/// app.
+pub fn password_dialog(wrong: bool) -> Dialog {
+    let d = Dialog::device_password();
+    if wrong { d.error("Wrong password") } else { d }
+}
+
+/// The words for too many wrong passwords.
+pub fn locked(secs: u64) -> String {
+    format!("Too many tries. Wait {secs} s")
 }
 
 /// The words for a failed run: the helper's last line, or why pkexec
@@ -172,13 +187,13 @@ impl Helper {
         let (_, call, out) = self.running.remove(i);
         let result = match outcome(code, &out) {
             Outcome::Done => Ok(out),
-            Outcome::Ask(title) if self.asking.is_none() => {
-                cx.ask(self.ask_id, Dialog::password(title).yes("ok"));
+            Outcome::Ask { wrong } if self.asking.is_none() => {
+                cx.ask(self.ask_id, password_dialog(wrong));
                 self.asking = Some(call);
                 return None;
             }
-            Outcome::Ask(_) => Err("A password is needed".into()),
-            Outcome::Locked(secs) => Err(format!("Too many tries. Wait {secs} s")),
+            Outcome::Ask { .. } => Err("A password is needed".into()),
+            Outcome::Locked(secs) => Err(locked(secs)),
             Outcome::Failed(why) => Err(why),
         };
         Some(Finished {
@@ -238,6 +253,7 @@ struct HeldRun {
 
 /// What a started or answered [`Held`] became.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum HeldEvent {
     /// Running: the page's end of the socket.
     Started(OwnedFd),
@@ -370,12 +386,12 @@ impl Held {
             }));
         }
         Some(HeldEvent::Ended(Err(match outcome(code, &r.out) {
-            Outcome::Ask(title) => {
-                cx.ask(self.ask_id, Dialog::password(title).yes("ok"));
+            Outcome::Ask { wrong } => {
+                cx.ask(self.ask_id, password_dialog(wrong));
                 self.asking = true;
                 return None;
             }
-            Outcome::Locked(secs) => format!("Too many tries. Wait {secs} s"),
+            Outcome::Locked(secs) => locked(secs),
             Outcome::Failed(why) => why,
             Outcome::Done => "It ended at once".into(),
         })))
@@ -436,8 +452,8 @@ mod tests {
     #[test]
     fn exit_codes_become_outcomes() {
         assert_eq!(outcome(Some(0), ""), Outcome::Done);
-        assert_eq!(outcome(Some(10), ""), Outcome::Ask("Password"));
-        assert_eq!(outcome(Some(11), ""), Outcome::Ask("Wrong password"));
+        assert_eq!(outcome(Some(10), ""), Outcome::Ask { wrong: false });
+        assert_eq!(outcome(Some(11), ""), Outcome::Ask { wrong: true });
         assert_eq!(
             outcome(Some(12), "gh0st-helper: locked 40\n"),
             Outcome::Locked(40)

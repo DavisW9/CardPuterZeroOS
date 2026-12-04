@@ -1,10 +1,10 @@
 //! Media mode: play, tracks, volume, and a phone camera's shutter (its
 //! volume-up key). Every key is a command, so Help lists them.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::widgets::{self, Hint};
 use gh0st_app::prelude::*;
+use gh0st_ui::Rect;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::widgets;
 
 use crate::app::Shared;
 use crate::hid::usage::consumer;
@@ -64,35 +64,29 @@ pub fn command(s: &mut Shared, id: u32, cx: &mut Cx) -> bool {
     true
 }
 
+/// Three large marks, back, play and forward, each pressed with a pointer
+/// as its command, then what play does and the keys.
 pub fn draw(ui: &mut Ui) {
     let a = ui.area();
     let t = *ui.theme();
-    let c = ui.canvas();
-    // Three large marks: back, play, forward.
     let size = IconSize::Large as i32;
     let step = a.w / 4;
-    let y = a.y + t.m.margin_v + t.m.gap;
-    for (i, name) in ["rewind", "play", "skip-forward"].iter().enumerate() {
+    ui.space(t.m.gap);
+    let marks = ui.take(size);
+    let names = [("rewind", PREV), ("play", PLAY), ("skip-forward", NEXT)];
+    for (i, (name, id)) in names.into_iter().enumerate() {
         let x = a.x + step * (i as i32 + 1) - size / 2;
         let ink = if i == 1 { t.c.accent } else { t.c.soft() };
-        icon::draw(c, name, IconSize::Large, x, y, ink);
+        icon::draw(ui.canvas(), name, IconSize::Large, x, marks.y, ink);
+        ui.hit(Rect::new(x, marks.y, size, size), Target::Command(id));
     }
-    let r = Rect::new(a.x, y + size + t.m.gap, a.w, t.m.line_h);
-    widgets::text_centre(c, t.f.body, r, words::PLAY, t.c.fg);
-    let hints = [
-        Hint {
-            key: "Enter",
-            label: "play",
-        },
-        Hint {
-            key: "f x",
-            label: "volume",
-        },
-        Hint {
-            key: "s",
-            label: "shutter",
-        },
-    ];
-    let w = widgets::key_row_w(&t, &hints);
-    widgets::key_row(c, &t, a.x + (a.w - w) / 2, r.bottom() + t.m.pad, &hints);
+    ui.space(t.m.gap);
+    let r = ui.take(t.m.line_h);
+    widgets::text_centre(ui.canvas(), t.f.body, r, words::PLAY, t.c.fg);
+    ui.space(t.m.pad);
+    ui.keys(&[
+        KeyHint::new("Enter", "play"),
+        KeyHint::new("f x", "volume"),
+        KeyHint::new("s", "shutter"),
+    ]);
 }

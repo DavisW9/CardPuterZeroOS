@@ -45,6 +45,22 @@ chips over 4 to 8 still name what each key does. Its 4:3 picture leaves a
 picture goes below the bar's top. With no top bar, it draws its own REC
 mark over the picture.
 
+The shell and every SDK app take their metrics from the display
+(`Metrics::for_display`). A bigger screen shows more at the same sizes: a
+320x240 LCD gets a third row of home tiles, taller switcher cards and a
+lock screen centred in its rows. With no keys under it, the chips spread
+evenly and each names its key.
+
+The top bar leads with the app's icon on its first page: a click or a tap
+there goes home. On a page with a step to go back it leads with a back
+arrow instead, and a press on the arrow or the title is Esc. A finger has
+no Esc and no middle button, so this is its way back. The SDK shows it on
+every page over the first, on a first page that says so
+(`Page::can_back`: a folder inside Files, a page inside Settings), and
+while the menu, Help or a dialog is open, which Esc closes. A page with no
+top bar, a picture or a video, shows the same arrow as a chip on 4, since 4
+is Back wherever the page puts no chip of its own there.
+
 The template spends 30 px on each bar and leaves 110 for content. We keep the
 bars thin and match it where it counts: the same keys do the same things.
 
@@ -76,7 +92,7 @@ Phantom, is earned: finishing setup's training unlocks it (`theme::EARNED`).
 | `critical` | errors, loss of data | error |
 | `tints` | six colours for app badges and charts | |
 
-A **tone** is Info, Ok, Warning or Critical. Toasts, banners, tags and row
+A **tone** is Info, Ok, Warning or Critical. Toasts, strips, tags and row
 icons take a tone, not a colour.
 
 Contrast is tested for every palette: `fg` on `bg` 7:1, `fg` on `surface` 4.5:1,
@@ -257,8 +273,8 @@ it fits.
 ### Raw pages
 
 The terminal while typing takes every key but Esc. A tap opens its menu,
-where Send Esc is the first row; Fn+Esc sends it too. A hold exits, as in
-every app. It shows no bar.
+where Send Esc is the first row; Fn+Esc sends it too. Held 3 s, the shell
+closes it, as every app. It shows no bar.
 On entry it says once how Esc works.
 
 ## Keys
@@ -266,10 +282,10 @@ On entry it says once how Esc works.
 | Keys | Does |
 |---|---|
 | Esc | back one step: out of a sheet, out of the menu, up a page |
-| Esc, held 0.7 s on an app's first page | exit the app |
-| Esc, held 3 s | the shell closes the app, for one that hangs |
+| Esc, held 3 s | close the app: the one gesture, for every app. A mouse's middle button held is the same, and over a stock app any of its buttons |
 | Enter | open, or the main thing |
 | Tab | the next field |
+| Alt | show or hide a password |
 | 5, 6, 7 | the chips |
 | 8 | the menu |
 | f x z c, or Fn and F X Z C | up, down, left, right (letters only when not typing) |
@@ -282,15 +298,32 @@ On entry it says once how Esc works.
 | Fn and J | screenshot |
 | Fn and Esc | the Esc key itself, for vim and the like |
 
-A tap of Esc on an app's first page shows "Hold to exit". Holding it fills a
-bar along the toast's foot; at 0.7 s the app closes. The hold starts only on a
-press that began on the first page, so holding Esc through a Back never
-quits. If the app does not answer, the shell's banner appears at 1.5 s and it
-closes the app at 3 s.
+Closing an app is the shell's, the same for ours and stock ones. Held past
+a tap, Esc brings up a strip in the top bar's place: the app's icon and
+"Hold Esc to close Notes". A line along its foot fills from the press, and
+at 3 s the shell asks the app to close (SIGTERM): "Closing Notes…". One
+that has not gone 3 s later is made to (SIGKILL): "Force closing Notes…".
+Let go before 3 s and the strip goes; nothing else happens. A mouse's
+middle or back button held is the same hold. Its strip reads "Hold to
+close Notes": a mouse has no Esc to name.
+
+The menu's last row, Close app, is the same close as a command, for a
+mouse or a touch. It asks first, then the app stops as it does at SIGTERM.
+Stock apps have no such row: any mouse button held over one closes it.
+
+An Esc on an app's first page has no page to go back to, so the app asks
+the shell to show the strip at once, with its line empty, for 2 s. The Esc
+of a deeper page goes back that one step, even held.
 
 ![Holding Esc](design/27-esc-hold.png)
 
-Key pills name keys as the keycaps print them: Esc, Enter, Tab, Fn, Sym.
+The strip is the top bar's ground lit to `surface`, as the level is, so it
+reads as the bar changing its words, not a new thing over the page. Its
+line is `critical`: closing loses what the app has not saved, the same act
+as a held red chip. A Tab hold over an app (`info`) and the battery's
+countdown use it too; the battery's line drains with the count.
+
+Key pills name keys as the keycaps print them: Esc, Enter, Tab, Alt, Fn, Sym.
 Letters are lowercase; an uppercase letter means Shift and that letter.
 
 ## Lists and rows
@@ -391,6 +424,10 @@ A field too long for the card shows its end, where typing goes on.
 
 ![A dialog that loses data](design/19-dialog-danger.png)
 
+The user's own password, for a root change or before a secret shows, has
+one card in every app: "Password required" and the field, nothing else. A
+wrong one keeps the card and says "Wrong password" under the field.
+
 Asking first:
 
 - **Press again**, in the row, for a step that is a nuisance to undo: forget a
@@ -404,8 +441,16 @@ Asking first:
 ![The menu](design/21-menu.png)
 
 8 opens the app's menu over the page: its commands, grouped, with their keys
-in pills on the right. The SDK adds Help and Close app at the end. While the
+in pills on the right. The SDK adds Help and Close app at the end: the
+close Esc held gives, as a row to click. Under the shell, Home sits
+between them: the Home key as a row, since the bar's icon is a back arrow
+past the first page. While the
 menu is open its chip on 8 is lit, and 8 closes it.
+
+A mouse's right button opens the same menu, where 8 puts it. It acts on
+the row or tile under the pointer, which the click selects first. A click
+on a row runs it, a second right click closes it as 8 does, and the
+middle button closes it as Esc does.
 
 ![Help](design/22-help.png)
 
@@ -426,9 +471,12 @@ menu, then the page.
   go blank, so a second press can't start it again; Esc hides the card and
   the work goes on. The toast says how it went. Quicker changes never show
   it. A Wi-Fi join keeps "Joining…" in its row instead: it can take 45 s.
-- **Banner.** The shell's urgent word, in a tone's colour. It takes the top
-  bar's place while it shows, so the page does not move: "Battery 3%:
-  shutting down in 30 s".
+- **Strip.** The shell's word over an app. It takes the top bar's place
+  while it shows, so the page does not move: the bar's ground lit to
+  `surface`, an icon where the bar's sits, words with a key in a pill, and
+  a line along its foot in a tone, filling for a hold or draining for a
+  countdown: "Hold Esc to close Notes", "Hold Tab to lock", "Battery low:
+  shutting down in 15 s".
 - **Level.** The volume and brightness keys show the level in the top bar's
   place for 1.5 s.
 - **Sound.** Short notes of one key (A major), soft and below a third of
@@ -447,11 +495,17 @@ menu, then the page.
 
 ![Home](design/36-home.png)
 
-Home: 4 Apps, 6 Find, 8 the home menu (pin, layout, notifications, lock,
-power). Enter opens the app. A tile carries a count from its app's notice:
-how many updates, or how many notices.
+Home: 4 Apps, 6 Find, 8 the home menu (pin, folder, layout, find,
+notifications, lock, power). The menu scrolls where its rows don't fit,
+with a bar in the right margin, as an app's does. Pin and Folder act on
+what was selected when it opened. Enter opens the app. A tile carries a
+count from its app's notice: how many updates, or how many notices.
 
-An app can sit in a folder, named in Settings > Apps > Folder. Home shows
+An app can sit in a folder, picked in Settings > Apps > Folder or in
+home's menu. The menu's Folder row steps the selected app through no folder
+and the folders home has. Enter, or O, opens a card to type a name. An
+empty name takes the app out. The app moves at once and home selects it
+where it went: its folder's tile, or itself. Home shows
 one tile for the folder, where its first app would be, with its first four
 apps' pictures. Enter opens it. Esc or Back on 4 closes it, at once, with
 no power hint. Its count adds up its apps'. Find on home searches every
@@ -541,7 +595,7 @@ press keys on an unlocked device.
 At rest it goes dark again after 10 s without a key (sooner when Screen off
 after is shorter, never when it is Never), so a pocket keeps it lit only
 briefly. The brightness, volume and screenshot keys work on it, and the
-low battery banner shows. Toasts from apps don't.
+low battery warning shows. Toasts from apps don't.
 
 ## Dark
 
@@ -561,7 +615,7 @@ Two more savers, each its own setting:
   The radio goes off that long into the dark and comes back on wake, so SSH
   and downloads stop meanwhile. About 28 mA. It never turns on a radio the
   user left off.
-- **USB power saving** (System > Advanced, on by default). The built-in
+- **USB power saving** (Settings > USB, on by default). The built-in
   Ethernet chip suspends while it has no work, and with it the whole USB
   bus: about 93 mA, with the screen on too. A USB device that can't suspend
   keeps the bus awake, so unplug dongles that aren't in use.
@@ -571,7 +625,7 @@ Two more savers, each its own setting:
 - One word on a chip, five letters or fewer when the bar is full.
 - Sentence case for titles and rows: "Close app", not "Close App".
 - Hints are lowercase: "Esc cancel".
-- Say what happens: "Hold to exit", "Press again".
+- Say what happens: "Hold to erase", "Press again".
 
 ## Template apps
 
@@ -579,7 +633,7 @@ Two more savers, each its own setting:
 |---|---|
 | Title bar, 30 px, title and status | Top bar, 18 px |
 | Five icon buttons over 4 to 8, ESC = 4 | Chips over 4 to 8; 4 is Esc where no chip sits on it |
-| Hold 4 or ESC on the first page to exit | Hold Esc 0.7 s |
+| Hold 4 or ESC on the first page to exit | Hold Esc 3 s, on any page |
 | Fn and H, help popup | Fn and H, help |
 | Fn and J, screenshot | the same |
 | Naive UI colours, light and dark | roles in Mint, Nord and Paper |

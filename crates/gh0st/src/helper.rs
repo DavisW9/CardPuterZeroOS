@@ -19,18 +19,18 @@
 //!     gh0st-helper rfkill bluetooth|wlan on|off
 //!     gh0st-helper usb-power on|off
 //!     gh0st-helper usb-hid hold                  until stdin closes
+//!     gh0st-helper app-keyboard
 //!     gh0st-helper bt-classic on|off
 //!     gh0st-helper wifi-powersave on|off
 //!     gh0st-helper hotspot on|off
-//!     gh0st-helper hotspot name NAME
-//!     gh0st-helper hotspot password              the new password
-//!     gh0st-helper hotspot security wpa3|mixed
+//!     gh0st-helper hotspot name NAME             password
+//!     gh0st-helper hotspot password              password, then the new one
+//!     gh0st-helper hotspot security wpa3|mixed   password
 //!     gh0st-helper power off|reboot
 //!     gh0st-helper update-check
 //!     gh0st-helper update-install                password
 //!     gh0st-helper update-autoremove             password
-//!     gh0st-helper root-place STEM PID
-//!     gh0st-helper root-grant STEM on|off        password
+//!     gh0st-helper isolation STEM on|off         password
 //!     gh0st-helper update-stop
 //!     gh0st-helper update-auto on|off            password
 //!     gh0st-helper update-channel stable|edge    password
@@ -42,11 +42,21 @@
 //!     gh0st-helper user-create NAME              setup only, the new password
 //!     gh0st-helper setup-finish                  setup only
 //!     gh0st-helper files-worker                  password, never in setup
+//!     gh0st-helper drive mount NAME | drive eject DISK | drive tidy
 //!
-//! `usb-hid hold` builds the Keyboard app's USB gadget, prints `node NAME
-//! PATH` for each function and `state WORD` as the host takes it, and
-//! takes it down when stdin closes. The app keeps the pipe, so however it
-//! ends, the host sees the keyboard unplugged and lets go of every key.
+//! `usb-hid hold` builds the Keyboard app's USB gadget, sends `node NAME
+//! PATH` with the node open for each function and prints `state WORD` as
+//! the host takes it, and takes it down when stdin closes. Its stdout must
+//! be a socket: the nodes stay root's alone, so no other program of the
+//! user, sandboxed or not, writes to the host. The app keeps the pipe, so
+//! however it ends, the host sees the keyboard unplugged and lets go of
+//! every key.
+//!
+//! `app-keyboard` makes a virtual keyboard with the device keyboard's keys
+//! and sends `node eventN` on stdin, a socket, with the device's uinput
+//! descriptor: the shell types into it for one sandboxed app, which sees no
+//! other input device (`docs/isolation.md`). The device goes when the
+//! shell closes it.
 //!
 //! `files-worker` is Files' root mode, and the one verb that is not a
 //! fixed job: it hands the caller a root Files worker, as much power as
@@ -56,20 +66,24 @@
 //! The worker serves local files only and acts as the user in the user's
 //! own folders (docs/files.md).
 //!
+//! The `drive` verbs mount, eject and tidy USB drives (`drive.rs`).
+//!
 //! A password verb reads the user's password as one line on stdin (see
 //! `auth`). `hotspot password` reads the hotspot's new password the same way. A setup verb runs only for root while setup's marker exists
 //! (docs/setup.md); `user-create` reads the new user's password instead.
 //! Exit codes: 0 done, 1 failed, 2 usage, 10 password required, 11 wrong
-//! password, 12 locked (stderr says for how many seconds), 13 setup only.
+//! password, 12 locked (stderr says for how many seconds), 13 setup only,
+//! 14 a drive in use (stderr names who holds it).
 //! Nothing it prints mentions polkit, so Settings can tell its errors from
 //! pkexec's.
 
 use crate::auth::{self, Auth};
+use gh0st_core::drives;
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::rfkill::{self, Radio};
-use gh0st_core::rootapps;
 use gh0st_core::store::{self, Job, Mirror, Request};
 use gh0st_core::sysconf::{self, CpuMode};
+use gh0st_core::unsandboxed;
 use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, FileExt, PermissionsExt};
@@ -130,8 +144,11 @@ pub enum Verb {
     UsbPower(bool),
     /// The Keyboard app's USB gadget, held while stdin is open.
     UsbHid,
+    /// A virtual keyboard for one sandboxed app, handed to the shell.
+    AppKeyboard,
     /// Files' root worker: exec'd, with the caller's socket on fd 3.
     FilesWorker,
+    VerifyPassword,
     /// Classic Bluetooth (BR/EDR) on or off; LE stays on.
     BtClassic(bool),
     WifiPowersave(bool),
@@ -153,15 +170,17 @@ pub enum Verb {
     UpdateChannel(bool),
     AptClean,
     /// The Store's engine (docs/store.md): the helper checks the job
-    /// against the verified catalog, writes it, and starts the unit.
+    /// against the engine's catalog, writes it, and starts the unit.
     StoreRefresh,
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
     StoreUpgrade(Mirror),
-    /// The shell's trampoline for a granted app, into its root cgroup.
-    RootPlace(String, u32),
-    /// Root without a password for an app, or not.
-    RootGrant(String, bool),
+    /// An app in its sandbox (on), or taken out of it.
+    Isolation(String, bool),
+    /// USB drives (`drive.rs`): a part by kernel name, a disk, or none.
+    DriveMount(String),
+    DriveEject(String),
+    DriveTidy,
 }
 
 /// More apps than this in one install is not a person asking.
@@ -188,35 +207,44 @@ impl Verb {
             | Verb::Dns(_)
             | Verb::UpdateInstall
             | Verb::UpdateAutoremove
-            | Verb::RootGrant(..)
+            | Verb::Isolation(..)
+            // They set the key that reaches the device's SSH.
+            | Verb::HotspotName(_)
+            | Verb::HotspotPassword
+            | Verb::HotspotSecurity(_)
             | Verb::UpdateAuto(_)
             | Verb::UpdateChannel(_)
             | Verb::StoreInstall(..)
             | Verb::StoreRemove(_)
             | Verb::StoreUpgrade(_)
-            | Verb::FilesWorker => true,
+            | Verb::FilesWorker
+            | Verb::VerifyPassword => true,
             // The hotspot carries the trust NetworkManager's polkit grant
             // already gives the device user.
             Verb::Rfkill(..)
             | Verb::WifiPowersave(_)
             | Verb::Hotspot(_)
-            | Verb::HotspotName(_)
-            | Verb::HotspotPassword
-            | Verb::HotspotSecurity(_)
             | Verb::UsbPower(_)
             // A keyboard that needs a cable and the side switch, typing
             // only what the app that holds it sends.
             | Verb::UsbHid
+            // A keyboard only its holder types into, which udev keeps off
+            // every seat. Outside a sandbox the caller reads the real one.
+            | Verb::AppKeyboard
             // The radio the user already turned on, one half of it.
             | Verb::BtClassic(_)
+            // A drive a person plugged in, checked to be on USB and not
+            // the system's, mounted nosuid and nodev. Sandboxed apps can't
+            // reach pkexec.
+            | Verb::DriveMount(_)
+            | Verb::DriveEject(_)
+            | Verb::DriveTidy
             | Verb::Power(_)
             | Verb::UserCreate(_)
             | Verb::SetupFinish
             | Verb::UpdateCheck
             | Verb::UpdateStop
             | Verb::AptClean
-            // What it places can only run the app's own Exec.
-            | Verb::RootPlace(..)
             | Verb::StoreRefresh => false,
         }
     }
@@ -225,6 +253,24 @@ impl Verb {
     pub fn setup_only(&self) -> bool {
         matches!(self, Verb::UserCreate(_) | Verb::SetupFinish)
     }
+}
+
+/// Adds (`out`) or drops `stem` in root's list at `path` of apps out of
+/// their sandbox.
+pub(crate) fn set_unsandboxed(path: &Path, stem: &str, out: bool) -> Result<(), String> {
+    let dir = path.parent().ok_or("no folder")?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut list = unsandboxed::load(path);
+    list.retain(|s| s != stem);
+    if out {
+        list.push(stem.to_string());
+    }
+    gh0st_core::config::write_atomic(path, unsandboxed::text(&list).as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn parse(args: &[String]) -> Option<Verb> {
@@ -260,7 +306,12 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["rfkill", "wlan", s] => Verb::Rfkill(Radio::Wlan, on(s)?),
         ["usb-power", s] => Verb::UsbPower(on(s)?),
         ["usb-hid", "hold"] => Verb::UsbHid,
+        ["app-keyboard"] => Verb::AppKeyboard,
         ["files-worker"] => Verb::FilesWorker,
+        ["drive", "mount", n] if drives::is_name(n) => Verb::DriveMount(n.to_string()),
+        ["drive", "eject", n] if drives::is_name(n) => Verb::DriveEject(n.to_string()),
+        ["drive", "tidy"] => Verb::DriveTidy,
+        ["verify-password"] => Verb::VerifyPassword,
         ["bt-classic", s] => Verb::BtClassic(on(s)?),
         ["wifi-powersave", s] => Verb::WifiPowersave(on(s)?),
         ["hotspot", "name", n] if hotspot::valid_name(n) => Verb::HotspotName(n.to_string()),
@@ -272,11 +323,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["update-check"] => Verb::UpdateCheck,
         ["update-install"] => Verb::UpdateInstall,
         ["update-autoremove"] => Verb::UpdateAutoremove,
-        ["root-place", s, pid] if rootapps::is_stem(s) => Verb::RootPlace(
-            s.to_string(),
-            number(pid, i32::MAX as u32).filter(|&p| p > 1)?,
-        ),
-        ["root-grant", s, o] if rootapps::is_stem(s) => Verb::RootGrant(s.to_string(), on(o)?),
+        ["isolation", s, o] if unsandboxed::is_stem(s) => Verb::Isolation(s.to_string(), on(o)?),
         ["update-stop"] => Verb::UpdateStop,
         ["update-auto", s] => Verb::UpdateAuto(on(s)?),
         ["update-channel", "stable"] => Verb::UpdateChannel(false),
@@ -353,10 +400,10 @@ fn run(argv: &[&str]) -> Result<(), String> {
 }
 
 fn sync_dir(path: &Path) {
-    if let Some(dir) = path.parent() {
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
+    if let Some(dir) = path.parent()
+        && let Ok(d) = std::fs::File::open(dir)
+    {
+        let _ = d.sync_all();
     }
 }
 
@@ -467,10 +514,10 @@ fn set_swap(mb: u32) -> Result<(), String> {
 /// Also at the next boot: zram takes a new algorithm only while empty.
 fn set_swap_comp(alg: &str) -> Result<(), String> {
     // With swap off there is no device to ask; the list is ours then.
-    if let Ok(text) = std::fs::read_to_string(sysconf::ZRAM_COMP) {
-        if !sysconf::comp_algorithms(&text).0.iter().any(|a| a == alg) {
-            return Err(format!("the kernel has no {alg}"));
-        }
+    if let Ok(text) = std::fs::read_to_string(sysconf::ZRAM_COMP)
+        && !sysconf::comp_algorithms(&text).0.iter().any(|a| a == alg)
+    {
+        return Err(format!("the kernel has no {alg}"));
     }
     write_conf(sysconf::ZRAM_COMP_DROPIN, &sysconf::comp_conf(alg))
 }
@@ -513,6 +560,10 @@ fn bt_classic(on: bool) -> Result<(), String> {
 /// Builds the USB keyboard, binds it, and holds it until stdin closes.
 fn usb_hid_hold() -> Result<(), String> {
     use gh0st_core::hidgadget::{self, Real};
+    use std::os::fd::AsRawFd;
+    if !fd_is_socket(1) {
+        return Err("usb-hid hold wants a socket on stdout".into());
+    }
     let _ = run(&["modprobe", "libcomposite"]);
     if !Path::new(hidgadget::CONFIGFS).exists() {
         run(&["mount", "-t", "configfs", "none", "/sys/kernel/config"])?;
@@ -527,19 +578,24 @@ fn usb_hid_hold() -> Result<(), String> {
         hidgadget::teardown(&mut fs, &root);
         return Err(format!("usb gadget: {e}"));
     }
-    // The nodes are the user's alone, not every member of a group's.
-    let uid: Option<u32> = std::env::var("PKEXEC_UID")
-        .ok()
-        .and_then(|u| u.parse().ok());
+    // The nodes stay root's: the caller gets each one open, and no other
+    // program of the user can write to the host.
     for (name, node) in hidgadget::nodes(&root, Path::new(hidgadget::HIDG_CLASS)) {
-        if let (Some(uid), Ok(c)) = (uid, CString::new(node.as_os_str().as_encoded_bytes())) {
+        if let Ok(c) = CString::new(node.as_os_str().as_encoded_bytes()) {
             // SAFETY: chown and chmod on a path we own as root.
             unsafe {
-                libc::chown(c.as_ptr(), uid, u32::MAX);
+                libc::chown(c.as_ptr(), 0, 0);
                 libc::chmod(c.as_ptr(), 0o600);
             }
         }
-        say(&format!("node {name} {}\n", node.display()));
+        let sent = open_rw(&node).and_then(|f| {
+            let line = format!("node {name} {}\n", node.display());
+            gh0st_core::fdpass::send(1, line.as_bytes(), f.as_raw_fd())
+        });
+        if let Err(e) = sent {
+            hidgadget::teardown(&mut fs, &root);
+            return Err(format!("{}: {e}", node.display()));
+        }
     }
     let state = std::fs::File::open(Path::new(hidgadget::UDC_CLASS).join(&udc).join("state"))
         .map_err(|e| format!("udc state: {e}"))?;
@@ -806,11 +862,38 @@ fn files_worker() -> i32 {
 }
 
 fn stdin_is_socket() -> bool {
-    // SAFETY: fstat into a zeroed stat struct on fd 0.
+    fd_is_socket(0)
+}
+
+fn fd_is_socket(fd: i32) -> bool {
+    // SAFETY: fstat into a zeroed stat struct.
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
-        libc::fstat(0, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK
+        libc::fstat(fd, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK
     }
+}
+
+fn open_rw(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// A virtual keyboard like the device's, sent to the caller on stdin with
+/// its event node's name. The caller holds the device from here.
+fn app_keyboard() -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    if !stdin_is_socket() {
+        return Err("app-keyboard wants a socket on stdin".into());
+    }
+    let like = gh0st_core::evdev::find().ok_or("no device keyboard")?;
+    let (fd, event) =
+        gh0st_core::uinput::keyboard_like(&like).map_err(|e| format!("/dev/uinput: {e}"))?;
+    gh0st_core::fdpass::send(0, format!("node {event}").as_bytes(), fd.as_raw_fd())
+        .map_err(|e| format!("send: {e}"))
 }
 
 /// Puts the socket on fd 3, nothing on 0 and 1, and execs the worker with
@@ -1098,8 +1181,10 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::Rfkill(radio, on) => rfkill::set(radio, !on).map_err(|e| format!("/dev/rfkill: {e}")),
         Verb::UsbPower(on) => usb_power(on),
         Verb::UsbHid => usb_hid_hold(),
+        Verb::AppKeyboard => app_keyboard(),
         // main runs it before auth, as it reads its own line.
         Verb::FilesWorker => Err("files-worker runs from main".into()),
+        Verb::VerifyPassword => Ok(()),
         Verb::BtClassic(on) => bt_classic(on),
         Verb::WifiPowersave(on) => {
             write_nm(
@@ -1158,14 +1243,7 @@ fn act(v: Verb) -> Result<(), String> {
             "--no-block",
             "gh0st-update-install.service",
         ]),
-        Verb::RootPlace(stem, pid) => {
-            let caller = std::env::var("PKEXEC_UID")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .ok_or("no caller")?;
-            crate::root::place(&stem, pid, caller)
-        }
-        Verb::RootGrant(stem, on) => crate::root::grant(&stem, on),
+        Verb::Isolation(stem, on) => set_unsandboxed(Path::new(unsandboxed::LIST), &stem, !on),
         Verb::UpdateAutoremove => run(&[
             "systemctl",
             "start",
@@ -1216,10 +1294,13 @@ fn act(v: Verb) -> Result<(), String> {
             store_job(Job::Remove(p), Mirror::Auto)
         }
         Verb::StoreUpgrade(m) => store_job(Job::Upgrade, m),
+        Verb::DriveMount(_) | Verb::DriveEject(_) | Verb::DriveTidy => {
+            Err("drive verbs run from main".into())
+        }
     }
 }
 
-/// Every name must be an app in the verified catalog: the Store installs
+/// Every name must be an app in the engine's catalog: the Store installs
 /// only what it lists.
 fn listed(pkgs: &[String]) -> Result<(), String> {
     let c = store::Catalog::load().ok_or("no app list yet")?;
@@ -1287,31 +1368,48 @@ fn edge_sources(stable: &str) -> Option<String> {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    // pkexec keeps the caller's umask: a file this makes is root's to write
+    // alone, whatever the caller set.
+    // SAFETY: umask only sets this process's mask.
+    unsafe { libc::umask(0o022) };
     let Some(v) = parse(args) else {
         eprintln!(
             "usage: gh0st-helper logs off|ram|persistent | ssh on|off | gpu-mem 16..256 | \
              regdom XX | cpu balanced|power-saver|performance | hostname NAME | swap MB | \
              swap-comp zstd|lz4|lzo-rle | swappiness 0..200 | set-time EPOCH | ntp on|off | \
              dhcp-hostname on|off | \
-             ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | bt-classic on|off | \
+             ip6-privacy on|off | dns auto|SERVERS | rfkill bluetooth|wlan on|off | usb-power on|off | usb-hid hold | app-keyboard | bt-classic on|off | \
              wifi-powersave on|off | hotspot on|off | hotspot name NAME | hotspot password | \
-             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | root-place STEM PID | root-grant STEM on|off | \
+             hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | isolation STEM on|off | \
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
-             user-create NAME | setup-finish | files-worker"
+             user-create NAME | setup-finish | files-worker | \
+             drive mount NAME | drive eject DISK | drive tidy"
         );
         return 2;
     };
-    if v == Verb::FilesWorker {
-        return files_worker();
+    match &v {
+        Verb::FilesWorker => return files_worker(),
+        Verb::DriveMount(n) => return crate::drive::mount(n),
+        Verb::DriveEject(n) => return crate::drive::eject(n),
+        Verb::DriveTidy => return crate::drive::tidy(),
+        _ => {}
     }
     if v.setup_only() && !in_setup() {
         eprintln!("gh0st-helper: only during setup");
         return 13;
     }
     if v.gated() {
-        match auth::check() {
+        match if v == Verb::VerifyPassword {
+            auth::check_fresh()
+        } else if v == Verb::HotspotPassword {
+            // Two lines always, the user's then the new one: the new one
+            // is never read as the user's.
+            auth::check_given(Some(auth::read_password()))
+        } else {
+            auth::check()
+        } {
             Auth::Ok => {}
             Auth::Required => {
                 eprintln!("gh0st-helper: password required");
@@ -1365,6 +1463,40 @@ mod tests {
     }
 
     #[test]
+    fn drive_verbs_take_kernel_names_and_no_password() {
+        assert_eq!(
+            parse(&args("drive mount sda1")),
+            Some(Verb::DriveMount("sda1".into()))
+        );
+        assert_eq!(
+            parse(&args("drive eject sda")),
+            Some(Verb::DriveEject("sda".into()))
+        );
+        assert_eq!(parse(&args("drive tidy")), Some(Verb::DriveTidy));
+        for bad in [
+            "drive mount ../sda1",
+            "drive mount /dev/sda1",
+            "drive mount sda1 x",
+            "drive mount",
+            "drive eject SDA",
+            "drive tidy now",
+            "drive format sda1",
+        ] {
+            assert_eq!(parse(&args(bad)), None, "{bad}");
+        }
+        assert!(!Verb::DriveMount("sda1".into()).gated());
+        assert!(!Verb::DriveEject("sda".into()).gated());
+        assert!(!Verb::DriveTidy.gated());
+    }
+
+    #[test]
+    fn an_app_keyboard_takes_no_arguments_and_no_password() {
+        assert_eq!(parse(&args("app-keyboard")), Some(Verb::AppKeyboard));
+        assert!(!Verb::AppKeyboard.gated());
+        assert_eq!(parse(&args("app-keyboard event3")), None);
+    }
+
+    #[test]
     fn store_verbs_take_package_names_only() {
         assert_eq!(parse(&args("store-refresh")), Some(Verb::StoreRefresh));
         assert_eq!(
@@ -1415,6 +1547,8 @@ mod tests {
 
     #[test]
     fn the_files_worker_takes_no_arguments_and_needs_the_password() {
+        assert_eq!(parse(&args("verify-password")), Some(Verb::VerifyPassword));
+        assert!(Verb::VerifyPassword.gated());
         assert_eq!(parse(&args("files-worker")), Some(Verb::FilesWorker));
         assert_eq!(parse(&args("files-worker /bin/sh")), None);
         assert_eq!(parse(&args("files-worker --root")), None);
@@ -1613,9 +1747,11 @@ mod tests {
             ("wifi-powersave on", false),
             ("hotspot on", false),
             ("hotspot off", false),
-            ("hotspot name zero", false),
-            ("hotspot password", false),
-            ("hotspot security wpa3", false),
+            ("hotspot name zero", true),
+            ("hotspot password", true),
+            ("hotspot security wpa3", true),
+            ("isolation zsynth off", true),
+            ("isolation zsynth on", true),
             ("power off", false),
             ("user-create alex", false),
             ("setup-finish", false),

@@ -5,67 +5,56 @@ use gh0st_core::store::{Flags, Outcome};
 use gh0st_core::update::size_text;
 
 /// Help's About section.
-pub const ABOUT: &str = "The apps and their list come from M5Stack. Gh0st \
-signs a copy of the list so it arrives unchanged, but doesn't review the \
-apps. Each runs in its own sandbox, apart from your secrets and other apps. \
-An app's setup can run as root, and some apps ask for root as they run, \
-outside any sandbox: the Store asks before installing one that does. No \
-account, no device ID.";
+pub const ABOUT: &str = "The Store lists every app in M5Stack's catalog, \
+read straight from M5. Each download must match the SHA-256 M5 gives for \
+it. Gh0st doesn't review the apps. Each runs in its own sandbox, apart from \
+your secrets and other apps. No account, no device ID.";
+
+/// Asked before installing apps named like a system package: what the
+/// install does to it. `names`: the Store apps' titles.
+pub fn shared(names: &[String]) -> (String, String) {
+    let line = "A system package has the same name. Installing replaces it, \
+and a system update may put it back over the app.";
+    match names {
+        [one] => (format!("Replace {one}?"), line.to_string()),
+        _ => (
+            format!("Replace {}?", names.join(", ")),
+            "System packages have the same names. Installing replaces them, \
+and a system update may put them back over the apps."
+                .to_string(),
+        ),
+    }
+}
 
 /// For a description the device can't draw.
 pub const NO_ENGLISH: &str = "M5's description of this app isn't in English yet.";
 
-/// The risks an app's package brings, short, then what it uses.
-pub fn flags(f: Flags) -> (Vec<&'static str>, Vec<&'static str>) {
-    let warn = [
-        (Flags::SCRIPTS, "Setup runs as root"),
-        (Flags::PATHS, "System files"),
-        (Flags::SERVICE, "Service"),
-        (Flags::ROOT, "Runs as root, outside its sandbox"),
-        (Flags::KEYS, "Reads the keys of apps you allow"),
-    ]
-    .into_iter()
-    .filter(|(b, _)| f.has(*b))
-    .map(|(_, w)| w)
-    .collect();
-    let uses = [
-        (Flags::NETWORK, "network"),
-        (Flags::CAMERA, "camera"),
-        (Flags::MICROPHONE, "microphone"),
-        (Flags::HARDWARE, "pins and Grove"),
-        (Flags::DISPLAY, "external display"),
-        (Flags::IMU, "motion sensor"),
-    ]
-    .into_iter()
-    .filter(|(b, _)| f.has(*b))
-    .map(|(_, w)| w)
-    .collect();
-    (warn, uses)
-}
-
-/// The flags as pills for the app's page: risks first, in warning, then
-/// what it uses.
+/// What the app uses, in M5's permission words, as pills for its page.
 pub fn pills(f: Flags) -> Vec<(&'static str, Tone)> {
     [
-        (Flags::SCRIPTS, "Root setup", Tone::Warning),
-        (Flags::PATHS, "System files", Tone::Warning),
-        (Flags::SERVICE, "Service", Tone::Warning),
-        (Flags::ROOT, "Root", Tone::Warning),
-        (Flags::KEYS, "Keys", Tone::Warning),
-        (Flags::NETWORK, "Network", Tone::Info),
-        (Flags::CAMERA, "Camera", Tone::Info),
-        (Flags::MICROPHONE, "Mic", Tone::Info),
-        (Flags::HARDWARE, "Pins", Tone::Info),
-        (Flags::DISPLAY, "Display", Tone::Info),
-        (Flags::IMU, "Motion", Tone::Info),
+        (Flags::SERVICE, "Service"),
+        (Flags::NETWORK, "Network"),
+        (Flags::CAMERA, "Camera"),
+        (Flags::MICROPHONE, "Mic"),
+        (Flags::HARDWARE, "Pins"),
+        (Flags::DISPLAY, "Display"),
+        (Flags::IMU, "Motion"),
     ]
     .into_iter()
-    .filter(|(b, _, _)| f.has(*b))
-    .map(|(_, w, t)| (w, t))
+    .filter(|(b, _)| f.has(*b))
+    .map(|(_, w)| (w, Tone::Info))
     .collect()
 }
 
-/// A category's Lucide icon and its short name for a tile.
+/// The most letters a tile's name shows whole, in its 73 px.
+pub const TILE_LETTERS: usize = 8;
+
+/// What the list of installed apps is called, on its tile, its row and
+/// in the top bar: "Installed" would lose its end on a tile.
+pub const MY_APPS: &str = "My apps";
+
+/// A category's Lucide icon and its short name for a tile, of at most
+/// [`TILE_LETTERS`].
 pub fn category(name: &str) -> (&'static str, &str) {
     match name {
         "Games" => ("gamepad-2", "Games"),
@@ -75,61 +64,12 @@ pub fn category(name: &str) -> (&'static str, &str) {
         "Media" => ("music", "Media"),
         "Creative & Office" => ("palette", "Creative"),
         "Security" => ("shield", "Security"),
-        "Lifestyle" => ("heart", "Lifestyle"),
+        "Lifestyle" => ("heart", "Life"),
         "AI" => ("sparkles", "AI"),
         "Development" => ("code-xml", "Dev"),
         "Education" => ("graduation-cap", "Learn"),
-        "Emulators" => ("joystick", "Emulators"),
+        "Emulators" => ("joystick", "Retro"),
         other => ("package", other),
-    }
-}
-
-/// The risks as a sentence, for the install question: "It runs setup as
-/// root and starts a service."
-pub fn risks(f: Flags) -> String {
-    let parts: Vec<&str> = [
-        (Flags::SCRIPTS, "runs setup as root"),
-        (Flags::PATHS, "changes system files"),
-        (Flags::SERVICE, "starts a service"),
-    ]
-    .into_iter()
-    .filter(|(b, _)| f.has(*b))
-    .map(|(_, w)| w)
-    .collect();
-    match parts.as_slice() {
-        [] => String::new(),
-        [one] => format!("It {one}."),
-        [rest @ .., last] => format!("It {} and {last}.", rest.join(", ")),
-    }
-}
-
-/// What installing an app adds besides it: "Also installs gpg and zstd,
-/// which it uses."
-pub fn adds(pkgs: &[String]) -> String {
-    let list = match pkgs {
-        [] => return String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    format!("Also installs {list}, which it uses.")
-}
-
-/// The question for an app that asks for root as it runs: its title and
-/// line. Allow is stock's way; the other asks for the password each time.
-pub fn root_question(title: &str) -> (String, String) {
-    (
-        format!("{title} needs root"),
-        "Allow it without your password, as on stock firmware? Settings > Apps can undo it."
-            .to_string(),
-    )
-}
-
-/// "Uses network, camera".
-pub fn uses(uses: &[&str]) -> String {
-    if uses.is_empty() {
-        String::new()
-    } else {
-        format!("Uses {}", uses.join(", "))
     }
 }
 
@@ -190,28 +130,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_split_risks_from_uses() {
-        let (warn, uses_) = flags(Flags::parse("scripts,network,camera"));
-        assert_eq!(warn, ["Setup runs as root"]);
-        assert_eq!(uses(&uses_), "Uses network, camera");
-        assert_eq!(uses(&[]), "");
-        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(adds(&p(&[])), "");
-        assert_eq!(adds(&p(&["zstd"])), "Also installs zstd, which it uses.");
-        assert_eq!(
-            adds(&p(&["alsa-utils", "gpg", "zstd"])),
-            "Also installs alsa-utils, gpg and zstd, which it uses."
-        );
+    fn a_shared_name_is_asked_about_by_title() {
+        let (title, line) = shared(&["Loki".into()]);
+        assert_eq!(title, "Replace Loki?");
+        assert!(line.starts_with("A system package"));
+        let (title, line) = shared(&["Loki".into(), "Htop".into()]);
+        assert_eq!(title, "Replace Loki, Htop?");
+        assert!(line.starts_with("System packages"));
     }
 
     #[test]
-    fn risks_read_as_a_sentence() {
-        assert_eq!(risks(Flags::parse("network")), "");
-        assert_eq!(risks(Flags::parse("service")), "It starts a service.");
+    fn a_tile_s_name_fits_its_tile() {
+        let names = [
+            "Games",
+            "Radio & Comms",
+            "Hardware & IoT",
+            "System Tools",
+            "Media",
+            "Creative & Office",
+            "Security",
+            "Lifestyle",
+            "AI",
+            "Development",
+            "Education",
+            "Emulators",
+        ];
+        for n in names {
+            let short = category(n).1;
+            assert!(short.len() <= TILE_LETTERS, "{short}");
+        }
+        assert!(MY_APPS.len() <= TILE_LETTERS);
+    }
+
+    #[test]
+    fn pills_are_m5s_words_and_all_info() {
+        let p = pills(Flags::parse("service,scripts,network,camera"));
         assert_eq!(
-            risks(Flags::parse("scripts,paths,service")),
-            "It runs setup as root, changes system files and starts a service."
+            p.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+            ["Service", "Network", "Camera"]
         );
+        assert!(p.iter().all(|(_, t)| *t == Tone::Info));
     }
 
     #[test]

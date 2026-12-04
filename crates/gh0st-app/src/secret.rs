@@ -15,7 +15,7 @@
 //! match kr.lookup(&who) {
 //!     Lookup::Found(pw) => { let _ = pw.as_bytes(); }
 //!     Lookup::Locked(items) => { let _prompt = kr.unlock(&items); }
-//!     Lookup::Missing | Lookup::Absent => {}
+//!     _ => {}
 //! }
 //! ```
 
@@ -105,6 +105,7 @@ pub fn wipe(b: &mut [u8]) {
 
 /// What [`Keyring::lookup`] found.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Lookup {
     Found(Secret),
     /// Items match but the keyring is locked, or they are another app's:

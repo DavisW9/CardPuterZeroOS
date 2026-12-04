@@ -2,9 +2,8 @@
 //! screen is open, and says yes to pairing only here, after the user has
 //! seen the code.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::widgets::{self, Hint};
 use gh0st_app::prelude::*;
+use gh0st_ui::widgets;
 
 use crate::app::{Nav, Screen, Shared, address_of};
 use crate::host::System;
@@ -114,22 +113,10 @@ impl Screen for Pair {
             _ => None,
         };
         if let Some((c, line)) = code {
-            let keys: &[Hint] = if matches!(ask, Some(Ask::Confirm(_))) {
-                &[
-                    Hint {
-                        key: "Enter",
-                        label: "yes",
-                    },
-                    Hint {
-                        key: "Esc",
-                        label: "no",
-                    },
-                ]
+            let keys: &[KeyHint] = if matches!(ask, Some(Ask::Confirm(_))) {
+                &[KeyHint::new("Enter", "yes"), KeyHint::new("Esc", "no")]
             } else {
-                &[Hint {
-                    key: "Esc",
-                    label: "cancel",
-                }]
+                &[KeyHint::new("Esc", "cancel")]
             };
             draw_code(ui, &spaced(c), &line, keys);
             return;
@@ -265,16 +252,14 @@ impl Screen for Pair {
 }
 
 /// The pairing code, large, with what to do and the keys under it.
-fn draw_code(ui: &mut Ui, code: &str, line: &str, keys: &[Hint]) {
-    let a = ui.area();
+fn draw_code(ui: &mut Ui, code: &str, line: &str, keys: &[KeyHint]) {
     let t = *ui.theme();
-    let c = ui.canvas();
-    let line_h = t.m.line_h;
-    let code_h = t.m.row_h + t.m.pad;
-    let top = a.y + t.m.margin_v;
-    widgets::text_centre(c, t.f.body, Rect::new(a.x, top, a.w, line_h), line, t.c.fg);
-    let code_r = Rect::new(a.x, top + line_h + t.m.gap, a.w, code_h + t.m.gap);
-    widgets::text_centre(c, t.f.big, code_r, code, t.c.accent);
-    let kw = widgets::key_row_w(&t, keys);
-    widgets::key_row(c, &t, a.x + (a.w - kw) / 2, code_r.bottom() + t.m.gap, keys);
+    let r = ui.take(t.m.line_h);
+    widgets::text_centre(ui.canvas(), t.f.body, r, line, t.c.fg);
+    ui.space(t.m.gap);
+    // ui.big fills the rest in fg: the code is a band in the accent.
+    let code_r = ui.take(t.m.row_h + t.m.pad + t.m.gap);
+    widgets::text_centre(ui.canvas(), t.f.big, code_r, code, t.c.accent);
+    ui.space(t.m.gap);
+    ui.keys(keys);
 }

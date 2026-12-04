@@ -743,14 +743,14 @@ impl Service {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                if !alias.is_empty() {
-                    if let Some(id) = self.db.as_ref().and_then(|d| d.alias(&alias)) {
-                        return Some(
-                            Message::reply(m)
-                                .arg(Value::path(coll_path(id)))
-                                .arg(Value::path("/")),
-                        );
-                    }
+                if !alias.is_empty()
+                    && let Some(id) = self.db.as_ref().and_then(|d| d.alias(&alias))
+                {
+                    return Some(
+                        Message::reply(m)
+                            .arg(Value::path(coll_path(id)))
+                            .arg(Value::path("/")),
+                    );
                 }
                 if !self.unlocked() {
                     let p = self.new_prompt(c, Action::CreateCollection { label, alias });
@@ -1444,13 +1444,13 @@ impl Service {
                     self.once.insert((bus.clone(), n));
                 }
                 Answer::Always => {
-                    if let Some(db) = &mut self.db {
-                        if !db.approved(&app, n) {
-                            db.approvals.push(Approval {
-                                app: app.clone(),
-                                item: n,
-                            });
-                        }
+                    if let Some(db) = &mut self.db
+                        && !db.approved(&app, n)
+                    {
+                        db.approvals.push(Approval {
+                            app: app.clone(),
+                            item: n,
+                        });
                     }
                 }
                 Answer::Deny => {}

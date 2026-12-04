@@ -95,8 +95,8 @@ fn esc_held_out_of_search_opens_nothing() {
 /// Power in home's menu opens the same dialog, and Esc closes it.
 #[test]
 fn the_menu_opens_the_dialog_and_esc_closes_it() {
-    // 8 opens the menu; Power is its sixth row.
-    let rows = "down down\nup down\n".repeat(5);
+    // 8 opens the menu; Power is its last row, the seventh.
+    let rows = "down down\nup down\n".repeat(6);
     let keys = format!(
         "wait 500\n8\nwait 100\n{rows}enter\nwait 200\nesc\nwait 200\ndown 6\nwait 900\nup 6\nwait 300\n"
     );
@@ -117,7 +117,8 @@ fn a_restart_says_so_and_takes_no_more_keys() {
     let (out, last) = run_frames("bye", keys, "\"gh0st.wallpaper\": \"off\", ");
     assert!(out.contains("gh0st shell: power reboot"), "{out}");
     assert!(!out.contains("toast Hold Esc for power"), "{out}");
-    let t = gh0st_ui::theme::Theme::new(gh0st_ui::theme::named(None));
+    let (w, h) = gh0st_ui::display::sim_size();
+    let t = gh0st_ui::theme::Theme::sized(gh0st_ui::theme::named(None), w, h);
     let mut c = gh0st_ui::Canvas::new(t.m.width, t.m.height);
     gh0st_shell::power::bye(&mut c, &t, true, false);
     let want = std::env::temp_dir().join(format!("gh0st-power-bye-{}.png", std::process::id()));

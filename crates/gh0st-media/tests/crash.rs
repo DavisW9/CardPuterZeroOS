@@ -122,8 +122,9 @@ fn a_helper_that_dies_as_it_starts_is_tried_four_times() {
 fn a_helper_back_after_dying_gets_the_asks() {
     let _one = one();
     let h = home("back", &[]);
-    for i in 0..40 {
-        let p = h.join(format!("Pictures/p{i:02}.jpg"));
+    // More rows than any screen shows at once.
+    for i in 0..150 {
+        let p = h.join(format!("Pictures/p{i:03}.jpg"));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, b"x").unwrap();
     }
@@ -149,7 +150,7 @@ fn a_helper_back_after_dying_gets_the_asks() {
     d.pump(1000);
     assert_eq!(lines(&log).len(), 5);
     // Rows never drawn: their tiles come.
-    d.keys("x\nx\nx\nx\nx");
+    d.keys(&"x\n".repeat(12));
     let blank = d.frame().pixels().to_vec();
     d.pump(1000);
     assert!(d.frame().pixels() != &blank[..], "the tiles come");

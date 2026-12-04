@@ -372,8 +372,9 @@ fn password(reason: &str) -> Kind {
     }
 }
 
-/// Home's menu with Lock selected.
-fn home_menu(t: &Theme, stock: Option<&Path>) -> Canvas {
+/// Home's menu with row `sel` selected, scrolled to show it, and the
+/// folder's card over it when `card` names one.
+fn home_menu(t: &Theme, stock: Option<&Path>, sel: usize, card: Option<&str>) -> Canvas {
     let mut c = home(t, stock, Layout::Grid, None);
     let row = |label, choice, count, keys| home::MenuRow {
         label,
@@ -384,13 +385,18 @@ fn home_menu(t: &Theme, stock: Option<&Path>) -> Canvas {
     };
     let rows = [
         row("Pin Store", None, None, "p"),
+        row("Folder", Some("None"), None, "o"),
         row("Layout", Some("Grid"), None, "l"),
         row("Find", None, None, "s"),
         row("Notifications", None, Some("2"), ""),
         row("Lock", None, None, "Tab"),
         row("Power", None, None, "Esc"),
     ];
-    home::draw_menu(&mut c, t, &rows, 4);
+    let top = home::menu_top(home::menu_fit(t), rows.len(), sel, 0);
+    home::draw_menu(&mut c, t, &rows, sel, top);
+    if let Some(name) = card {
+        gh0st_shell::folder_card::FolderCard::new("store.desktop", "Store", name).draw(&mut c, t);
+    }
     c
 }
 
@@ -443,13 +449,13 @@ fn low_battery(t: &Theme, stock: Option<&Path>) -> Canvas {
     t.f.big.draw(&mut c, x, inner.y + 24, "3%", t.c.critical);
     t.f.body
         .draw(&mut c, x, inner.y + 43, "Shutting down in 12 s", t.c.fg);
-    t.f.small.draw(
-        &mut c,
-        inner.x,
-        inner.bottom() - 2,
-        "Plug in the charger to cancel.",
-        t.c.muted,
+    let foot = gh0st_shell::power::LOW_FOOT;
+    assert!(
+        t.f.small.measure(foot) <= inner.w,
+        "the card holds its foot"
     );
+    t.f.small
+        .draw(&mut c, inner.x, inner.bottom() - 2, foot, t.c.muted);
     c
 }
 
@@ -490,9 +496,18 @@ fn every_screen_keeps_the_design_rules() {
 
 /// The shell's screens in a palette: the full set in Mint, or in each with
 /// `all`.
+/// The boot splash (`gh0st boot`), moving or at rest.
+fn boot(t: &Theme, phase: Option<u8>) -> Canvas {
+    let mut c = Canvas::new(t.m.width, t.m.height);
+    widgets::splash(&mut c, t, phase);
+    c
+}
+
 fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'static str, Canvas)> {
     {
-        let t = Theme::new(palette);
+        // At `GH0ST_SIZE`, so another screen's layout can be seen and linted.
+        let (w, h) = gh0st_ui::display::sim_size();
+        let t = Theme::sized(palette, w, h);
         let mut scenes: Vec<(&str, Canvas)> = vec![
             ("home-grid", home(&t, stock, Layout::Grid, None)),
             ("home-list", home(&t, stock, Layout::List, None)),
@@ -501,6 +516,8 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
             ("home-folders-list", folders(&t, stock, Layout::List, false)),
             ("home-folder-open", folders(&t, stock, Layout::Grid, true)),
             ("switcher", switcher_scene(&t, stock, 2, 1)),
+            ("boot", boot(&t, Some(96))),
+            ("boot-rest", boot(&t, None)),
             ("lock", lock(&t, None, true, None)),
             ("lock-unlocking", unlocking(&t, stock)),
             (
@@ -571,17 +588,6 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     false,
                 ),
             ),
-            (
-                "prompt-sudo",
-                ask(
-                    &t,
-                    Origin::Sudo(1),
-                    password("RaspyJack asks for root. Your password lets it in."),
-                    4,
-                    false,
-                    false,
-                ),
-            ),
         ];
         if all || palette.name == "Mint" {
             scenes.extend([
@@ -627,7 +633,9 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     "lock-notices",
                     lock(&t, None, true, Some((Tone::Info, "2 notifications"))),
                 ),
-                ("home-menu-lock", home_menu(&t, stock)),
+                ("home-menu-lock", home_menu(&t, stock, 5, None)),
+                ("home-menu-folder", home_menu(&t, stock, 1, None)),
+                ("home-folder-card", home_menu(&t, stock, 1, Some("Tools"))),
                 ("home-power", power(&t, false)),
                 ("home-power-hold", power(&t, true)),
                 ("bye-off", bye(&t, false, false)),

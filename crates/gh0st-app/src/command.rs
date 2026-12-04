@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 /// How a command was used. Actions get `Run`; toggles flip on any step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Step {
     /// Enter on its menu row, or its key.
     Run,
@@ -32,6 +33,13 @@ const CONFIRM: u8 = 4;
 const OPENS: u8 = 8;
 const OFF: u8 = 16;
 const CLOSES: u8 = 32;
+
+/// Whether every word of a key spec names a key.
+pub(crate) fn keys_ok(spec: &str) -> bool {
+    spec.split(' ')
+        .filter(|t| !t.is_empty())
+        .all(|t| Chord::parse(t).is_some())
+}
 
 /// One thing the user can do: a menu row, its keys, a line on the Keys
 /// screen and maybe a hint.
@@ -111,12 +119,7 @@ impl Command {
     /// forward on the second. The Keys screen and hints show them as the
     /// device's keys: PgUp shows as Fn+L.
     pub fn keys(mut self, spec: &'static str) -> Command {
-        debug_assert!(
-            spec.split(' ')
-                .filter(|t| !t.is_empty())
-                .all(|t| Chord::parse(t).is_some()),
-            "bad key spec {spec:?}"
-        );
+        debug_assert!(keys_ok(spec), "bad key spec {spec:?}");
         self.keys = spec;
         self
     }
@@ -129,7 +132,7 @@ impl Command {
         self
     }
 
-    /// A short word for the hint bar while typing: `("Tab", "show")`.
+    /// A short word for the hint bar while typing: `("Alt", "show")`.
     pub fn hint(mut self, label: &'static str) -> Command {
         self.hint = label;
         self
@@ -306,6 +309,16 @@ impl Commands {
         self
     }
 
+    /// The four arrows, as a grid moves or a picture is looked around:
+    /// commands `ids` named `labels`, left, right, up and down. Keys only,
+    /// held to repeat, and F, X, Z and C stand for them.
+    pub fn arrows(&mut self, ids: [u32; 4], labels: [&'static str; 4]) -> &mut Commands {
+        for ((id, label), key) in ids.into_iter().zip(labels).zip(["z", "c", "f", "x"]) {
+            self.add(Command::action(id, label).keys(key).keys_only().repeats());
+        }
+        self
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Command> {
         self.list.iter()
     }
@@ -415,6 +428,31 @@ const FN_LAYER: &[(char, u16)] = &[
     ('b', code::INSERT),
     ('h', code::HELP),
 ];
+
+/// The input code of a key as a pill prints it: `Enter`, `Bksp`, `5`, `s`,
+/// or `Fn h` for a key the Fn layer sends. None for a chord, a capital
+/// (Shift and the letter) or a symbol, which a lone press can't type.
+pub(crate) fn printed(key: &str) -> Option<u16> {
+    if let Some(ch) = key
+        .strip_prefix("Fn\u{a0}")
+        .or_else(|| key.strip_prefix("Fn+"))
+    {
+        let mut cs = ch.chars();
+        let c = cs.next()?.to_ascii_lowercase();
+        if cs.next().is_some() {
+            return None;
+        }
+        return FN_LAYER.iter().find(|f| f.0 == c).map(|f| f.1);
+    }
+    let mut cs = key.chars();
+    match (cs.next()?, cs.next()) {
+        (c @ ('a'..='z' | '0'..='9'), None) => keys::code_for_char(c),
+        _ => {
+            let low = key.to_ascii_lowercase();
+            NAMES.iter().find(|n| n.0 == low).map(|n| n.1)
+        }
+    }
+}
 
 /// The arrow each of F, X, Z and C stands for where letters move.
 const NAV: &[(char, keys::Nav)] = &[
@@ -592,6 +630,19 @@ mod tests {
         assert_eq!(c.keys_text(), "r Shift+Fn+L G Fn+F 1-9 Esc Ctrl+s");
         assert!(Chord::parse("Hyper+x").is_none());
         assert_eq!(Chord::parse("Ctrl++").map(|c| c.key), Some(K::Char('+')));
+    }
+
+    #[test]
+    fn a_printed_key_names_one_key_or_none() {
+        assert_eq!(printed("Enter"), Some(code::ENTER));
+        assert_eq!(printed("Bksp"), Some(code::BACKSPACE));
+        assert_eq!(printed("5"), Some(6));
+        assert_eq!(printed("s"), Some(31));
+        assert_eq!(printed("Fn\u{a0}h"), Some(code::HELP));
+        assert_eq!(printed("Fn+F"), Some(code::UP));
+        for none in ["T", "f x", "Fn\u{a0}Esc", "Ctrl+c", "?", "1-5", ""] {
+            assert_eq!(printed(none), None, "{none}");
+        }
     }
 
     #[test]

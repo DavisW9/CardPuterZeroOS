@@ -37,6 +37,7 @@ pub struct Backdrop {
 }
 
 /// A `w` x `h` 4-bit coverage mask starting at nibble `off` of `bits`.
+#[non_exhaustive]
 pub struct Mask4<'a> {
     pub w: i32,
     pub h: i32,
@@ -428,5 +429,14 @@ mod tests {
         assert_eq!(c.get(0, 0), 0);
         assert_eq!(c.get(10, 10), 0xffff);
         assert_eq!(c.get(10, 0), 0xffff);
+    }
+
+    #[test]
+    fn a_fill_past_the_right_edge_draws_nothing() {
+        let mut c = Canvas::new(10, 4);
+        c.fill(Rect::new(12, 0, 5, 4), 0xffff);
+        c.fill(Rect::new(0, 6, 5, 4), 0xffff);
+        c.fill_alpha(Rect::new(11, 1, 3, 3), 0xffff, 128);
+        assert!(c.pixels().iter().all(|&p| p == 0));
     }
 }

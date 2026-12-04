@@ -115,6 +115,12 @@ for o in $(sed -n 's/^dtoverlay=\([^,]*\).*/\1/p' "$build/bootfs/config.txt"); d
     grep -qx "::/overlays/$o.dtbo" "$build/overlays.list" || missing="$missing $o"
 done
 if [ -z "$missing" ]; then ok "all overlays in config.txt present"; else bad "missing overlays:$missing"; fi
+# Cap apps load this one at run time for the Cap CC1101's NFC chip.
+if grep -qx "::/overlays/spi0-spidev2-gpio22-overlay.dtbo" "$build/overlays.list"; then
+    ok "the Cap NFC overlay is present"
+else
+    bad "spi0-spidev2-gpio22-overlay missing"
+fi
 if mdir -b -i "$build/boot.vfat" ::/ | grep -qiE 'initramfs|2712|start4'; then
     bad "Pi 4/5 or initramfs files on the boot partition"
 else
@@ -142,6 +148,16 @@ if [ "$(stat -c %i "$tree/usr/bin/gh0st")" = "$(stat -c %i "$tree/usr/libexec/gh
     ok "gh0st-helper is a hard link to gh0st"
 else
     bad "gh0st-helper is not a hard link to gh0st"
+fi
+
+# Our systemd-user-sessions is systemd's but for network.target.
+u=etc/systemd/system/systemd-user-sessions.service
+strip() { grep -v '^#' "$1" | sed 's/ network\.target//'; }
+if diff -q <(strip "$tree/$u") <(strip "$tree/usr/lib/systemd/system/${u##*/}") > /dev/null &&
+   ! grep -v '^#' "$tree/$u" | grep -q 'network\.target'; then
+    ok "systemd-user-sessions matches systemd's, without network.target"
+else
+    bad "systemd-user-sessions drifted from systemd's copy"
 fi
 
 # Commands our binaries run.

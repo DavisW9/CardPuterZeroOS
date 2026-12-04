@@ -214,6 +214,10 @@ pub struct Drm {
 }
 
 impl Drm {
+    pub fn size(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+
     pub fn open(path: &Path, fbdev: String) -> io::Result<Drm> {
         let mut d = Drm {
             path: path.to_path_buf(),
@@ -465,10 +469,10 @@ impl crate::display::Display for Drm {
             .is_some_and(|fb| fb.overlay_set(slot, area, px, mask))
     }
 
-    fn overlay_clear(&mut self, slot: u8) {
-        if let Some(fb) = &mut self.overlay {
-            fb.overlay_clear(slot);
-        }
+    fn overlay_clear(&mut self, slot: u8) -> bool {
+        self.overlay
+            .as_mut()
+            .is_some_and(|fb| fb.overlay_clear(slot))
     }
 
     fn device(&self) -> String {
@@ -482,10 +486,10 @@ impl crate::display::Display for Drm {
 
     fn resume(&mut self) {
         self.overlay = None;
-        if self.open.is_none() {
-            if let Err(e) = self.attach() {
-                eprintln!("gh0st: DRM {}: {e}", self.path.display());
-            }
+        if self.open.is_none()
+            && let Err(e) = self.attach()
+        {
+            eprintln!("gh0st: DRM {}: {e}", self.path.display());
         }
     }
 }

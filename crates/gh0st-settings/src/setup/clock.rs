@@ -103,6 +103,7 @@ impl Page for DateTime {
                 self.job = None;
                 self.form.error(1, &why);
             }
+            _ => {}
         }
     }
 

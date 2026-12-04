@@ -1,11 +1,12 @@
 //! Mouse mode: the arrow keys move the pointer, faster the longer they
 //! are held. A timer runs only while a move key is down.
 
-use gh0st_app::gfx::Rect;
-use gh0st_app::gfx::widgets::{self, Hint, Pill};
 use gh0st_app::prelude::*;
 use gh0st_app::{KeyState, RawKey};
 use gh0st_core::keys::code;
+use gh0st_ui::Rect;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::widgets::{self, Pill};
 
 use crate::app::Shared;
 use crate::hid::report::Mouse as Report;
@@ -149,61 +150,85 @@ impl Mouse {
         }
     }
 
+    /// Scrolls the host a notch for each of the wheel's.
+    pub fn wheel(&self, s: &mut Shared, notches: i32) {
+        // The wheel turns down for positive notches; HID scrolls up.
+        let w = (-notches).clamp(-127, 127) as i8;
+        self.send(s, self.report(0, 0, w));
+    }
+
     /// `iphone`: the host is an iPhone, which shows a pointer only with
-    /// AssistiveTouch on.
+    /// AssistiveTouch on. A pointer presses the keycaps and the buttons'
+    /// keys as the keys would.
     pub fn draw(&self, ui: &mut Ui, iphone: bool) {
         let a = ui.area();
         let t = *ui.theme();
-        let c = ui.canvas();
         // A cross of keycaps on the left, lit while held.
         let cap = t.m.row_h;
         let gap = t.m.gap;
         let cx0 = a.x + t.m.pad + cap + gap;
         let cy0 = a.y + t.m.margin_v + cap + gap;
         let caps = [
-            ("f", 0, cx0, cy0 - cap - gap),
-            ("x", 1, cx0, cy0 + cap + gap),
-            ("z", 2, cx0 - cap - gap, cy0),
-            ("c", 3, cx0 + cap + gap, cy0),
+            ("f", code::F, 0, cx0, cy0 - cap - gap),
+            ("x", code::X, 1, cx0, cy0 + cap + gap),
+            ("z", code::Z, 2, cx0 - cap - gap, cy0),
+            ("c", code::C, 3, cx0 + cap + gap, cy0),
         ];
-        for (label, i, x, y) in caps {
+        for (label, key, i, x, y) in caps {
             let r = Rect::new(x, y, cap, cap);
             let (fill, ink) = if self.held[i] {
                 (t.c.accent, t.c.accent_fg)
             } else {
                 (t.c.surface, t.c.fg)
             };
+            let c = ui.canvas();
             c.round_rect(r, t.m.radius, fill);
             widgets::text_centre(c, t.f.small_bold, r, label, ink);
+            ui.hit(r, Target::Key(key));
         }
-        let pointer = Rect::new(cx0, cy0, cap, cap);
-        gh0st_app::gfx::icon::draw(
-            c,
+        let size = IconSize::Bar as i32;
+        icon::draw(
+            ui.canvas(),
             "mouse-pointer-2",
-            gh0st_app::gfx::icon::IconSize::Bar,
-            pointer.x + (cap - 16) / 2,
-            pointer.y + (cap - 16) / 2,
+            IconSize::Bar,
+            cx0 + (cap - size) / 2,
+            cy0 + (cap - size) / 2,
             t.c.muted,
         );
         // What the other keys do, on the right.
         let x = cx0 + 2 * (cap + gap) + t.m.pad * 2;
-        let lines: [(&str, &str, u8); 5] = [
-            ("Space", "click, drag", 1),
-            ("Bksp", "right click", 2),
-            ("p", "middle click", 4),
-            ("r v", "scroll", 0),
-            ("Shift", "faster", 0),
+        let lines: [(&str, &[u16], &str, u8); 5] = [
+            ("Space", &[code::SPACE], "click, drag", 1),
+            ("Bksp", &[code::BACKSPACE], "right click", 2),
+            ("p", &[P], "middle click", 4),
+            ("r v", &[R, V], "scroll", 0),
+            ("Shift", &[], "faster", 0),
         ];
         let mut y = a.y + t.m.margin_v;
-        for (keys, what, bit) in lines {
+        for (keys, codes, what, bit) in lines {
             let style = if bit != 0 && self.buttons & bit != 0 {
                 Pill::Main
             } else {
                 Pill::Normal
             };
+            let c = ui.canvas();
             let end = widgets::pills(c, &t, x, y, keys, style);
             let r = Rect::new(end + t.m.gap * 2, y, a.right() - end, t.m.pill_h);
-            widgets::text_in(c, t.f.small, r, what, t.c.muted);
+            let label_end = widgets::text_in(c, t.f.small, r, what, t.c.muted);
+            // One key takes its line; each of two takes its own pill.
+            if let [key] = codes {
+                ui.hit(
+                    Rect::new(x, y, label_end - x, t.m.pill_h),
+                    Target::Key(*key),
+                );
+            } else {
+                let mut px = x;
+                for (p, key) in keys.split(' ').zip(codes.iter()) {
+                    let pw = widgets::pills_w(&t, p);
+                    ui.hit(Rect::new(px, y, pw, t.m.pill_h), Target::Key(*key));
+                    px += pw + widgets::PILL_GAP;
+                }
+            }
             y += t.m.keys_line_h + t.m.gap;
         }
         if iphone {
@@ -213,26 +238,21 @@ impl Mouse {
                 a.w - 2 * t.m.pad,
                 t.m.pill_h,
             );
-            widgets::text_in(c, t.f.small, r, crate::words::IPHONE_POINTER, t.c.warning);
+            widgets::text_in(
+                ui.canvas(),
+                t.f.small,
+                r,
+                crate::words::IPHONE_POINTER,
+                t.c.warning,
+            );
             return;
         }
-        let hints = [
-            Hint {
-                key: "Fn\u{a0}Space",
-                label: "modes",
-            },
-            Hint {
-                key: "Fn\u{a0}h",
-                label: "keys",
-            },
-        ];
-        let w = widgets::key_row_w(&t, &hints);
-        widgets::key_row(
-            c,
-            &t,
-            a.x + (a.w - w) / 2,
-            a.bottom() - t.m.pill_h - t.m.margin_v,
-            &hints,
+        crate::pages::foot_keys(
+            ui,
+            &[
+                KeyHint::new("Fn\u{a0}Space", "modes").runs(crate::pages::session::PICK),
+                KeyHint::new("Fn\u{a0}h", "keys"),
+            ],
         );
     }
 }

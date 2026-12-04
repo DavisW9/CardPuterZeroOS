@@ -70,6 +70,13 @@ done
 exit $code
 "#;
 
+/// `apt-mark manual` takes a package off `unneeded`, as apt then keeps it.
+const APT_MARK: &str = r#"#!/bin/sh
+echo "apt-mark $*" >> "$FAKE/log"
+shift
+for n in "$@"; do grep -vx "$n" "$FAKE/unneeded" > "$FAKE/unneeded.new"; mv "$FAKE/unneeded.new" "$FAKE/unneeded"; done
+"#;
+
 const OK: &str = "#!/bin/sh\nexit 0\n";
 
 struct Sim {
@@ -96,6 +103,7 @@ impl Sim {
         for (n, body) in [
             ("apt-get", APT_GET),
             ("dpkg-query", DPKG_QUERY),
+            ("apt-mark", APT_MARK),
             ("apt-cache", OK),
             ("dpkg", OK),
         ] {
@@ -133,10 +141,10 @@ impl Sim {
         Sim { dir }
     }
 
-    /// A Store app installed whose catalog line names `extras`.
-    fn store_app(&self, extras: &str) {
+    /// A Store app installed.
+    fn store_app(&self) {
         let line = format!(
-            "app\tdemo\t1.0\t10\t{}\tGames\t-\tDemo\tA demo\tme\tMIT\thttps://x/d.deb\t\t\tdemo\t{extras}\n",
+            "app\tdemo\t1.0\t10\t{}\tGames\t-\tDemo\tA demo\tme\tMIT\thttps://x/d.deb\t\t\tdemo\n",
             "e".repeat(64)
         );
         let cat = format!("gh0st-store 1\ndate 1\nexpires 9999999999\n{line}");
@@ -247,23 +255,57 @@ fn remove_unused_takes_what_the_check_showed_and_lists_what_is_left() {
 }
 
 #[test]
-fn gh0st_the_kernel_set_and_store_extras_are_never_unused() {
+fn gh0st_and_the_kernel_set_are_never_unused() {
     let all = [
         "gh0st-term",
         "linux-image-6.18.50+rpt-rpi-v8",
         "raspi-firmware",
-        "libstdc++6",
         "libx",
     ];
     let sim = Sim::new("keep", &all, &all, &all);
-    sim.store_app("libstdc++6");
     let st = sim.autoremove();
     assert_eq!(st.outcome, Outcome::Ok, "{}", st.why);
-    for n in &all[..4] {
+    for n in &all[..3] {
         assert!(sim.installed().contains(&format!("{n}\n")), "{n} stays");
     }
     assert!(!sim.installed().contains("libx\n"));
     assert!(names(&st).is_empty(), "{:?}", st.unused);
+}
+
+#[test]
+fn the_stores_old_extras_are_marked_manual_once() {
+    let all = ["tzdata", "zstd", "libx", "python3-numpy"];
+    let unneeded = ["zstd", "libx", "python3-numpy"];
+    let sim = Sim::new("old-extras", &all, &unneeded, &unneeded);
+    sim.store_app();
+    let st = sim.autoremove();
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.why);
+    assert!(
+        sim.log().contains("apt-mark manual zstd python3-numpy\n"),
+        "{}",
+        sim.log()
+    );
+    let left = sim.installed();
+    assert!(
+        left.contains("zstd\n") && left.contains("python3-numpy\n"),
+        "{left}"
+    );
+    assert!(!left.contains("libx\n"), "{left}");
+
+    // Once: what becomes unused later is the user's to remove.
+    std::fs::write(sim.dir.join("unneeded"), "zstd\n").unwrap();
+    let st = sim.install();
+    assert_eq!(names(&st), ["zstd", "libnew"]);
+    assert_eq!(sim.log().matches("apt-mark").count(), 1, "{}", sim.log());
+}
+
+#[test]
+fn without_a_store_app_no_extras_are_kept() {
+    let sim = Sim::new("no-store", &["tzdata", "zstd"], &["zstd"], &["zstd"]);
+    let st = sim.autoremove();
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.why);
+    assert!(!sim.installed().contains("zstd\n"), "{}", sim.log());
+    assert!(!sim.log().contains("apt-mark"), "{}", sim.log());
 }
 
 #[test]

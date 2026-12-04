@@ -1,6 +1,8 @@
 [package]
 name = "gh0st-app"
-version.workspace = true
+# The SDK keeps its own version, apart from the OS (docs/sdk.md, Versions).
+# SDK v1 is 1.x here; Cargo needs all three numbers.
+version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -5,10 +5,10 @@ name: ci
 
 on:
   push:
-    branches: [main, dev]
-    paths: [crates/**, assets/**, docs/**, os/store/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/**, .github/workflows/ci.yml]
+    branches: [main, dev, sdk-v1, sdk]
+    paths: [crates/**, assets/**, docs/**, os/store/**, skills/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/**, .github/workflows/ci.yml]
   pull_request:
-    paths: [crates/**, assets/**, docs/**, os/store/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/**, .github/workflows/ci.yml]
+    paths: [crates/**, assets/**, docs/**, os/store/**, skills/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/**, .github/workflows/ci.yml]
   workflow_dispatch:
 
 permissions:
@@ -53,6 +53,19 @@ jobs:
         run: python3 -m unittest discover -s os/store
       - name: Device build
         run: cargo build --release --target aarch64-unknown-linux-musl
+      # libgh0st_app for C, C++ and Python apps: arm64 glibc, the runner's
+      # 2.39, which trixie's 2.41 runs. The image container builds the
+      # same kit against trixie itself (os/build.sh sdk). Only where an
+      # app developer would take it from: the SDK branches, main and PRs.
+      # The languages test above runs on every push.
+      - name: SDK kit
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/sdk-v1' || github.ref == 'refs/heads/sdk'
+        run: crates/gh0st-app-c/kit.sh target/sdk
+      - if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/sdk-v1' || github.ref == 'refs/heads/sdk'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh0st-app-sdk-1-arm64
+          path: target/sdk/gh0st-app-sdk-1-arm64.tar.gz
 
   # Real clients against our session services on a private bus: libsecret,
   # python keyring and secretstorage, git's libsecret helper, notify-send.

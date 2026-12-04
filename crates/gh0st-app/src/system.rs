@@ -131,9 +131,10 @@ pub fn kernel() -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// The gh0st version, as Cargo.toml has it.
+/// Gh0st OS's version this app was built with, as `0.5.2`. Not the SDK's:
+/// that is [`SDK`](crate::SDK).
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    gh0st_core::VERSION
 }
 
 /// The image build: its time and commit, the part after `+` in the deb

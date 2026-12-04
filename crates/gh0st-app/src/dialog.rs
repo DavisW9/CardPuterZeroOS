@@ -1,8 +1,8 @@
 //! Dialogs: a card over the page that takes every key until it closes.
 //! `Cx::ask` opens one; `Page::answer` hears how it ended.
 
+use crate::hit::{HitMap, Target};
 use gh0st_core::keys::{Key as RawKey, State, code};
-use gh0st_ui::font::Font;
 use gh0st_ui::widgets::{self, Hint};
 use gh0st_ui::{Canvas, Rect, Theme};
 
@@ -46,12 +46,13 @@ pub(crate) struct Field {
     pub text: String,
     pub placeholder: String,
     pub masked: bool,
-    /// A password: Tab shows or hides it.
+    /// A password: Alt shows or hides it.
     pub secret: bool,
 }
 
 /// How a dialog ended.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Answer {
     /// Enter, or the held chip. The field's text, empty without one. Wipe
     /// a password once used.
@@ -90,7 +91,7 @@ impl Dialog {
         }
     }
 
-    /// A password: dots, and Tab shows it.
+    /// A password: dots, and Alt shows it.
     pub fn password(title: &str) -> Dialog {
         Dialog {
             field: Some(Field {
@@ -101,6 +102,13 @@ impl Dialog {
             }),
             ..Dialog::new(title)
         }
+    }
+
+    /// The user's own password, before a root change or before a secret
+    /// shows. Every app asks with this card, so it reads the same
+    /// everywhere.
+    pub fn device_password() -> Dialog {
+        Dialog::password("Password required").placeholder("Your password")
     }
 
     /// A question to read before deciding: Enter does it, Esc doesn't.
@@ -197,7 +205,7 @@ impl Dialog {
     pub fn hints(&self) -> Vec<(&str, &str)> {
         let mut h = vec![("Esc", self.no.as_str())];
         if let Some(f) = self.field.as_ref().filter(|f| f.secret) {
-            h.push(("Tab", if f.masked { "show" } else { "hide" }));
+            h.push(("Alt", if f.masked { "show" } else { "hide" }));
         }
         if !self.hold {
             h.push(("Enter", self.yes.as_str()));
@@ -228,17 +236,19 @@ impl Dialog {
             return Out::Nothing;
         };
         match k.code {
-            code::TAB if f.secret && k.state == State::Press => f.masked = !f.masked,
+            code::LEFTALT | code::RIGHTALT if f.secret && k.state == State::Press && !k.ctrl => {
+                f.masked = !f.masked
+            }
             code::BACKSPACE => {
                 f.text.pop();
                 self.error = None;
             }
             _ => {
-                if let Some(c) = k.ch.filter(|c| !c.is_control() && !k.ctrl && !k.alt) {
-                    if f.text.len() + c.len_utf8() <= MAX {
-                        f.text.push(c);
-                        self.error = None;
-                    }
+                if let Some(c) = k.ch.filter(|c| !c.is_control() && !k.ctrl && !k.alt)
+                    && f.text.len() + c.len_utf8() <= MAX
+                {
+                    f.text.push(c);
+                    self.error = None;
                 }
             }
         }
@@ -270,6 +280,12 @@ impl Dialog {
     /// The card, over `area` dimmed. The runtime draws it, and the bars;
     /// mockups may call this.
     pub fn draw(&self, c: &mut Canvas, t: &Theme, area: Rect) {
+        self.draw_marked(c, t, area, &mut HitMap::default());
+    }
+
+    /// [`draw`](Dialog::draw), marking the card and its keys for a pointer:
+    /// a press on a key presses it, and the card's ground does nothing.
+    pub(crate) fn draw_marked(&self, c: &mut Canvas, t: &Theme, area: Rect, hits: &mut HitMap) {
         widgets::scrim(c, t, area);
         let edge = if self.danger {
             t.c.critical
@@ -286,7 +302,7 @@ impl Dialog {
         let lines = if self.line.is_empty() {
             Vec::new()
         } else {
-            wrap(font, &self.line, w - 2 * t.m.card_inset, MAX_LINES)
+            gh0st_ui::text::wrap_max(font, &self.line, w - 2 * t.m.card_inset, MAX_LINES)
         };
         let lines_h = lines.len() as i32 * t.m.line_h;
         // The blocks, top to bottom: a field and what is wrong with it, text,
@@ -308,6 +324,7 @@ impl Dialog {
         let h = widgets::card_h(t, body_h);
         let r = Rect::new(t.m.dialog_margin, area.y + (area.h - h).max(0) / 2, w, h);
         let body = widgets::card(c, t, r, &self.title, edge);
+        hits.add(r, Target::Raw(crate::menu::COVER));
         let mut y = body.y;
         if let Some(f) = &self.field {
             let fr = Rect::new(body.x, y, body.w, t.m.field_h);
@@ -334,6 +351,13 @@ impl Dialog {
                 });
             }
             widgets::key_row(c, t, body.x, y, &hints);
+            let mut x = body.x;
+            for h in &hints {
+                let w = widgets::key_row_w(t, std::slice::from_ref(h));
+                let r = Rect::new(x, y, w, t.m.pill_h);
+                crate::ui::mark_key(hits, t, r, area, h.key);
+                x += w + widgets::KEY_ROW_GAP;
+            }
             // With Enter in the row there is no room, and the red chip on 7
             // names the held answer.
             if let Some(word) = self.held_word().filter(|_| self.hold) {
@@ -349,30 +373,6 @@ impl Dialog {
 /// The most lines a dialog's text takes. Past them the last ends in an
 /// ellipsis.
 const MAX_LINES: usize = 3;
-
-/// Wraps `s` in `font` to `w`, at most `max` lines: the rest joins the last,
-/// which then elides.
-fn wrap(font: Font, s: &str, w: i32, max: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in s.split(' ') {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if font.measure(&next) > w && !line.is_empty() && lines.len() + 1 < max {
-            lines.push(std::mem::take(&mut line));
-            line = word.to_string();
-        } else {
-            line = next;
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
 
 #[cfg(test)]
 mod tests {
@@ -402,10 +402,27 @@ mod tests {
     }
 
     #[test]
+    fn alt_shows_and_hides_a_password_and_tab_does_not() {
+        let mut d = Dialog::password("Password");
+        let key = |code| RawKey {
+            code,
+            ch: None,
+            text: None,
+            ..typed('a')
+        };
+        d.key(&key(code::TAB));
+        assert_eq!(d.hints()[1], ("Alt", "show"));
+        d.key(&key(code::LEFTALT));
+        assert_eq!(d.hints()[1], ("Alt", "hide"));
+        d.key(&key(code::RIGHTALT));
+        assert_eq!(d.hints()[1], ("Alt", "show"));
+    }
+
+    #[test]
     fn text_past_three_lines_joins_the_last() {
         let t = Theme::default();
         let long = "word ".repeat(80);
-        let lines = wrap(t.f.small, &long, 200, MAX_LINES);
+        let lines = gh0st_ui::text::wrap_max(t.f.small, &long, 200, MAX_LINES);
         assert_eq!(lines.len(), MAX_LINES);
         assert!(
             t.f.small.measure(&lines[2]) > 200,

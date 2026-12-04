@@ -122,7 +122,7 @@ impl Page for Home {
         self.watch = self.kr.borrow().fd().map(|fd| cx.watch(fd));
     }
 
-    fn resume(&mut self, _: &mut Cx) {
+    fn uncovered(&mut self, _: &mut Cx) {
         self.reload();
     }
 
@@ -148,10 +148,10 @@ impl Page for Home {
                 return;
             }
             (State::Locked, Key::Soft(6)) => {
-                if self.waiting.is_none() {
-                    if let Begun::Waiting(w) = begin(&self.kr, cx, |b| b.unlock()) {
-                        self.waiting = Some(w);
-                    }
+                if self.waiting.is_none()
+                    && let Begun::Waiting(w) = begin(&self.kr, cx, |b| b.unlock())
+                {
+                    self.waiting = Some(w);
                 }
                 self.reload();
                 return;
@@ -175,10 +175,8 @@ impl Page for Home {
             .waiting
             .as_ref()
             .is_some_and(|w| ended(&self.kr, w).is_some());
-        if ended {
-            if let Some(w) = self.waiting.take() {
-                finish(cx, w);
-            }
+        if ended && let Some(w) = self.waiting.take() {
+            finish(cx, w);
         }
         if self.kr.borrow_mut().changed() || ended {
             self.reload();
@@ -265,15 +263,15 @@ impl Page for Items {
         self.reload();
     }
 
-    fn resume(&mut self, _: &mut Cx) {
+    fn uncovered(&mut self, _: &mut Cx) {
         self.reload();
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if let Some(Action::Open(i)) = self.list.key(key) {
-            if let Some((row, app)) = self.rows.get(i) {
-                cx.push(Item::new(self.kr.clone(), row.clone(), app.clone()));
-            }
+        if let Some(Action::Open(i)) = self.list.key(key)
+            && let Some((row, app)) = self.rows.get(i)
+        {
+            cx.push(Item::new(self.kr.clone(), row.clone(), app.clone()));
         }
     }
 

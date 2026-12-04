@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Addr {
     Path(PathBuf),
     Abstract(Vec<u8>),

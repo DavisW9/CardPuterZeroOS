@@ -73,8 +73,11 @@ impl Pty {
             check(libc::grantpt(m))?;
             check(libc::unlockpt(m))?;
         }
-        // SAFETY: ptsname returns a static buffer, copied before any other
-        // call; the app has one thread.
+        // ptsname returns a static buffer. The app has one thread, but
+        // tests open terminals on several: a lock keeps each name whole.
+        static NAME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let held = NAME.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the buffer is copied before the lock is let go.
         let name = unsafe {
             let p = libc::ptsname(m);
             if p.is_null() {
@@ -82,6 +85,7 @@ impl Pty {
             }
             CStr::from_ptr(p).to_string_lossy().into_owned()
         };
+        drop(held);
         let slave = OpenOptions::new()
             .read(true)
             .write(true)

@@ -1,8 +1,9 @@
 //! The app menu and Help. Key 8 opens the menu in every app, Fn+H opens
 //! Help. The SDK builds both from the commands of the page in front, and
-//! adds Help and Close app to the menu. The rules are in docs/design.md.
+//! adds Help, Home and Close app to the menu. The rules are in docs/design.md.
 
 use crate::command::{Command, Commands, Hit, Kind, Step};
+use crate::hit::{HitMap, Target};
 use gh0st_core::keys::{Key as RawKey, Nav, State, code};
 use gh0st_ui::widgets::{self, Trailing};
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -10,7 +11,14 @@ use std::cell::Cell;
 
 /// Ids of the rows the SDK adds. Pages keep their ids below these.
 pub(crate) const HELP: u32 = u32::MAX - 1;
+pub(crate) const HOME: u32 = u32::MAX - 2;
 pub(crate) const CLOSE_APP: u32 = u32::MAX;
+
+/// The list number the menu's rows carry as pointer targets: no page's.
+pub(crate) const MENU_LIST: u8 = u8::MAX;
+/// An overlay's own ground, as a pointer target: a press there does
+/// nothing, where a press off it closes the overlay.
+pub(crate) const COVER: u32 = u32::MAX;
 
 /// What a key in the menu asks of the runtime.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +32,8 @@ pub(crate) enum Out {
         close: bool,
     },
     Help,
+    /// Ask the shell to go home, as the Home key does.
+    Home,
     Quit,
 }
 
@@ -37,6 +47,8 @@ pub(crate) struct Menu {
     pub owner: usize,
     /// Close app is offered.
     closable: bool,
+    /// Home is offered: the shell takes it.
+    home: bool,
     cmds: Commands,
     /// The menu's rows in display order, as indices into `cmds`.
     rows: Vec<usize>,
@@ -50,10 +62,18 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    pub fn new(owner: usize, cmds: Commands, select: Option<u32>, closable: bool) -> Menu {
+    /// `closable` adds Close app, `home` the Home row a shell takes.
+    pub fn new(
+        owner: usize,
+        cmds: Commands,
+        select: Option<u32>,
+        closable: bool,
+        home: bool,
+    ) -> Menu {
         let mut m = Menu {
             owner,
             closable,
+            home,
             cmds: Commands::new(),
             rows: Vec::new(),
             lines: Vec::new(),
@@ -76,6 +96,9 @@ impl Menu {
         let grouped = cmds.iter().any(|c| c.in_menu() && !c.group.is_empty());
         cmds.group(if grouped { "App" } else { "" });
         cmds.add(Command::action(HELP, "Help").opens());
+        if self.home {
+            cmds.add(Command::action(HOME, "Home"));
+        }
         if self.closable {
             cmds.add(Command::action(CLOSE_APP, "Close app").confirm());
         }
@@ -133,6 +156,15 @@ impl Menu {
             self.changed = Some(id);
         }
         out
+    }
+
+    /// How many rows lie past the selection, down or up: as far as a
+    /// wheel goes. The arrows wrap; a wheel stops at the ends.
+    pub fn room(&self, down: bool) -> usize {
+        match down {
+            true => self.rows.len().saturating_sub(self.sel + 1),
+            false => self.sel,
+        }
     }
 
     fn key_inner(&mut self, k: &RawKey) -> Out {
@@ -210,6 +242,7 @@ impl Menu {
                 self.armed = false;
                 match id {
                     HELP => Out::Help,
+                    HOME => Out::Home,
                     CLOSE_APP => Out::Quit,
                     _ => Out::Run {
                         id,
@@ -261,14 +294,8 @@ impl Menu {
         first
     }
 
-    pub fn draw(&self, c: &mut Canvas, t: &Theme, panel: Rect) {
-        c.set_clip(panel);
-        c.fill(panel, t.c.bg);
-        let x = panel.x + t.m.margin;
-        let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
-        let top = panel.y + 2;
-        let h = panel.h - 4;
-        let first = self.scroll(t, h);
+    /// The menu over `panel`, with its rows marked in `hits` for a pointer.
+    pub fn draw(&self, c: &mut Canvas, t: &Theme, panel: Rect, hits: &mut HitMap) {
         let keys: Vec<String> = self
             .rows
             .iter()
@@ -280,6 +307,12 @@ impl Menu {
             .max()
             .unwrap_or(0)
             .min(t.m.keys_col_max);
+        c.set_clip(panel);
+        c.fill(panel, t.c.bg);
+        let x = panel.x + t.m.margin;
+        let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
+        let (top, h) = (panel.y + 2, panel.h - 4);
+        let first = self.scroll(t, h);
         let mut y = top;
         let mut shown = 0;
         for line in &self.lines[first..] {
@@ -293,21 +326,15 @@ impl Menu {
                 Line::Item(n) => {
                     let cmd = &self.cmds.list[self.rows[n]];
                     let selected = n == self.sel;
-                    let trailing = match &cmd.kind {
-                        _ if selected && self.armed => Trailing::Alert("Press again"),
-                        Kind::Action if cmd.opening() => Trailing::Chevron,
-                        Kind::Action => Trailing::None,
-                        Kind::Toggle(on) => Trailing::Toggle(*on),
-                        Kind::Choice(v) => Trailing::Choice(v),
-                    };
-                    let row = widgets::Row {
-                        icon: None,
-                        tint: t.c.accent,
-                        label: &cmd.label,
-                        trailing,
-                    };
+                    let row = self.row(t, cmd, selected);
                     let dim = !cmd.is_on();
                     widgets::menu_row(c, t, r, &row, &keys[n], keys_w, selected, dim);
+                    let target = Target::Row {
+                        list: MENU_LIST,
+                        i: n,
+                        at: self.sel,
+                    };
+                    hits.add(r, target);
                 }
             }
             y += lh;
@@ -315,6 +342,22 @@ impl Menu {
         }
         let track = Rect::new(x, top, w, h);
         widgets::scrollbar(c, t, track, first, shown, self.lines.len());
+    }
+
+    fn row<'a>(&self, t: &Theme, cmd: &'a Command, selected: bool) -> widgets::Row<'a> {
+        let trailing = match &cmd.kind {
+            _ if selected && self.armed => Trailing::Armed,
+            Kind::Action if cmd.opening() => Trailing::Chevron,
+            Kind::Action => Trailing::None,
+            Kind::Toggle(on) => Trailing::Toggle(*on),
+            Kind::Choice(v) => Trailing::Choice(v),
+        };
+        widgets::Row {
+            icon: None,
+            tint: t.c.accent,
+            label: &cmd.label,
+            trailing,
+        }
     }
 }
 
@@ -356,12 +399,23 @@ const EVERYWHERE: &[(&str, &str)] = &[
     ("Fn h", "This help"),
 ];
 
+/// The heading over the chips' keys in Help. Only the CardputerZero has
+/// them under its screen.
+pub(crate) fn chips_head(keys_under: bool) -> &'static str {
+    if keys_under {
+        "Under the screen"
+    } else {
+        "Number keys"
+    }
+}
+
 impl Sheet {
     /// `about`: the page's own words, wrapped. `under`: the chips on screen,
-    /// by key, then the menu. `keys`: what Esc and Enter do here. Then the
-    /// page's commands, then the keys that work everywhere.
+    /// by key, then the menu, under `chips_head`. `keys`: what Esc and Enter
+    /// do here. Then the page's commands, then the keys that work everywhere.
     pub fn new<'a>(
         about: Vec<String>,
+        chips_head: &'static str,
         under: Vec<(String, String)>,
         keys: Vec<(String, String)>,
         cmds: impl Iterator<Item = &'a Command>,
@@ -380,7 +434,7 @@ impl Sheet {
             lines.push(Entry::Head("About"));
             lines.extend(about.into_iter().map(Entry::Text));
         }
-        for (head, list) in [("Under the screen", under), ("Keys", keys)] {
+        for (head, list) in [(chips_head, under), ("Keys", keys)] {
             if list.is_empty() {
                 continue;
             }
@@ -424,6 +478,15 @@ impl Sheet {
             visible: Cell::new(1),
             menu,
         }
+    }
+
+    /// What Help says key `keys` does.
+    #[cfg(test)]
+    pub fn says(&self, keys: &str) -> Option<&str> {
+        self.lines.iter().find_map(|e| match e {
+            Entry::Key { keys: k, label, .. } if k == keys => Some(label.as_str()),
+            _ => None,
+        })
     }
 
     pub fn key(&mut self, k: &RawKey) -> SheetOut {
@@ -500,7 +563,7 @@ mod tests {
         cs.add(Command::choice(2, "Text size", "8x14").keys("r t"));
         cs.add(Command::toggle(3, "Top bar", true).keys("b"));
         cs.add(Command::action(4, "Scroll up").keys("f").keys_only());
-        Menu::new(0, cs, None, true)
+        Menu::new(0, cs, None, true, false)
     }
 
     #[test]
@@ -581,7 +644,8 @@ mod tests {
         let under = vec![("5".to_string(), "Find".to_string())];
         let keys = vec![("Esc".to_string(), "Back".to_string())];
         let about = vec!["Where the data comes from.".to_string()];
-        let s = Sheet::new(about, under, keys, cs.iter(), None);
+        let s = Sheet::new(about, chips_head(true), under, keys, cs.iter(), None);
+        assert_eq!(chips_head(false), "Number keys", "no keys under a TV");
         let heads: Vec<&str> = s
             .lines
             .iter()
@@ -609,9 +673,9 @@ mod tests {
         let mut c = Canvas::new(t.m.width, t.m.height);
         let mut cs = Commands::new();
         cs.add(Command::choice(1, "Magnify grid", "132x43").keys("r t"));
-        let m = Menu::new(0, cs, None, true);
+        let m = Menu::new(0, cs, None, true, false);
         let panel = Rect::new(0, t.m.bar_h, t.m.width, t.m.height - t.m.bar_h - t.m.hint_h);
-        m.draw(&mut c, &t, panel);
+        m.draw(&mut c, &t, panel, &mut HitMap::default());
         let label = t.f.body_bold.measure("Magnify grid");
         let value = t.f.small.measure("132x43") + 2 * t.f.small_bold.measure("\u{203a}") + 12;
         let row = t.m.width - 2 * t.m.margin - 4 - 9 - 8;

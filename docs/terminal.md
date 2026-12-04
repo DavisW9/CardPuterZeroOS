@@ -6,7 +6,9 @@ CLI page and runs `Terminal=true` apps (`apps.md`).
 ## On the screen
 
 Two layouts; the menu's Grid row, or `m` in scroll mode, switches. The table gives what fits on the
-screen at each size.
+panel at each size. A bigger screen fits more cells of the same size:
+Fit gives programs more rows and columns, and magnify shows more of its
+grid.
 
 | Terminus | Cells | Fits, top bar on | Fits, top bar off |
 |---|---|---|---|
@@ -36,6 +38,9 @@ in one cell. Icons outside the set draw as boxes.
 - **Fit.** Programs see what fits at the current size. A zoom reflows the
   text: lines that autowrapped join and wrap again at the new width.
 
+Scrolled back into history, the scroll mark every app's lists have shows
+on the right edge: where the screen is among the lines kept.
+
 ## Keys
 
 Typing goes to the program as xterm sends it: Ctrl with letters and symbols
@@ -53,11 +58,10 @@ Delete. Not measured on the device yet.
 - Shift+Fn+L (Shift+PgUp) enters scroll mode a page back. Shift+Fn+M pages
   forward.
 - **Esc tapped while typing opens the menu.** Its first row, Send Esc,
-  sends Esc to the program, and Close app is its last. Held 0.7 s, Esc
-  closes the terminal, with the same toast as every app. A program also gets Esc from
+  sends Esc to the program, and Close app is its last. A program also gets Esc from
   **Fn+Esc**, or Ctrl+[. The first run says so. In scroll mode, find and
   select, Esc steps back out.
-- If the terminal hangs, holding Esc 3 s makes the shell close it.
+- Holding Esc 3 s makes the shell close the terminal, as every app.
 
 **An Esc tap opens the menu**, and so does 8 in Help (Fn+H). Rows, most used first:
 
@@ -71,7 +75,7 @@ Delete. Not measured on the device yet.
 | | Find, Paste | `n` `p` |
 | Tabs | New tab, Tab `‹ 1 of 2 ›`, Close tab | `o` `Tab` `w` |
 | Settings | Top bar, More settings | `b`, `s` |
-| App | Help, Close app | none |
+| App | Help, Home (under the shell), Close app | none |
 
 Text size, Grid, Tab and Top bar change in place: Z and C step them,
 Enter steps forward, and the menu stays open. The other rows close it and
@@ -80,7 +84,10 @@ the menu is open.
 
 **Scroll mode.** Typing stops and letters become shortcuts. The hint bar
 shows the main keys, and `h` shows them all. The menu's rows work by their
-keys here too:
+keys here too. Scroll, select and find put their keys in the bar every app
+has, over rows the grid keeps, so a mode never resizes what programs see.
+Find types in the search bar, with older and newer on its right as far as
+they fit:
 
 | Key | Does |
 |---|---|
@@ -158,7 +165,16 @@ as `cat` of a file full of them, gets a few, as in xterm.
   text may come from a remote host.
 - Focus reports (mode 1004) go out when the terminal comes to the front or
   goes behind, and when the tab changes.
-- No title reports and no mouse.
+- No title reports and no mouse: a program never sees the pointer. The
+  wheel scrolls back through history, three rows a notch, from typing
+  too, as Shift+PgUp does; in select mode it moves the head. A mouse drag
+  over the text selects it, as on a desktop: past 6 px it opens select
+  mode from the cell pressed to the one under the pointer, the output held
+  still, and select mode's keys copy it. Held over the top or the foot it
+  moves the head a row every 40 ms, back through history. A click alone
+  does nothing. A finger's drag scrolls instead, a row for each row it
+  passes, as the wheel does. A press on a key printed on the bar presses
+  it.
 - A program that opens the panel (`/dev/fb_lcd`) and draws on it gets the
   screen: the terminal draws nothing until the program closes it, then
   draws its screen again. Stock apps run with `Terminal=true` do this.

@@ -225,12 +225,12 @@ impl Notifications {
                 for b in get("buttons").and_then(Value::as_array).unwrap_or(&[]) {
                     let label = b.get("label").map(Value::inner).and_then(Value::as_str);
                     let action = b.get("action").map(Value::inner).and_then(Value::as_str);
-                    if let (Some(l), Some(a)) = (label, action) {
-                        if chips.len() < notice::MAX_ACTIONS {
-                            let id = format!("a{}", chips.len());
-                            chips.push((id.clone(), plain(l)));
-                            targets.push((a.to_string(), target(b.get("target"))));
-                        }
+                    if let (Some(l), Some(a)) = (label, action)
+                        && chips.len() < notice::MAX_ACTIONS
+                    {
+                        let id = format!("a{}", chips.len());
+                        chips.push((id.clone(), plain(l)));
+                        targets.push((a.to_string(), target(b.get("target"))));
                     }
                 }
                 let mut default = String::new();

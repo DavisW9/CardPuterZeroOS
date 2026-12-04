@@ -54,7 +54,7 @@ pub fn secure_path(shared: &Path) -> PathBuf {
 }
 
 /// What an app may use, per app: `gh0st.app.<id>.<leaf>`.
-pub const GRANTS: [&str; 5] = ["isolate", "network", "camera", "mic", "input"];
+pub const GRANTS: [&str; 6] = ["isolate", "network", "camera", "mic", "input", "keyboard"];
 
 /// A key that changes what runs, what locks, or what an app may reach.
 pub fn is_secure(k: &str) -> bool {
@@ -63,9 +63,9 @@ pub fn is_secure(k: &str) -> bool {
         key::LOCK_AFTER,
         key::TERMINAL,
         key::STORE_MIRROR,
-        key::STORE_ROOT_ASKED,
         key::RECENT_REMEMBER,
         key::CLIPBOARD_KEEP,
+        key::DRIVE_AUTOMOUNT,
     ];
     KEYS.contains(&k)
         || k.strip_prefix("gh0st.app.")
@@ -147,9 +147,6 @@ pub mod key {
     pub const STORE_MIRROR: &str = "gh0st.store.mirror";
     /// The Store's home: `grid` or `list`.
     pub const STORE_LAYOUT: &str = "gh0st.store.layout";
-    /// Apps the Store asked about root, by desktop stem, space between:
-    /// it asks once per app, at install or at the update that adds root.
-    pub const STORE_ROOT_ASKED: &str = "gh0st.store.root_asked";
     /// Add files opened to the shared recent list. Off: nothing is added.
     pub const RECENT_REMEMBER: &str = "gh0st.recent.remember";
     /// Keep what was copied through the lock. Off: the lock clears it.
@@ -157,6 +154,9 @@ pub mod key {
     /// The picture behind home and the lock: a built-in's name, `picture`
     /// for the user's own crop, or `off`.
     pub const WALLPAPER: &str = "gh0st.wallpaper";
+    /// The shell mounts a USB drive when it is plugged in. Off: nothing
+    /// mounts, and every app loses sight of new drives.
+    pub const DRIVE_AUTOMOUNT: &str = "gh0st.drives.automount";
 }
 
 /// The picture home and the lock show when none is set.
@@ -303,6 +303,10 @@ impl Config {
 
     pub fn sounds(&self) -> bool {
         self.get_bool(key::SOUNDS).unwrap_or(true)
+    }
+
+    pub fn drive_automount(&self) -> bool {
+        self.get_bool(key::DRIVE_AUTOMOUNT).unwrap_or(true)
     }
 
     pub fn dark_secs(&self) -> i64 {
@@ -458,7 +462,9 @@ fn holder_stopped(f: &std::fs::File) -> bool {
 
 /// Writes through a temp file named for this process and this write, so two
 /// saving at once never write the same temp file, then fsync and rename.
-/// The file keeps its mode: a private one stays private. A symlink is
+/// The file keeps its mode: a private one stays private. Group and world
+/// write never carry over, and a new file is 0644: root writes through
+/// this, and a file others can write would be theirs to change. A symlink is
 /// replaced by a file, as GLib's `g_file_set_contents` does. Followed, a
 /// link in a folder a user can write would aim a root write anywhere.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -470,20 +476,19 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
     let mode = std::fs::metadata(path)
         .ok()
-        .map(|m| m.permissions().mode() & 0o777);
+        .map_or(0o644, |m| m.permissions().mode() & 0o755);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(mode.unwrap_or(0o666))
+        .mode(mode)
         .open(&tmp)?;
-    // The umask may have narrowed it: the old mode exactly, before any data.
-    let r = match mode {
-        Some(m) => f.set_permissions(std::fs::Permissions::from_mode(m)),
-        None => Ok(()),
-    }
-    .and_then(|_| f.write_all(data))
-    .and_then(|_| f.sync_all());
+    // Exactly, before any data: the umask may have narrowed it, or a
+    // caller's (pkexec keeps it) widened it.
+    let r = f
+        .set_permissions(std::fs::Permissions::from_mode(mode))
+        .and_then(|_| f.write_all(data))
+        .and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = r {
         let _ = std::fs::remove_file(&tmp);
@@ -625,49 +630,7 @@ impl Parser<'_> {
     }
 
     fn string(&mut self) -> Option<String> {
-        if self.s.get(self.i) != Some(&b'"') {
-            return None;
-        }
-        self.i += 1;
-        let mut out = Vec::new();
-        while let Some(&b) = self.s.get(self.i) {
-            self.i += 1;
-            match b {
-                b'"' => return String::from_utf8(out).ok(),
-                b'\\' => {
-                    let e = *self.s.get(self.i)?;
-                    self.i += 1;
-                    match e {
-                        b'n' => out.push(b'\n'),
-                        b't' => out.push(b'\t'),
-                        b'r' => out.push(b'\r'),
-                        b'b' => out.push(8),
-                        b'f' => out.push(12),
-                        b'u' => {
-                            let hex = std::str::from_utf8(self.s.get(self.i..self.i + 4)?).ok()?;
-                            self.i += 4;
-                            let mut cp = u32::from_str_radix(hex, 16).ok()?;
-                            if (0xd800..0xdc00).contains(&cp)
-                                && self.s.get(self.i..self.i + 2) == Some(b"\\u")
-                            {
-                                let lo = std::str::from_utf8(self.s.get(self.i + 2..self.i + 6)?)
-                                    .ok()?;
-                                let lo = u32::from_str_radix(lo, 16).ok()?;
-                                if (0xdc00..0xe000).contains(&lo) {
-                                    self.i += 6;
-                                    cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-                                }
-                            }
-                            let ch = char::from_u32(cp).unwrap_or('\u{fffd}');
-                            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-                        }
-                        other => out.push(other),
-                    }
-                }
-                _ => out.push(b),
-            }
-        }
-        None
+        crate::json::string(self.s, &mut self.i)
     }
 }
 
@@ -793,6 +756,16 @@ mod tests {
         assert_eq!(c.get_int("brightness"), None);
     }
 
+    #[test]
+    fn drives_mount_on_insert_until_turned_off() {
+        let path = scratch("automount");
+        let mut c = Config::load(&path);
+        assert!(c.drive_automount());
+        c.set_bool(key::DRIVE_AUTOMOUNT, false);
+        c.save().unwrap();
+        assert!(!Config::load(&path).drive_automount());
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gh0st-config-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -807,6 +780,8 @@ mod tests {
         assert!(is_secure("gh0st.app.zsynth_desktop.network"));
         assert!(is_secure("gh0st.app.zsynth_desktop.isolate"));
         assert!(is_secure("gh0st.app.zsynth_desktop.input"));
+        assert!(is_secure("gh0st.app.zsynth_desktop.keyboard"));
+        assert!(is_secure(key::DRIVE_AUTOMOUNT));
         assert!(!is_secure("gh0st.app.zsynth_desktop.background"));
         assert!(!is_secure(key::PALETTE));
         assert!(!is_secure("brightness"));
@@ -976,6 +951,21 @@ mod tests {
         let map = parse(r#"{"s": "\ud800\u0041", "t": "\ud83d\ude00"}"#).unwrap();
         assert_eq!(map["s"], Value::Str("\u{fffd}A".into()));
         assert_eq!(map["t"], Value::Str("\u{1f600}".into()));
+    }
+
+    #[test]
+    fn a_written_file_is_never_others_to_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch("others");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o644, "new: 0644, whatever the umask");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o644, "group and world write never carry over");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&path, b"{}").unwrap();
+        assert_eq!(mode(&path), 0o600, "a private one stays private");
     }
 
     #[test]

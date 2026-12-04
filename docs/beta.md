@@ -1,7 +1,7 @@
 # Gh0st OS beta: notes for testers
 
 Gh0st OS for the M5Stack CardputerZero. This is a beta build. It is ready to
-use every day, but it can still break, and the SDK can still change.
+use every day, but it can still break. Apps built on SDK v1 keep working.
 Flashing it erases the card.
 
 ## What you need
@@ -40,7 +40,7 @@ scripts/flash.sh gh0st-release-DATE.img.xz /dev/diskN
 
 ## First boot
 
-Put the card in and power on. The M5Stack logo shows, then setup, within
+Put the card in and power on. The Gh0st OS mark shows, then setup, within
 about 15 seconds. On the first boot the device grows its one partition to
 fill the card. Cards flashed with an early alpha keep a separate home
 partition: reflash to get the space (back up your home folder first).
@@ -80,7 +80,7 @@ Every app runs in a sandbox of its own: it can't read your SSH keys or your
 passwords, change what your terminal runs, or see other apps. Each keeps
 its network, camera and microphone until you turn one off in Settings >
 Apps > the app. Settings, the terminal, Files, Text and the other system
-apps run outside, as do apps that ask for root.
+apps run outside. No app gets root: one that asks for it fails.
 
 ## Updates
 
@@ -112,6 +112,7 @@ Open an issue on GitHub and include:
   mode. A USB adapter can do it: the image carries firmware for the common
   monitor-capable chips (Atheros AR9271, Ralink RT5370, MediaTek MT7601U and
   MT7612U, Realtek RTL8812AU and RTL8811AU, and more; `gh0st-wifi`).
+- The HDMI desktop is a work in progress.
 - The hotspot takes the Wi-Fi: the device leaves its network while it runs.
 - The training runs only in setup.
 - After some hours up, a photo can fail with "The photo wasn't saved": the
@@ -121,6 +122,6 @@ Open an issue on GitHub and include:
   play.
 - With its microphone turned off, Recorder never opens: it waits for a
   microphone. Turn it back on in Settings > Apps.
-- An app that needs root as it runs, without saying so, fails in its
-  sandbox. If it closes at once, the screen points at Settings > Apps,
-  where Isolation turns off.
+- An app that needs root fails, in its sandbox or out. If it closes at
+  once, the screen points at Settings > Apps, where Isolation off gives
+  it your whole home, but still not root.

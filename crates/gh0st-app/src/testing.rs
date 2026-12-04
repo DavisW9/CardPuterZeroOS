@@ -18,17 +18,48 @@
 //! let mut d = Driver::new(Count(0));
 //! d.keys("enter\nenter");
 //! d.frame();
-//! // On the first page Esc closes the app only when held.
-//! d.keys("down esc").wait(800);
+//! // Esc never closes the app: held 3 s, the shell sends SIGTERM.
+//! d.keys("esc");
+//! assert!(!d.quit());
+//! d.terminate();
 //! assert!(d.quit());
 //! ```
 
 use crate::page::Page;
 use crate::run::Options;
 use crate::runtime::Runtime;
-use gh0st_core::script::Script;
-use gh0st_ui::Canvas;
+use crate::ui::Ui;
+use gh0st_core::script::{Script, Step};
+use gh0st_ui::{Canvas, Rect, Theme};
 use std::path::Path;
+
+/// Draws `f` as a page in `area` of `c`, for a mockup that lays out its
+/// own bars around a page's body. What it marks for a pointer is dropped.
+pub fn draw<R>(c: &mut Canvas, t: &Theme, area: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut hits = crate::hit::HitMap::default();
+    let out = f(&mut Ui::new(c, t, &mut hits, area));
+    c.set_clip(c.bounds());
+    out
+}
+
+/// A notice the app has up, from [`Driver::notices`]: what
+/// [`Cx::post_with`](crate::Cx::post_with) wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Notice {
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+    pub tone: crate::Tone,
+    pub count: u32,
+    /// The app Enter opens; empty for this one.
+    pub open: String,
+    pub file: Option<std::path::PathBuf>,
+    /// `(id, label)`, in order.
+    pub actions: Vec<(String, String)>,
+    /// The action Enter runs; empty for none.
+    pub default: String,
+}
 
 pub struct Driver {
     rt: Runtime,
@@ -50,15 +81,25 @@ impl Driver {
     /// As [`new`](Driver::new), with the recent list kept in `home`: two
     /// Drivers given the same one see it as two runs of an app would.
     pub fn in_home(page: impl Page + 'static, home: &std::path::Path) -> Driver {
-        Driver::start(page, Options::default(), Some(home.to_path_buf()))
+        Driver::start(page, Options::default(), Some(home.to_path_buf()), None)
+    }
+
+    /// As [`new`](Driver::new), on a screen of `w` by `h`.
+    pub fn sized(page: impl Page + 'static, w: i32, h: i32) -> Driver {
+        Driver::start(page, Options::default(), None, Some((w, h)))
     }
 
     /// As [`new`](Driver::new), run as [`run_with`](crate::run_with) runs it.
     pub fn with(page: impl Page + 'static, opts: Options) -> Driver {
-        Driver::start(page, opts, None)
+        Driver::start(page, opts, None, None)
     }
 
-    fn start(page: impl Page + 'static, opts: Options, home: Option<std::path::PathBuf>) -> Driver {
+    fn start(
+        page: impl Page + 'static,
+        opts: Options,
+        home: Option<std::path::PathBuf>,
+        size: Option<(i32, i32)>,
+    ) -> Driver {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let config = std::env::temp_dir().join(format!(
@@ -67,7 +108,11 @@ impl Driver {
         ));
         let notices = config.with_file_name("notify");
         let home = home.unwrap_or_else(|| config.with_file_name("home"));
-        let mut rt = Runtime::new(Box::new(page), Some(config));
+        let mut rt = Runtime::new(
+            Box::new(page),
+            Some(config),
+            size.unwrap_or_else(gh0st_ui::display::sim_size),
+        );
         rt.s.notices = notices;
         rt.s.home = home;
         rt.s.closable = opts.closable;
@@ -85,14 +130,80 @@ impl Driver {
     }
 
     /// Presses keys, one script line each: `down`, `enter`, `esc`, `6`,
-    /// `fn+z`, `type hello`. The format is `gh0st_core::script`'s.
+    /// `fn+z`, `type hello`, and points as the shell would: `move 10 20`,
+    /// `click 10 20`. The format is the one `--sim` reads (`docs/sdk.md`,
+    /// Tests).
     pub fn keys(&mut self, script: &str) -> &mut Driver {
-        for (code, value) in Script::from_text(script).drain_all() {
-            self.now += 30;
-            self.rt.raw_key(code, value, self.now);
-            self.rt.tick(self.now);
+        for step in Script::from_text(script).drain_all() {
+            match step {
+                Step::Key(code, value) => {
+                    self.now += 30;
+                    self.rt.raw_key(code, value, self.now);
+                    self.rt.tick(self.now);
+                }
+                Step::Pointer(e) => self.mouse(e),
+            }
         }
         self
+    }
+
+    /// The pointer moved to `(x, y)`, as the shell tells it: with the
+    /// button down (from [`press`](Driver::press) or a `press` line) the
+    /// page hears a drag; otherwise nothing.
+    pub fn move_to(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.mouse(gh0st_core::pointer::Event {
+            kind: gh0st_core::pointer::Kind::Move,
+            x,
+            y,
+            cursor: true,
+        });
+        self
+    }
+
+    fn mouse(&mut self, e: gh0st_core::pointer::Event) {
+        // A press lands on what is on screen: the latest frame. A move
+        // finds no spot, so it draws nothing the loop wouldn't.
+        if e.kind != gh0st_core::pointer::Kind::Move {
+            self.rt.render();
+        }
+        self.now += 30;
+        self.rt.shell_pointer(e, self.now);
+        self.rt.tick(self.now);
+    }
+
+    /// A pointer pressed and let go at `(x, y)`, on the frame drawn last.
+    pub fn click(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.press(x, y).release(x, y)
+    }
+
+    /// A pointer pressed at `(x, y)`; [`release`](Driver::release) lets it
+    /// go, so a hold chip can be held.
+    pub fn press(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Press, x, y)
+    }
+
+    pub fn release(&mut self, x: i32, y: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Release, x, y)
+    }
+
+    /// The wheel turned `notches` over `(x, y)`: positive is down.
+    pub fn wheel(&mut self, x: i32, y: i32, notches: i32) -> &mut Driver {
+        self.pointer(crate::PointerKind::Wheel(notches), x, y)
+    }
+
+    fn pointer(&mut self, kind: crate::PointerKind, x: i32, y: i32) -> &mut Driver {
+        // The pointer lands on what is on screen: the latest frame.
+        self.rt.render();
+        self.now += 30;
+        self.rt.pointer(kind, x, y, false, self.now);
+        self.rt.tick(self.now);
+        self
+    }
+
+    /// What the last frame marked for a pointer, last drawn on top.
+    pub fn hits(&mut self) -> Vec<(gh0st_ui::Rect, crate::Target)> {
+        self.rt.render();
+        self.rt.hits().to_vec()
     }
 
     /// Lets `ms` pass, firing timers on the way.
@@ -114,7 +225,7 @@ impl Driver {
 
     /// Lets `ms` pass with no key and counts the times the loop would wake.
     /// An idle page wakes for the clock's minute and for nothing else
-    /// (CLAUDE.md, Performance first).
+    /// (`docs/sdk.md`, Rules).
     pub fn idle_wakes(&mut self, ms: u64) -> u32 {
         let end = self.now + ms;
         let mut wakes = 0;
@@ -142,13 +253,10 @@ impl Driver {
         loop {
             let left = end.saturating_sub(gh0st_core::rt::now_ms());
             let watches = self.rt.watch_fds();
-            let mut fds: Vec<_> = watches
-                .iter()
-                .map(|&(_, fd, read, out)| gh0st_core::rt::pollfd_rw(fd, read, out))
-                .collect();
+            let mut fds: Vec<_> = watches.iter().map(|&(_, f)| f).collect();
             let _ = gh0st_core::rt::wait(&mut fds, Some(gh0st_core::rt::now_ms() + left.min(10)));
             self.now += 1;
-            for (f, &(id, _, _, _)) in fds.iter().zip(&watches) {
+            for (f, &(id, _)) in fds.iter().zip(&watches) {
                 if gh0st_core::rt::writable(f) {
                     self.rt.writable(id);
                 }
@@ -212,7 +320,6 @@ impl Driver {
         self
     }
 
-    /// Memory is short (see [`Page::low_memory`](crate::Page::low_memory)).
     /// The test's own home folder: where its recent list is kept.
     pub fn home(&self) -> &std::path::Path {
         &self.rt.s.home
@@ -241,20 +348,45 @@ impl Driver {
     }
 
     /// A link or an address changed (see
-    /// [`Page::network_changed`](crate::Page::network_changed)).
+    /// [`Page::network_changed`]).
     pub fn network_changed(&mut self) -> &mut Driver {
         self.rt.network_changed(self.now);
         self
     }
 
+    /// The shell's `lock 1` or `lock 0`.
+    pub fn locked(&mut self, locked: bool) -> &mut Driver {
+        self.rt.locked(locked, self.now);
+        self
+    }
+
+    /// Memory is short (see [`Page::low_memory`]).
     pub fn low_memory(&mut self, level: u8) -> &mut Driver {
         self.rt.low_memory(level, self.now);
         self
     }
 
     /// The notices the app has up now, as the shell would read them.
-    pub fn notices(&self) -> Vec<crate::notify::Notice> {
-        crate::notify::read_dir(&self.rt.s.notices, false)
+    pub fn notices(&self) -> Vec<Notice> {
+        gh0st_core::notify::read_dir(&self.rt.s.notices, false)
+            .into_iter()
+            .map(|n| Notice {
+                tone: match n.tone {
+                    gh0st_core::notify::Tone::Info => crate::Tone::Info,
+                    gh0st_core::notify::Tone::Ok => crate::Tone::Ok,
+                    gh0st_core::notify::Tone::Warning => crate::Tone::Warning,
+                    gh0st_core::notify::Tone::Critical => crate::Tone::Critical,
+                },
+                tag: n.tag,
+                title: n.title,
+                body: n.body,
+                count: n.count,
+                open: n.open,
+                file: n.file,
+                actions: n.actions,
+                default: n.default,
+            })
+            .collect()
     }
 
     /// The notifications panel ran action `id` of notice `tag`.
@@ -299,6 +431,35 @@ impl Driver {
             .set_str(gh0st_core::config::key::PALETTE, name);
         self.rt.retheme();
         self
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// How many times the page asked the device to lock.
+    pub fn lock_asks(&self) -> u32 {
+        self.rt.lock_asks
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// How many times the page asked the device to unlock.
+    pub fn unlock_asks(&self) -> u32 {
+        self.rt.unlock_asks
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// The shell refusing an unlock, `wait_ms` before the next try counts.
+    pub fn unlock_refused(&mut self, wait_ms: u64) -> &mut Driver {
+        self.rt.unlock_refused(wait_ms, self.now);
+        self
+    }
+
+    // Gh0st's own apps only, outside SDK v1's promise (docs/sdk.md, Versions).
+    #[doc(hidden)]
+    /// What the app's `inuse` says now.
+    pub fn in_use(&self) -> bool {
+        self.rt.in_use
     }
 
     /// The app asked the shell to keep the screen on.
@@ -379,6 +540,13 @@ impl Driver {
         self.rt.quit
     }
 
+    /// SIGTERM, as the shell sends when Esc is held 3 s: every page stops,
+    /// top first, and the app quits.
+    pub fn terminate(&mut self) -> &mut Driver {
+        self.rt.quit_all();
+        self
+    }
+
     /// Puts a shell on the other end of the app's link, so a test can read
     /// what the app tells it: [`heard`](Driver::heard).
     pub fn listen(&mut self) -> &mut Driver {
@@ -388,6 +556,57 @@ impl Driver {
             self.rt.link = Some(app);
             self.shell = Some(shell);
         }
+        self
+    }
+
+    /// The shell says `hello` with these words after the verb: `["5",
+    /// "bar"]` offers to draw the top bar.
+    pub fn shell_hello(&mut self, words: &[&str]) -> &mut Driver {
+        let mut m = vec!["hello".to_string()];
+        m.extend(words.iter().map(|w| w.to_string()));
+        self.rt.hello(&m);
+        self
+    }
+
+    /// The shell says `pointer`, with these words after the verb:
+    /// `["press", "40", "60"]`. It lands on the frame drawn last.
+    pub fn shell_pointer(&mut self, words: &[&str]) -> &mut Driver {
+        let mut m = vec!["pointer".to_string()];
+        m.extend(words.iter().map(|w| w.to_string()));
+        self.rt.render();
+        self.now += 30;
+        self.rt.link_pointer(&m, self.now);
+        self.rt.tick(self.now);
+        self
+    }
+
+    /// The shell types a key: `key <code> <value>`.
+    pub fn shell_key(&mut self, code: u16, value: i32) -> &mut Driver {
+        let m = gh0st_core::link::key_message(code, value);
+        self.now += 30;
+        self.rt.link_key(&m, self.now);
+        self.rt.tick(self.now);
+        self
+    }
+
+    /// Several `pointer` messages read in one wake, as after a slow frame:
+    /// no frame is drawn between them.
+    pub fn shell_burst(&mut self, messages: &[&[&str]]) -> &mut Driver {
+        self.rt.render();
+        self.now += 30;
+        for words in messages {
+            let mut m = vec!["pointer".to_string()];
+            m.extend(words.iter().map(|w| w.to_string()));
+            self.rt.link_pointer(&m, self.now);
+        }
+        self.rt.tick(self.now);
+        self
+    }
+
+    /// The shell went away.
+    pub fn shell_gone(&mut self) -> &mut Driver {
+        self.shell = None;
+        self.rt.shell_gone(self.now);
         self
     }
 

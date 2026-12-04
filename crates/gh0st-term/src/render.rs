@@ -7,41 +7,11 @@ use crate::boxes;
 use crate::vt::CursorShape;
 use crate::vt::cell::{Cell, Clusters, Color, attr};
 use crate::vt::sixel::Image;
-use gh0st_app::gfx::color::mix;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::theme::{self, TermFace};
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::color::mix;
+use gh0st_ui::theme;
 
-const CW: i32 = theme::TERM_CURSOR_W;
-use gh0st_app::gfx::{Canvas, Rect, Theme};
-
-/// A face and the cell it sets in.
-#[derive(Clone, Copy)]
-pub struct Look {
-    pub font: Font,
-    /// None: bold strikes the regular glyph twice, a pixel apart.
-    pub bold: Option<Font>,
-    /// Nerd Font icons, two cells wide.
-    pub icons: Font,
-    pub cw: i32,
-    pub ch: i32,
-    /// Baseline from the cell top.
-    pub base: i32,
-}
-
-impl Look {
-    pub fn of(face: &TermFace) -> Look {
-        let font = face.regular;
-        let ch = font.line.max(1);
-        Look {
-            font,
-            bold: face.bold,
-            icons: face.icons,
-            cw: font.measure("M").max(1),
-            ch,
-            base: font.ascent + (ch - font.ascent + font.descent) / 2,
-        }
-    }
-}
+use gh0st_ui::{Canvas, Rect, Theme};
 
 /// The 16 ANSI colours and the defaults, resolved from the theme.
 #[derive(Clone, Copy)]
@@ -88,6 +58,8 @@ impl Colors {
 pub struct Cursor {
     pub col: usize,
     pub shape: CursorShape,
+    /// A bar's or an underline's thickness: the theme's caret width.
+    pub w: i32,
 }
 
 /// Where a row goes and which of its cells show.
@@ -104,7 +76,7 @@ pub struct Span {
 pub fn row(
     c: &mut Canvas,
     area: Rect,
-    look: &Look,
+    look: &CellGrid,
     pal: &Colors,
     span: &Span,
     cells: &[Cell],
@@ -137,6 +109,7 @@ pub fn row(
             .as_ref()
             .is_some_and(|k| k.col == col || (wide && k.col == col + 1));
         let shape = cursor.map(|k| k.shape);
+        let kw = cursor.map_or(0, |k| k.w);
         if at_cursor && shape == Some(CursorShape::Block) {
             // On a marked cell a swap would read as unmarked: go solid.
             if marked.is_some_and(|(a, b)| col >= a && col < b) {
@@ -178,8 +151,8 @@ pub fn row(
         }
         if at_cursor {
             let mark = match shape {
-                Some(CursorShape::Underline) => Rect::new(cx, span.y + look.ch - CW, w, CW),
-                Some(CursorShape::Bar) => Rect::new(cx, span.y, CW, look.ch),
+                Some(CursorShape::Underline) => Rect::new(cx, span.y + look.ch - kw, w, kw),
+                Some(CursorShape::Bar) => Rect::new(cx, span.y, kw, look.ch),
                 _ => continue,
             };
             c.fill(mark.intersect(&area), pal.fg);
@@ -190,8 +163,8 @@ pub fn row(
         let cx = span.x + (k.col - span.first) as i32 * look.cw;
         let r = match k.shape {
             CursorShape::Block => Rect::new(cx, span.y, look.cw, look.ch),
-            CursorShape::Underline => Rect::new(cx, span.y + look.ch - CW, look.cw, CW),
-            CursorShape::Bar => Rect::new(cx, span.y, CW, look.ch),
+            CursorShape::Underline => Rect::new(cx, span.y + look.ch - k.w, look.cw, k.w),
+            CursorShape::Bar => Rect::new(cx, span.y, k.w, look.ch),
         };
         c.fill(r.intersect(&area), pal.fg);
     }
@@ -214,7 +187,7 @@ pub struct Band {
 /// smaller factor: the picture keeps its shape and stays inside its cells.
 /// A cell text has covered since shows the text. `bg` fills unpainted
 /// pixels of an opaque image.
-pub fn images(c: &mut Canvas, area: Rect, look: &Look, bg: u16, band: &Band, imgs: &[Image]) {
+pub fn images(c: &mut Canvas, area: Rect, look: &CellGrid, bg: u16, band: &Band, imgs: &[Image]) {
     let rows = band.bottom.saturating_sub(band.top) as i32;
     let clip = area.intersect(&c.clip()).intersect(&Rect::new(
         band.x,
@@ -284,7 +257,7 @@ fn spills(
 #[allow(clippy::too_many_arguments)]
 fn glyph(
     c: &mut Canvas,
-    look: &Look,
+    look: &CellGrid,
     rect: Rect,
     x: i32,
     y: i32,
@@ -324,7 +297,7 @@ mod tests {
     fn inked(zoom: usize, text: &str) -> Vec<bool> {
         let th = Theme::default();
         let pal = Colors::of(&th);
-        let look = Look::of(&theme::TERM_TERMINUS[zoom]);
+        let look = CellGrid::sized(zoom);
         let pen = Pen::default();
         let cells: Vec<Cell> = text.chars().map(|c| Cell::new(c, &pen)).collect();
         let n = cells.len();
@@ -366,9 +339,9 @@ mod tests {
 
     /// Draws a 6x12 image of one red pixel in its last corner, pinned to
     /// cell (1, 0), and returns the canvas and the look.
-    fn one_image(zoom: usize) -> (Canvas, Look) {
+    fn one_image(zoom: usize) -> (Canvas, CellGrid) {
         use crate::vt::sixel::Decoder;
-        let look = Look::of(&theme::TERM_TERMINUS[zoom]);
+        let look = CellGrid::sized(zoom);
         let mut d = Decoder::new(6, 12, true);
         // Down one band, then the top bit of the second: row 6 only.
         d.feed(b"#1;2;100;0;0-$?????@");
@@ -390,7 +363,7 @@ mod tests {
 
     #[test]
     fn an_image_draws_one_to_one_at_the_size_it_was_laid_out_in() {
-        let look = Look::of(&theme::TERM_TERMINUS[0]);
+        let look = CellGrid::sized(0);
         assert_eq!((look.cw, look.ch), theme::TERM_IMAGE_CELL);
         let (c, _) = one_image(0);
         assert_eq!(c.get(6 + 5, 6), 0xf800);
@@ -403,7 +376,7 @@ mod tests {
     fn an_image_keeps_its_shape_when_the_cell_does_not() {
         use crate::vt::sixel::Decoder;
         // 8x14: wider than 6x12 by a third, taller by a sixth.
-        let look = Look::of(&theme::TERM_TERMINUS[1]);
+        let look = CellGrid::sized(1);
         assert_eq!((look.cw, look.ch), (8, 14));
         let mut d = Decoder::new(12, 12, false);
         d.feed(b"#1;2;100;0;0!12~-!12~");
@@ -427,7 +400,7 @@ mod tests {
     #[test]
     fn a_panned_window_draws_an_image_where_its_cells_are() {
         use crate::vt::sixel::Decoder;
-        let look = Look::of(&theme::TERM_TERMINUS[0]);
+        let look = CellGrid::sized(0);
         let mut d = Decoder::new(6, 12, false);
         d.feed(b"#1;2;100;0;0!6~-!6~");
         // Pinned to cell (5, 3); the window starts at column 4, row 2.

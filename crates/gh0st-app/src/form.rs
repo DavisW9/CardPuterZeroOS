@@ -2,20 +2,20 @@
 //! under each.
 
 use crate::field::{Edit, TextField};
-use crate::key::Key;
+use crate::key::{Key, codes};
 
 struct Entry {
     label: String,
     placeholder: String,
     field: TextField,
-    /// Made as a password: Tab may show it.
+    /// Made as a password: Alt shows it.
     secret: bool,
     error: Option<String>,
 }
 
 /// Labelled text fields on a page: a name and a password, a date and a time.
-/// One has focus. Tab moves to the next; with a single password field Tab
-/// shows or hides it instead, as a dialog does. A field can say what is
+/// One has focus. Tab moves to the next; Alt shows or hides a password
+/// with focus, as a dialog does. A field can say what is
 /// wrong with it: a red edge and a line under it, until it is typed in.
 ///
 /// While a page shows a form, its [`Page::typing`] returns true and its bars
@@ -132,24 +132,22 @@ impl Form {
         }
     }
 
-    /// The single field, when it is a password: Tab shows it rather than
-    /// moving.
-    fn lone_secret(&self) -> Option<&Entry> {
-        match self.entries.as_slice() {
-            [e] if e.secret => Some(e),
-            _ => None,
-        }
+    /// The focused field, when it is a password.
+    fn focused_secret(&self) -> Option<&Entry> {
+        self.entries.get(self.focus).filter(|e| e.secret)
     }
 
-    /// Types into the focused field, moves on Tab, submits on Enter. Typing
-    /// clears that field's error. Other keys return `None`.
+    /// Types into the focused field, moves on Tab, shows or hides a
+    /// password on Alt, submits on Enter. Typing clears that field's error.
+    /// Other keys return `None`.
     pub fn key(&mut self, key: Key) -> Option<Edit> {
+        if let Key::Other(codes::LEFTALT | codes::RIGHTALT) = key {
+            self.focused_secret()?;
+            let f = &mut self.entries[self.focus].field;
+            f.reveal(f.is_masked());
+            return Some(Edit::Changed);
+        }
         if key == Key::Tab {
-            if self.lone_secret().is_some() {
-                let f = &mut self.entries[0].field;
-                f.reveal(f.is_masked());
-                return Some(Edit::Changed);
-            }
             if self.entries.len() < 2 {
                 return None;
             }
@@ -164,11 +162,12 @@ impl Form {
         Some(edit)
     }
 
-    /// The hint bar for a page with this form: Esc, Tab's job, Enter.
+    /// The hint bar for a page with this form: Esc, Alt's job on a
+    /// password or else Tab's, Enter. Four don't fit on the panel.
     pub fn hints<'a>(&self, esc: &'a str, enter: &'a str) -> Vec<(&'a str, &'a str)> {
         let mut h = vec![("Esc", esc)];
-        if let Some(e) = self.lone_secret() {
-            h.push(("Tab", if e.field.is_masked() { "show" } else { "hide" }));
+        if let Some(e) = self.focused_secret() {
+            h.push(("Alt", if e.field.is_masked() { "show" } else { "hide" }));
         } else if self.entries.len() > 1 {
             h.push(("Tab", "next field"));
         }
@@ -236,14 +235,27 @@ mod tests {
     }
 
     #[test]
-    fn tab_on_a_lone_password_shows_and_hides_it() {
+    fn alt_shows_and_hides_the_focused_password() {
+        let alt = Key::Other(codes::LEFTALT);
         let mut f = Form::new().password("Again");
-        assert_eq!(f.hints("back", "next")[1], ("Tab", "show"));
-        f.key(Key::Tab);
-        assert!(!f.fields().next().unwrap().masked);
-        assert_eq!(f.hints("back", "next")[1], ("Tab", "hide"));
-        f.key(Key::Tab);
+        assert_eq!(f.hints("back", "next")[1], ("Alt", "show"));
+        assert_eq!(f.key(Key::Tab), None, "Tab leaves a lone field alone");
         assert!(f.fields().next().unwrap().masked);
+        f.key(alt);
+        assert!(!f.fields().next().unwrap().masked);
+        assert_eq!(f.hints("back", "next")[1], ("Alt", "hide"));
+        f.key(alt);
+        assert!(f.fields().next().unwrap().masked);
+
+        let mut f = Form::new().text("Name").password("Password");
+        assert_eq!(f.key(alt), None, "a name has nothing to show");
+        f.key(Key::Tab);
+        f.key(alt);
+        assert!(!f.fields().nth(1).unwrap().masked);
+        assert_eq!(
+            f.hints("back", "add"),
+            [("Esc", "back"), ("Alt", "hide"), ("Enter", "add")]
+        );
     }
 
     #[test]

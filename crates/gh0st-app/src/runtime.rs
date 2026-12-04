@@ -4,6 +4,7 @@
 use crate::bars::{Bars, Chip};
 use crate::command::{Commands, Step};
 use crate::dialog::{self, Answer, Dialog};
+use crate::hit::{HitMap, Pointer, PointerKind, Scroller, Target};
 use crate::key::{self, Key};
 use crate::menu::{Menu, Out, Sheet, SheetOut};
 use crate::page::{Cx, Job, JobEvent, Page, Request, Shared, Timer, Watch};
@@ -24,11 +25,13 @@ const TOAST_MS: u64 = 2000;
 const BUSY_GRACE_MS: u64 = 300;
 /// The busy bar's step while it shows.
 const BUSY_FRAME_MS: u64 = 60;
-/// How long Esc is held on the first page to close the app, and a red chip
-/// to run.
+/// How long a red chip, or a dialog's held yes, is held to run.
 const HOLD_MS: u64 = 700;
 /// A frame of the hold's fill.
 const HOLD_FRAME_MS: u64 = 40;
+/// The least time between frames while a drag holds: the panel refreshes
+/// every 19.76 ms.
+const DRAG_FRAME_MS: u64 = 20;
 /// Tab numbers for the top bar.
 const TABS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
@@ -40,8 +43,6 @@ struct Toast {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Held {
-    /// Esc on the first page: the app closes.
-    Exit,
     /// A red chip on key 5 to 7: it runs.
     Chip(u8),
     /// A dialog's held yes on 7.
@@ -88,6 +89,8 @@ struct WatchEntry {
     out: Vec<u8>,
     /// False while the page holds reads: [`Cx::hold_reads`].
     reads: bool,
+    /// Wakes on POLLPRI, not POLLIN: [`Cx::watch_priority`].
+    priority: bool,
 }
 
 /// What the self-drawn top bar shows. Read at start and on the minute, and
@@ -193,6 +196,36 @@ struct Busy {
     phase: u8,
 }
 
+/// What pointer input did to the page since the frame on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Since {
+    Nothing,
+    /// The selection moved by this many rows: the frame's `at` is that far
+    /// behind.
+    Moved(isize),
+    /// A row or a tile was opened, or a drag scrolled the list: the rows
+    /// on screen may not be the frame's.
+    Changed,
+}
+
+/// A press held: what it landed on, and what moving it does.
+struct Drag {
+    target: Option<Target>,
+    rect: Rect,
+    from: (i32, i32),
+    touch: bool,
+    /// The list or grid the press landed in, while a drag may scroll it.
+    scroll: Option<Scroller>,
+    /// The selection's row in it, as the drag's arrows left it.
+    row: usize,
+    /// It went past the slop.
+    moved: bool,
+    /// It scrolls: the page heard a cancel, and no click follows.
+    scrolling: bool,
+    /// Rows scrolled so far.
+    went: i32,
+}
+
 pub(crate) struct Runtime {
     stack: Vec<Box<dyn Page>>,
     pub s: Shared,
@@ -216,6 +249,16 @@ pub(crate) struct Runtime {
     pub link: Option<gh0st_core::link::Link>,
     /// The link version the shell's `hello` gave; 0 before it says.
     pub shell_v: u32,
+    /// The shell draws the top bar over the app: the app sends it what
+    /// to show and keeps no clock or battery of its own.
+    pub shell_bar: bool,
+    /// The shell takes `home`: the menu has a Home row.
+    shell_home: bool,
+    /// The shell types into the app (`key` messages): it reads no keyboard
+    /// of its own.
+    pub shell_keys: bool,
+    /// The `bar` message sent last, so an unchanged bar sends nothing.
+    bar_sent: Option<Vec<String>>,
     /// Files the app was started with, for [`Page::opened`] after start.
     pub files: Vec<PathBuf>,
     /// Every file a page asked to open, and in which app: what a test
@@ -240,7 +283,18 @@ pub(crate) struct Runtime {
     busy: Option<Busy>,
     /// The app asked to keep the screen on.
     pub awake: bool,
+    /// `inuse` as last sent.
+    pub in_use: bool,
+    /// `mouse` as last sent.
+    takes_mouse: bool,
+    /// How many times the page asked the device to lock: for tests.
+    pub lock_asks: u32,
+    /// And to unlock.
+    pub unlock_asks: u32,
     hold: Option<Hold>,
+    /// Esc, or 4, pressed on the first page, and when: let go at once on
+    /// a page that asks, it opens the menu. Held, the shell closes the app.
+    esc_first: Option<(u16, u64)>,
     /// A key whose hold has run: its repeats and release go nowhere, so
     /// they can't type into what the hold opened.
     spent: Option<u16>,
@@ -249,16 +303,31 @@ pub(crate) struct Runtime {
     /// The top page heard `covered` for what covers it now.
     covered: bool,
     bar: Bar,
+    /// What the frame on screen drew where, for a pointer.
+    hits: HitMap,
+    /// What `hits` was drawn for: [`Runtime::frame_key`] at that frame.
+    hits_key: (usize, u8, u32),
+    /// What pointer input did since `hits` was drawn, in the same wake.
+    since: Since,
+    /// A press was dropped as aimed at an old frame: its release is too.
+    press_dropped: bool,
+    /// What a pointer press landed on, and the key it holds down, if any:
+    /// the release finishes it.
+    pointer_down: Option<(Target, Option<u16>)>,
+    /// The button is down: what it pressed, where, and what a drag does.
+    drag: Option<Drag>,
     palette: String,
     pub dirty: bool,
     pub quit: bool,
 }
 
 impl Runtime {
-    pub fn new(page: Box<dyn Page>, config: Option<PathBuf>) -> Runtime {
+    /// A runtime for a screen of `size`: its theme's metrics and its canvas
+    /// follow it.
+    pub fn new(page: Box<dyn Page>, config: Option<PathBuf>, size: (i32, i32)) -> Runtime {
         let mut s = Shared::new(Theme::default(), config);
         let palette = s.settings.config().palette_name().unwrap_or("").to_string();
-        s.theme = Theme::new(theme::named(Some(&palette)));
+        s.theme = Theme::sized(theme::named(Some(&palette)), size.0, size.1);
         let t = s.theme;
         Runtime {
             stack: vec![page],
@@ -275,6 +344,10 @@ impl Runtime {
             net_behind: false,
             link: None,
             shell_v: 0,
+            shell_bar: false,
+            shell_home: false,
+            shell_keys: false,
+            bar_sent: None,
             files: Vec::new(),
             open_log: Vec::new(),
             left: false,
@@ -287,11 +360,22 @@ impl Runtime {
             toast: None,
             busy: None,
             awake: false,
+            in_use: false,
+            takes_mouse: false,
+            lock_asks: 0,
+            unlock_asks: 0,
             hold: None,
+            esc_first: None,
             spent: None,
             pressed: None,
             covered: false,
             bar: Bar::new(),
+            hits: HitMap::default(),
+            hits_key: (0, 0, 0),
+            since: Since::Nothing,
+            press_dropped: false,
+            pointer_down: None,
+            drag: None,
             palette,
             dirty: true,
             quit: false,
@@ -301,6 +385,7 @@ impl Runtime {
     /// The test driver's virtual time: the clock ticks on its minutes.
     pub(crate) fn own_time(&mut self) {
         self.bar.own_minutes = true;
+        self.s.own_minutes = true;
     }
 
     /// Under `--sim` and in tests: no battery, as in the shell.
@@ -379,6 +464,20 @@ impl Runtime {
         }
     }
 
+    /// The device locked or unlocked: every page hears it.
+    /// The shell refused an unlock: every page hears it.
+    pub fn unlock_refused(&mut self, wait_ms: u64, now: u64) {
+        for i in (0..self.stack.len()).rev() {
+            self.call_quiet(i, now, |p, cx| p.unlock_refused(wait_ms, cx));
+        }
+    }
+
+    pub fn locked(&mut self, locked: bool, now: u64) {
+        for i in (0..self.stack.len()).rev() {
+            self.call_quiet(i, now, |p, cx| p.locked(locked, cx));
+        }
+    }
+
     /// Hands `files` to the page on top.
     pub fn opened(&mut self, files: Vec<PathBuf>, now: u64) {
         let top = self.stack.len().saturating_sub(1);
@@ -420,6 +519,7 @@ impl Runtime {
         let Some(page) = self.stack.get_mut(i) else {
             return;
         };
+        self.s.now = now;
         f(page.as_mut(), &mut Cx { s: &mut self.s });
         self.apply(i, now);
     }
@@ -509,12 +609,13 @@ impl Runtime {
                         i.fill(0);
                     }
                 }
-                Request::Watch { id, fd } => self.watches.push(WatchEntry {
+                Request::Watch { id, fd, priority } => self.watches.push(WatchEntry {
                     id,
                     owner,
                     fd,
                     out: Vec::new(),
                     reads: true,
+                    priority,
                 }),
                 Request::Unwatch(id) => self.watches.retain(|w| w.id != id),
                 Request::HoldReads(id, hold) => {
@@ -540,6 +641,35 @@ impl Runtime {
                     }
                 }
                 Request::KeepAwake(_) => {}
+                Request::InUse(on) if on != self.in_use => {
+                    self.in_use = on;
+                    if let Some(l) = &self.link {
+                        l.send(&["inuse", if on { "1" } else { "0" }]);
+                    }
+                }
+                Request::InUse(_) => {}
+                Request::TakesMouse(on) if on != self.takes_mouse => {
+                    self.takes_mouse = on;
+                    if let Some(l) = &self.link {
+                        l.send(&["mouse", if on { "1" } else { "0" }]);
+                    }
+                }
+                Request::TakesMouse(_) => {}
+                Request::UnlockDevice(mut pw) => {
+                    self.unlock_asks += 1;
+                    if let Some(l) = &self.link {
+                        let field = gh0st_core::link::secret_field(&pw);
+                        l.send(&["unlock", &field]);
+                        field.into_bytes().fill(0);
+                    }
+                    pw.fill(0);
+                }
+                Request::LockDevice => {
+                    self.lock_asks += 1;
+                    if let Some(l) = &self.link {
+                        l.send(&["lock"]);
+                    }
+                }
                 Request::Open(name) => {
                     if let Some(l) = &self.link {
                         l.send(&["open", &name]);
@@ -636,7 +766,8 @@ impl Runtime {
         let name = self.s.settings.config().palette_name().unwrap_or("");
         if name != self.palette {
             self.palette = name.to_string();
-            self.s.theme = Theme::new(theme::named(Some(name)));
+            let m = self.s.theme.m;
+            self.s.theme = Theme::sized(theme::named(Some(name)), m.width, m.height);
             self.dirty = true;
         }
     }
@@ -689,9 +820,9 @@ impl Runtime {
         self.stack.pop();
         match self.stack.len() {
             0 => self.quit = true,
-            n => self.call(n - 1, now, |p, cx| p.resume(cx)),
+            n => self.call(n - 1, now, |p, cx| p.uncovered(cx)),
         }
-        // Heard by the parent's resume, and by no page after it.
+        // Heard by the parent's uncovered, and by no page after it.
         self.s.done = false;
         self.dirty = true;
         true
@@ -730,6 +861,538 @@ impl Runtime {
         self.stack.last().map(|p| p.bars()).unwrap_or_default()
     }
 
+    /// A pointer event at `(x, y)` on the screen, from a finger when
+    /// `touch`. It goes where the frame on screen drew: the page hears it
+    /// first, then it acts as the keys for that spot would, through the
+    /// same path keys take.
+    pub fn pointer(&mut self, kind: PointerKind, x: i32, y: i32, touch: bool, now: u64) {
+        let covered =
+            !matches!(self.overlay, Overlay::None) || self.busy.as_ref().is_some_and(|b| b.shown);
+        if kind == PointerKind::Move {
+            self.drag_to(x, y, covered, now);
+            return;
+        }
+        if kind == PointerKind::Cancel {
+            self.press_dropped = false;
+            self.cancel_press(x, y, now);
+            return;
+        }
+        // A press dropped below: its release goes nowhere either.
+        if kind == PointerKind::Release && self.press_dropped {
+            self.press_dropped = false;
+            return;
+        }
+        // Read in the same wake as what opened a page, the menu or a
+        // dialog, it was aimed at the frame before: a queued double click
+        // must not be the Enter of a dialog nobody saw. It clicks nothing.
+        if self.hits_key != self.frame_key() {
+            match kind {
+                PointerKind::Press => self.press_dropped = true,
+                PointerKind::Release => self.cancel_press(x, y, now),
+                _ => {}
+            }
+            return;
+        }
+        // The same inside one page: a press moved the selection, a click
+        // opened a row (a folder) or a drag scrolled, so the frame's rows
+        // are not where they were. A press aimed at them clicks nothing.
+        if self.stale() {
+            match (kind, self.since) {
+                (PointerKind::Press, _) => {
+                    self.press_dropped = true;
+                    return;
+                }
+                (PointerKind::Wheel(_), Since::Changed) => return,
+                _ => {}
+            }
+        }
+        // A drag that scrolled has had its cancel: the release ends it.
+        if kind == PointerKind::Release && self.drag.as_ref().is_some_and(|d| d.scrolling) {
+            self.drag = None;
+            self.pointer_down = None;
+            return;
+        }
+        let hit = self.hits.at(x, y);
+        let from = match (&self.drag, kind) {
+            (Some(d), PointerKind::Release) => d.from,
+            _ => (x, y),
+        };
+        let touch = match (&self.drag, kind) {
+            (Some(d), PointerKind::Release) => d.touch,
+            _ => touch,
+        };
+        let e = Pointer {
+            kind,
+            x,
+            y,
+            target: hit.map(|h| h.1),
+            rect: hit.map(|h| h.0).unwrap_or_default(),
+            from,
+            touch,
+        };
+        match kind {
+            PointerKind::Press => {
+                // A row or a tile scrolls its list on a drag, unless the
+                // page takes the press: then the drag is the page's.
+                let scroll = e
+                    .target
+                    .filter(|_| !covered)
+                    .and_then(|t| self.hits.scroller(t));
+                let row = match e.target {
+                    Some(Target::Row { i, .. } | Target::Cell { i, .. }) => i,
+                    _ => 0,
+                };
+                self.drag = Some(Drag {
+                    target: e.target,
+                    rect: e.rect,
+                    from: (x, y),
+                    touch,
+                    scroll,
+                    row: row / scroll.map_or(1, |s| s.cols.max(1)),
+                    moved: false,
+                    scrolling: false,
+                    went: 0,
+                });
+            }
+            PointerKind::Release => self.drag = None,
+            _ => {}
+        }
+        let down = match kind {
+            PointerKind::Release => self.pointer_down.take(),
+            _ => None,
+        };
+        // A key a press held goes up whoever takes the release.
+        if let Some((_, Some(code))) = down {
+            self.raw_key(code, 0, now);
+        }
+        if let (false, Some(top)) = (covered, self.stack.len().checked_sub(1)) {
+            let mut taken = false;
+            self.call(top, now, |p, cx| taken = p.pointer(&e, cx));
+            self.dirty = true;
+            if taken {
+                if let Some(d) = self.drag.as_mut().filter(|_| kind == PointerKind::Press) {
+                    d.scroll = None;
+                }
+                return;
+            }
+        }
+        if kind == PointerKind::Release {
+            if let Some((was, None)) = down
+                && e.target.is_some_and(|t| t.same_spot(was))
+            {
+                self.click(was, now);
+            }
+            return;
+        }
+        match (kind, e.target) {
+            (PointerKind::Wheel(n), _) => {
+                let code = if n > 0 {
+                    keys_code::DOWN
+                } else {
+                    keys_code::UP
+                };
+                // The arrows wrap a menu or a list; a wheel stops at its ends.
+                // Notches read in one wake count from where the last left it.
+                let went = match self.since {
+                    Since::Moved(w) if self.stale() => w,
+                    _ => 0,
+                };
+                let room = match (&self.overlay, e.target) {
+                    (Overlay::Menu(m), _) => m.room(n > 0),
+                    (_, Some(t @ Target::Row { at, .. })) if !covered => {
+                        let at = at.saturating_add_signed(went);
+                        match self.hits.scroller(t) {
+                            Some(s) if n > 0 => s.len.saturating_sub(at + 1),
+                            Some(_) => at,
+                            None => usize::MAX,
+                        }
+                    }
+                    _ => usize::MAX,
+                };
+                let steps = (n.unsigned_abs() as usize).min(16).min(room);
+                if steps > 0 {
+                    // A press held on a row clicks nothing once the wheel
+                    // moved the selection off it.
+                    if matches!(self.pointer_down, Some((_, None))) {
+                        self.pointer_down = None;
+                    }
+                    for _ in 0..steps {
+                        self.tap(code, now);
+                    }
+                    let steps = steps as isize;
+                    self.moved(if n > 0 { steps } else { -steps });
+                }
+            }
+            (_, Some(Target::Chip(n))) => {
+                // Held while the button is: a hold chip runs on a hold.
+                let code = key::digit_code(n);
+                self.raw_key(code, 1, now);
+                self.pointer_down = Some((Target::Chip(n), Some(code)));
+            }
+            // Under the menu, Help or a dialog the frame marked only what
+            // they drew. A press off them goes back, as a press outside a
+            // menu closes it: a dialog hears Esc, which never says yes.
+            (_, Some(Target::Raw(_)) | None) if covered => {
+                if e.target.is_none() {
+                    self.tap(keys_code::ESC, now);
+                }
+            }
+            (_, Some(t @ (Target::Row { .. } | Target::Cell { .. }))) => {
+                self.select_spot(t, now);
+                self.pointer_down = Some((t, None));
+            }
+            (_, Some(Target::Key(code))) => {
+                self.raw_key(code, 1, now);
+                self.pointer_down = Some((Target::Key(code), Some(code)));
+            }
+            (_, Some(Target::Command(id))) => {
+                if let Some(top) = self.stack.len().checked_sub(1) {
+                    self.call(top, now, |p, cx| p.command(id, Step::Run, cx));
+                }
+            }
+            (_, Some(Target::Raw(_)) | None) => {}
+        }
+    }
+
+    /// Moves the selection of a list or grid onto the row or tile `t`, with
+    /// the arrows: the page hears it as keys.
+    fn select_spot(&mut self, t: Target, now: u64) {
+        let (code, n) = match t {
+            Target::Row { i, at, .. } if i > at => (keys_code::DOWN, i - at),
+            Target::Row { i, at, .. } => (keys_code::UP, at - i),
+            Target::Cell { i, at, .. } if i > at => (keys_code::RIGHT, i - at),
+            Target::Cell { i, at, .. } => (keys_code::LEFT, at - i),
+            _ => return,
+        };
+        for _ in 0..n {
+            self.tap(code, now);
+        }
+        if n > 0 {
+            let n = n as isize;
+            self.moved(if matches!(code, keys_code::DOWN | keys_code::RIGHT) {
+                n
+            } else {
+                -n
+            });
+        }
+    }
+
+    /// The selection moved `by` rows since the frame on screen.
+    fn moved(&mut self, by: isize) {
+        self.since = match self.since {
+            Since::Nothing => Since::Moved(by),
+            Since::Moved(n) => Since::Moved(n + by),
+            Since::Changed => Since::Changed,
+        };
+        // A frame is due either way: it is what lets presses in again.
+        self.dirty = true;
+    }
+
+    /// The frame on screen is behind what pointer input did. While the
+    /// app holds the screen no frame comes, so nothing counts as stale.
+    fn stale(&self) -> bool {
+        self.since != Since::Nothing && !self.s.held
+    }
+
+    /// The right button at `(x, y)`: the page's menu, as key 8 opens it,
+    /// on the row or tile under it. Over a dialog or the busy card it does
+    /// nothing; over the menu it closes it, as 8 does; over Help it opens
+    /// the menu.
+    fn context_menu(&mut self, x: i32, y: i32, now: u64) {
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        if busy || matches!(self.overlay, Overlay::Dialog { .. }) || self.drag.is_some() {
+            return;
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        // A page that types every key, as the terminal does, still has a
+        // menu: 8 types there, so the right button is the way to it.
+        if !self.top_bars().menu {
+            return;
+        }
+        match self.overlay {
+            Overlay::Menu(_) => return self.close_overlay(),
+            // Aimed at a frame behind the page, it would pick a row the
+            // user never saw: Delete would act on the wrong file.
+            Overlay::None if self.hits_key != self.frame_key() || self.stale() => return,
+            Overlay::None => {
+                // Commands act on the selection: the click picks what it is on.
+                if let Some((_, t @ (Target::Row { .. } | Target::Cell { .. }))) =
+                    self.hits.at(x, y)
+                {
+                    self.select_spot(t, now);
+                }
+            }
+            _ => self.close_overlay(),
+        }
+        self.sound(Sound::Select);
+        self.open_menu(top);
+    }
+
+    /// Motion with the button down goes to the page, with what was pressed
+    /// and its rect. Only a page that takes it is drawn again. Past
+    /// [`theme::DRAG_SLOP`] a press on a list's row or a grid's tile
+    /// becomes a scroll: the page hears a cancel, nothing is clicked, and
+    /// the list follows the pointer a row at a time.
+    fn drag_to(&mut self, x: i32, y: i32, covered: bool, now: u64) {
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        if covered {
+            return self.cover_drag(x, y, now);
+        }
+        if d.scrolling {
+            return self.scroll_drag(y, now);
+        }
+        let far = (x - d.from.0).abs().max((y - d.from.1).abs()) > theme::DRAG_SLOP;
+        if far && !d.moved {
+            d.moved = true;
+            if d.scroll.is_some() {
+                d.scrolling = true;
+                // No click: a key the press held goes up, and the page
+                // drops what the press began.
+                self.cancel_click(x, y, now);
+                return self.scroll_drag(y, now);
+            }
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        let e = self.drag_event(PointerKind::Move, x, y);
+        let mut taken = false;
+        self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
+        if taken {
+            self.dirty = true;
+        }
+    }
+
+    /// A drag over the menu or Help steps it as the wheel does, a line
+    /// for each one the pointer passes: a finger has no wheel. Nothing is
+    /// clicked after. A press on a chip or a key stays a held key.
+    fn cover_drag(&mut self, x: i32, y: i32, now: u64) {
+        if !matches!(self.overlay, Overlay::Menu(_) | Overlay::Help(_)) {
+            return;
+        }
+        let pitch = self.s.theme.m.line_h.max(1);
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        if matches!(d.target, Some(Target::Chip(_) | Target::Key(_))) {
+            return;
+        }
+        let far = (x - d.from.0).abs().max((y - d.from.1).abs()) > theme::DRAG_SLOP;
+        if far && !d.moved {
+            d.moved = true;
+            d.scrolling = true;
+            self.pointer_down = None;
+        }
+        if !d.scrolling {
+            return;
+        }
+        let went = (d.from.1 - y) / pitch;
+        let n = went - d.went;
+        d.went = went;
+        let code = if n > 0 {
+            keys_code::DOWN
+        } else {
+            keys_code::UP
+        };
+        for _ in 0..n.unsigned_abs().min(16) {
+            self.tap(code, now);
+        }
+    }
+
+    /// The pointer event of the press held, with its kind now.
+    fn drag_event(&self, kind: PointerKind, x: i32, y: i32) -> Pointer {
+        let d = self.drag.as_ref();
+        Pointer {
+            kind,
+            x,
+            y,
+            target: d.and_then(|d| d.target),
+            rect: d.map(|d| d.rect).unwrap_or_default(),
+            from: d.map_or((x, y), |d| d.from),
+            touch: d.is_some_and(|d| d.touch),
+        }
+    }
+
+    /// A press turned scroll: what it held lets go and the page hears a
+    /// cancel, as for a mouse pulled out. The drag stays.
+    fn cancel_click(&mut self, x: i32, y: i32, now: u64) {
+        if let Some((_, Some(code))) = self.pointer_down.take() {
+            self.raw_key(code, 0, now);
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        let e = self.drag_event(PointerKind::Cancel, x, y);
+        self.call_quiet(top, now, |p, cx| {
+            p.pointer(&e, cx);
+        });
+    }
+
+    /// The scrolling drag is at `y`: its list starts as many rows on as
+    /// the pointer went up from the press, the selection moved with the
+    /// arrows to stay in view. A frame is drawn only when a row is passed.
+    fn scroll_drag(&mut self, y: i32, now: u64) {
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        let Some(s) = d.scroll else {
+            return;
+        };
+        let went = (d.from.1 - y) / s.pitch.max(1);
+        if went == d.went {
+            return;
+        }
+        d.went = went;
+        let last = s.len.saturating_sub(s.rows) as i64;
+        let first = (s.first as i64 + went as i64).clamp(0, last) as usize;
+        let row = d.row;
+        let (code, n) = if row < first {
+            (keys_code::DOWN, first - row)
+        } else if row >= first + s.rows {
+            (keys_code::UP, row + 1 - first - s.rows)
+        } else {
+            (0, 0)
+        };
+        d.row = if code == keys_code::DOWN {
+            row + n
+        } else {
+            row - n
+        };
+        for _ in 0..n {
+            self.tap(code, now);
+        }
+        self.hits.scroll_to(s.grid, s.id, first);
+        self.since = Since::Changed;
+        self.dirty = true;
+    }
+
+    /// The press ends with no click: a key it held goes up, and the page
+    /// hears it, to drop a drag.
+    fn cancel_press(&mut self, x: i32, y: i32, now: u64) {
+        if let Some((_, Some(code))) = self.pointer_down.take() {
+            self.raw_key(code, 0, now);
+        }
+        // A scroll's page heard its cancel when it began.
+        if self.drag.as_ref().is_none_or(|d| d.scrolling) {
+            self.drag = None;
+            return;
+        }
+        let Some(top) = self.stack.len().checked_sub(1) else {
+            return;
+        };
+        let e = self.drag_event(PointerKind::Cancel, x, y);
+        self.drag = None;
+        let mut taken = false;
+        self.call_quiet(top, now, |p, cx| taken = p.pointer(&e, cx));
+        if taken {
+            self.dirty = true;
+        }
+    }
+
+    /// The shell's `pointer` message: what its mouse did on the page.
+    pub fn link_pointer(&mut self, m: &[String], now: u64) {
+        if let Some(e) = gh0st_core::link::pointer_of(m) {
+            self.shell_pointer(e, now);
+        }
+    }
+
+    /// A pointer event from the shell (link `pointer`), or from a sim's
+    /// script: motion reaches the page only while the button is down.
+    pub fn shell_pointer(&mut self, e: gh0st_core::pointer::Event, now: u64) {
+        use gh0st_core::pointer::Kind;
+        if self.paused {
+            return;
+        }
+        let (x, y) = (e.x, e.y);
+        let kind = match e.kind {
+            Kind::Move => PointerKind::Move,
+            Kind::Press => PointerKind::Press,
+            Kind::Release => PointerKind::Release,
+            Kind::Wheel(n) => PointerKind::Wheel(n),
+            Kind::Cancel => PointerKind::Cancel,
+            Kind::Menu => return self.context_menu(x, y, now),
+            // A tap: the shell times the hold that closes the app.
+            Kind::Back => return self.tap(keys_code::ESC, now),
+            Kind::BackUp | Kind::MenuUp => return,
+        };
+        if kind == PointerKind::Move && self.drag.is_none() {
+            return;
+        }
+        self.pointer(kind, x, y, !e.cursor, now);
+    }
+
+    /// The release on what was pressed: a row or a tile opens, as Enter.
+    fn click(&mut self, t: Target, now: u64) {
+        if matches!(t, Target::Row { .. } | Target::Cell { .. }) {
+            // A frame is due either way: it is what lets presses in again.
+            self.since = Since::Changed;
+            self.dirty = true;
+            self.tap(keys_code::ENTER, now);
+        }
+    }
+
+    /// A key pressed and let go at once.
+    fn tap(&mut self, code: u16, now: u64) {
+        self.raw_key(code, 1, now);
+        self.raw_key(code, 0, now);
+    }
+
+    /// The shell draws the top bar, as its `hello` offered.
+    fn shell_draws_bar(&self) -> bool {
+        self.shell_bar && self.link.is_some()
+    }
+
+    /// The shell said hello: its version, and whether it draws the bar.
+    pub fn hello(&mut self, m: &[String]) {
+        self.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+        self.shell_home = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_HOME);
+        self.shell_keys = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_KEYS);
+        let offered =
+            self.shell_v >= 4 && m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_BAR);
+        if offered != self.shell_bar {
+            self.shell_bar = offered;
+            self.bar_sent = None;
+            self.dirty = true;
+            if !offered {
+                // The app keeps time again from here.
+                let h24 = self.h24();
+                self.bar.refresh(h24, rt::now_ms());
+            }
+        }
+    }
+
+    /// The shell's `key` message: a key it typed for the app. Heard only
+    /// once its `hello` offered `keys`; the app reads no keyboard then.
+    pub fn link_key(&mut self, m: &[String], now: u64) {
+        if !self.shell_keys || self.paused {
+            return;
+        }
+        if let Some((code, value)) = gh0st_core::link::key_of(m) {
+            self.raw_key(code, value, now);
+        }
+    }
+
+    /// The shell is gone: the app draws its own bar from now on.
+    pub fn shell_gone(&mut self, now: u64) {
+        self.link = None;
+        self.shell_home = false;
+        self.shell_keys = false;
+        if std::mem::take(&mut self.shell_bar) {
+            let h24 = self.h24();
+            self.bar.refresh(h24, now);
+            self.dirty = true;
+        }
+    }
+
+    /// What the frame on screen marked, for tests.
+    pub(crate) fn hits(&self) -> &[(Rect, Target)] {
+        self.hits.spots()
+    }
+
     /// One evdev key event.
     pub fn raw_key(&mut self, code: u16, value: i32, now: u64) {
         let raw = self.stack.last().is_some_and(|p| p.raw_keys());
@@ -760,6 +1423,12 @@ impl Runtime {
             return;
         }
         self.covered = true;
+        // A press held on the page ends here: its release will land on
+        // the cover, and a drag's timer must not run on under it.
+        if let Some(d) = &self.drag {
+            let (x, y) = d.from;
+            self.cancel_press(x, y, now);
+        }
         if let Some(top) = self.stack.len().checked_sub(1) {
             self.call_quiet(top, now, |p, cx| p.covered(cx));
         }
@@ -772,6 +1441,9 @@ impl Runtime {
         if raw.state == State::Release {
             if self.hold.as_ref().is_some_and(|h| h.code == raw.code) {
                 self.let_go(now);
+            }
+            if self.esc_first.is_some_and(|(c, _)| c == raw.code) {
+                self.esc_let_go(now);
             }
             if self.pressed.is_some_and(|p| p.0 == raw.code) {
                 self.pressed = None;
@@ -942,8 +1614,8 @@ impl Runtime {
         }
     }
 
-    /// Esc or 4: the page goes back a step if it can. On the first page,
-    /// closing needs a hold, started only by this press.
+    /// Esc or 4: the page goes back a step if it can. The first page stays:
+    /// closing is the shell's, Esc held 3 s, and this asks it to say so.
     fn back(&mut self, top: usize, code: u16, now: u64) {
         let page = &mut self.stack[top];
         let close = page.back(&mut Cx { s: &mut self.s });
@@ -958,17 +1630,32 @@ impl Runtime {
             self.pop(now);
             return;
         }
-        if !self.s.closable {
+        // A repeat of 4 asks nothing new.
+        if !self.s.closable || self.esc_first.is_some_and(|(c, _)| c == code) {
             return;
         }
-        self.hold = Some(Hold {
-            code,
-            what: Held::Exit,
-            start: now,
-            next: now + HOLD_FRAME_MS,
-            pc: 0,
-        });
-        self.show_toast("Hold to exit".into(), Tone::Info, now);
+        self.esc_first = Some((code, now));
+        if !self.stack[0].esc_menu()
+            && let Some(l) = &self.link
+        {
+            l.send(&["close-hint"]);
+        }
+    }
+
+    /// Esc let go on the first page. Let go before the shell's strip shows,
+    /// it opens the menu on a page that asks for that.
+    fn esc_let_go(&mut self, now: u64) {
+        let Some((_, at)) = self.esc_first.take() else {
+            return;
+        };
+        let tap = now.saturating_sub(at) < gh0st_core::esc::SHOW_MS;
+        if tap
+            && self.stack.len() == 1
+            && matches!(self.overlay, Overlay::None)
+            && self.stack[0].esc_menu()
+        {
+            self.open_menu(0);
+        }
     }
 
     fn press_chip(&mut self, top: usize, n: u8, code: u16, chip: Chip, now: u64) {
@@ -1030,11 +1717,6 @@ impl Runtime {
         let Some(h) = self.hold.take() else {
             return;
         };
-        if h.what == Held::Exit && self.stack.first().is_some_and(|p| p.esc_menu()) {
-            self.toast = None;
-            self.open_menu(0);
-            return;
-        }
         if let (Held::Dialog, Overlay::Dialog { d, .. }) = (h.what, &self.overlay) {
             let say = format!("Hold to {}", d.held_word().unwrap_or(&d.yes));
             self.show_toast(say, Tone::Info, now);
@@ -1067,7 +1749,9 @@ impl Runtime {
     fn open_menu(&mut self, top: usize) {
         let select = self.menu_last.filter(|l| l.0 == top).map(|l| l.1);
         let cmds = self.commands_of(top);
-        self.overlay = Overlay::Menu(Menu::new(top, cmds, select, self.s.closable));
+        let home = self.shell_home && self.link.is_some();
+        let m = Menu::new(top, cmds, select, self.s.closable, home);
+        self.overlay = Overlay::Menu(m);
         self.dirty = true;
     }
 
@@ -1101,10 +1785,13 @@ impl Runtime {
         } else if bars.corner && bars.menu {
             under.push(("8".into(), "Menu".into()));
         }
-        let back = if i == 0 && self.s.closable {
-            "Back; hold to exit"
-        } else {
-            "Back"
+        // A page that opens the menu on an Esc tap says so, not "Back".
+        let esc_menu = i == 0 && self.stack.first().is_some_and(|p| p.esc_menu());
+        let back = match (esc_menu, i == 0 && self.s.closable) {
+            (true, true) => "Menu; hold to close",
+            (true, false) => "Menu",
+            (false, true) => "Back; hold to close",
+            (false, false) => "Back",
         };
         let keys = vec![
             ("Esc".into(), back.into()),
@@ -1114,8 +1801,9 @@ impl Runtime {
         let t = &self.s.theme;
         let about = self.stack.get(i).map(|p| p.about()).unwrap_or("");
         let w = t.m.width - 2 * t.m.margin - t.m.scrollbar_w - 18;
-        let about = crate::ui::wrap(t.f.small, about, w);
-        Sheet::new(about, under, keys, listed.into_iter(), menu)
+        let about = gh0st_ui::text::wrap(t.f.small, about, w);
+        let head = crate::menu::chips_head(t.m.keys_under);
+        Sheet::new(about, head, under, keys, listed.into_iter(), menu)
     }
 
     fn take(&mut self, code: u16) {
@@ -1229,6 +1917,13 @@ impl Runtime {
                         self.close_overlay();
                         self.quit_all();
                     }
+                    // The shell pauses the app, as for the Home key.
+                    Out::Home => {
+                        self.close_overlay();
+                        if let Some(l) = &self.link {
+                            l.send(&["home"]);
+                        }
+                    }
                     Out::Help => {
                         if let Overlay::Menu(m) =
                             std::mem::replace(&mut self.overlay, Overlay::None)
@@ -1290,14 +1985,20 @@ impl Runtime {
             .collect()
     }
 
-    /// Watched fds for poll: id, fd, and whether output waits for room.
-    /// Watched fds to poll: id, fd, read, write. One whose reads are held
-    /// and with nothing to write is left out, so its hangup wakes nothing.
-    pub fn watch_fds(&self) -> Vec<(u64, RawFd, bool, bool)> {
+    /// Watched fds to poll, with their ids. One whose reads are held and
+    /// with nothing to write is left out, so its hangup wakes nothing.
+    pub fn watch_fds(&self) -> Vec<(u64, libc::pollfd)> {
         self.watches
             .iter()
             .filter(|w| w.reads || !w.out.is_empty())
-            .map(|w| (w.id, w.fd, w.reads, !w.out.is_empty()))
+            .map(|w| {
+                let mut f =
+                    gh0st_core::rt::pollfd_rw(w.fd, w.reads && !w.priority, !w.out.is_empty());
+                if w.reads && w.priority {
+                    f.events |= gh0st_core::rt::pollfd_priority(w.fd).events;
+                }
+                (w.id, f)
+            })
             .collect()
     }
 
@@ -1333,7 +2034,15 @@ impl Runtime {
             self.overlay = Overlay::None;
         }
         self.hold = None;
+        self.esc_first = None;
         self.pressed = None;
+        self.pointer_down = None;
+        // The page hears a cancel, so a drag's timer ends with it.
+        if let Some(d) = &self.drag {
+            let (x, y) = d.from;
+            self.cancel_press(x, y, now);
+        }
+        self.drag = None;
         self.taken.clear();
         self.kb.reset();
         self.paused = true;
@@ -1350,6 +2059,8 @@ impl Runtime {
     /// Back in front after a pause: keys held before mean nothing now, and
     /// the whole screen is drawn again.
     pub fn resume_input(&mut self, now: u64) {
+        // The shell may have dropped the bar while the app was behind.
+        self.bar_sent = None;
         // Settings may have changed sounds or the palette meanwhile.
         self.s.settings.reload();
         self.retheme();
@@ -1365,6 +2076,12 @@ impl Runtime {
 
     fn frame_at(&self) -> u64 {
         let gap = self.stack.last().map_or(0, |p| p.frame_ms());
+        // A drag redraws as fast as the pointer reports: no faster than
+        // the panel shows.
+        let gap = match self.drag {
+            Some(_) => gap.max(DRAG_FRAME_MS),
+            None => gap,
+        };
         self.last_frame + gap
     }
 
@@ -1439,7 +2156,7 @@ impl Runtime {
         }
         // Held: what only the screen needs waits until it is taken back.
         let draws = !self.s.held;
-        let top = draws && self.top_bars().top;
+        let top = draws && self.top_bars().top && !self.shell_draws_bar();
         let clock = top.then_some(self.bar.clock_at);
         let battery = (top && self.bar.battery_dir.is_some()).then_some(self.bar.battery_at);
         rt::earliest(self.timers.iter().map(|t| Some(t.at)).chain([
@@ -1490,7 +2207,7 @@ impl Runtime {
             self.toast = None;
             self.dirty = true;
         }
-        if !self.paused && self.top_bars().top {
+        if !self.paused && self.top_bars().top && !self.shell_draws_bar() {
             if now >= self.bar.clock_at {
                 let h24 = self.h24();
                 self.bar.refresh(h24, now);
@@ -1524,7 +2241,6 @@ impl Runtime {
         self.pressed = None;
         self.dirty = true;
         match what {
-            Held::Exit => self.quit_all(),
             Held::Dialog => self.answer(Answered::Held, now),
             Held::Chip(n) => {
                 let top = self.stack.len().saturating_sub(1);
@@ -1537,29 +2253,60 @@ impl Runtime {
         }
     }
 
+    /// What stands in front: how many pages, and which cover over them.
+    /// A pointer event aimed at a frame with another answer here landed on
+    /// something the user never saw.
+    fn frame_key(&self) -> (usize, u8, u32) {
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        let (kind, id) = match &self.overlay {
+            _ if busy => (4, 0),
+            Overlay::None => (0, 0),
+            Overlay::Menu(_) => (1, 0),
+            Overlay::Help(_) => (2, 0),
+            Overlay::Dialog { id, .. } => (3, *id),
+        };
+        (self.stack.len(), kind, id)
+    }
+
     /// Draws the top page and, until the shell draws them, its bars.
     pub fn render(&mut self) {
         self.dirty = false;
+        self.hits_key = self.frame_key();
+        self.since = Since::Nothing;
         let Some(page) = self.stack.last() else {
             return;
         };
         let t = self.s.theme;
         let bars = page.bars();
-        let area = bars.content(&t);
+        let mut area = bars.content(&t);
+        let detail = page.detail();
+        let detail_r = detail_rect(&t, &mut area, detail.len());
         {
-            let mut ui = Ui::new(&mut self.canvas, &t, area);
+            self.hits.clear();
+            let mut ui = Ui::new(&mut self.canvas, &t, &mut self.hits, area);
             gh0st_ui::lint::area(Some(area));
             page.draw(&mut ui);
             gh0st_ui::lint::area(None);
         }
+        if let Some(r) = detail_r {
+            draw_detail(&mut self.canvas, &t, r, &detail);
+        }
+        // The menu, Help and dialogs cover the detail panel too.
+        let area = bars.content(&t);
+        self.canvas.set_clip(area);
         // Above the action bar the menu and Help draw.
         let panel_h = (t.m.height - t.m.hint_h - area.y).min(area.h);
         let panel = Rect::new(area.x, area.y, area.w, panel_h);
+        // Under a cover the page takes no pointer: only what the cover marks.
+        let busy = self.busy.as_ref().is_some_and(|b| b.shown);
+        if busy || !matches!(self.overlay, Overlay::None) {
+            self.hits.clear();
+        }
         match &self.overlay {
             Overlay::None => {}
-            Overlay::Menu(m) => m.draw(&mut self.canvas, &t, panel),
+            Overlay::Menu(m) => m.draw(&mut self.canvas, &t, panel, &mut self.hits),
             Overlay::Help(s) => s.draw(&mut self.canvas, &t, panel),
-            Overlay::Dialog { d, .. } => d.draw(&mut self.canvas, &t, area),
+            Overlay::Dialog { d, .. } => d.draw_marked(&mut self.canvas, &t, area, &mut self.hits),
         }
         if let Some(b) = self.busy.as_ref().filter(|b| b.shown) {
             widgets::busy(&mut self.canvas, &t, area, &b.text, b.phase);
@@ -1568,6 +2315,14 @@ impl Runtime {
         self.canvas.set_clip(full);
         let top = self.stack.len() - 1;
         let root = &self.stack[0];
+        let shell_bar = self.shell_bar && self.link.is_some();
+        // Esc has a step to take: a page to leave, a step of the page's
+        // own, or the menu, Help or a dialog to close. A pointer then
+        // finds a way back on the screen.
+        let under = top.checked_sub(1).and_then(|i| self.stack.get(i));
+        let back = under.is_some_and(|p| p.back_over())
+            || !matches!(self.overlay, Overlay::None)
+            || page.can_back();
         if bars.top {
             let icon = match page.icon() {
                 "" => root.icon(),
@@ -1579,22 +2334,49 @@ impl Runtime {
                 None => "",
             };
             let (n, front) = page.tabs();
-            let s = Status {
-                dock: &[],
-                front: None,
-                icon,
-                title: page.title(),
-                context,
-                tabs: &TABS[..n.min(TABS.len())],
-                front_tab: front,
-                item: page.status(),
-                clock: &self.bar.clock,
-                battery: self.bar.battery,
-                net: self.bar.net,
-                bluetooth: self.bar.bluetooth,
-                notices: 0,
-            };
-            widgets::status_bar(&mut self.canvas, &t, &s);
+            // The arrow leads the bar, and a press on it is Esc.
+            let icon = if back { widgets::BACK_ICON } else { icon };
+            if shell_bar {
+                // The shell lays its bar over these rows.
+                self.canvas
+                    .fill(Rect::new(0, 0, t.m.width, t.m.bar_h), t.c.bg);
+                let (status, tone) = page.status().unwrap_or(("", Tone::Info));
+                let bar = gh0st_core::link::Bar {
+                    icon: icon.to_string(),
+                    title: page.title().to_string(),
+                    context: context.to_string(),
+                    status: status.to_string(),
+                    tone: tone.name().to_string(),
+                    tabs: n.min(TABS.len()) as u8,
+                    front_tab: front.min(u8::MAX as usize) as u8,
+                    back,
+                };
+                send_bar(&self.link, &mut self.bar_sent, Some(&bar));
+            } else {
+                let s = Status {
+                    dock: &[],
+                    front: None,
+                    icon,
+                    title: page.title(),
+                    context,
+                    tabs: &TABS[..n.min(TABS.len())],
+                    front_tab: front,
+                    item: page.status(),
+                    clock: &self.bar.clock,
+                    battery: self.bar.battery,
+                    net: self.bar.net,
+                    bluetooth: self.bar.bluetooth,
+                    notices: 0,
+                };
+                widgets::status_bar(&mut self.canvas, &t, &s);
+                if back {
+                    for (r, _) in widgets::status_spots(&t, &s) {
+                        self.hits.add(r, Target::Key(keys_code::ESC));
+                    }
+                }
+            }
+        } else if shell_bar {
+            send_bar(&self.link, &mut self.bar_sent, None);
         }
         let none = widgets::Chip::default();
         let menu = |look| widgets::Chip {
@@ -1607,10 +2389,12 @@ impl Runtime {
             Overlay::Menu(_) => {
                 let chips = [none, none, none, none, menu(Look::On)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::Help(_) => {
                 let chips = [none, none, none, none, menu(Look::Normal)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::Dialog { d, .. } if d.typing() => {
                 let h: Vec<Hint> = d
@@ -1618,7 +2402,11 @@ impl Runtime {
                     .into_iter()
                     .map(|(key, label)| Hint { key, label })
                     .collect();
-                widgets::hint_bar(&mut self.canvas, &t, &h, None);
+                let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
+                widgets::hint_bar_marked(&mut self.canvas, &t, &h, None, &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, screen, k)
+                });
             }
             Overlay::Dialog { d, .. } => {
                 let mut chips = [none; 5];
@@ -1639,14 +2427,33 @@ impl Runtime {
                     };
                 }
                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                mark_chips(&mut self.hits, &t, &chips);
             }
             Overlay::None if bars.corner && bars.menu => {
                 widgets::corner_chip(&mut self.canvas, &t, &menu(Look::Normal));
+                let w = t.m.rail_w;
+                let r = Rect::new(t.m.width - w, t.m.height - t.m.hint_h, w, t.m.hint_h);
+                self.hits.add(r, Target::Chip(8));
             }
             Overlay::None if !bars.bottom => {}
             Overlay::None if page.typing() && bars.search.is_some() => {
                 let q = bars.search.as_deref().unwrap_or_default();
-                widgets::search_bar(&mut self.canvas, &t, q);
+                let mut keys: Vec<Hint> = bars
+                    .hints
+                    .iter()
+                    .map(|(key, label)| Hint { key, label })
+                    .collect();
+                if keys.is_empty() {
+                    keys.push(Hint {
+                        key: "Esc",
+                        label: "cancel",
+                    });
+                }
+                let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
+                widgets::find_bar(&mut self.canvas, &t, q, &keys, &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, screen, k)
+                });
             }
             // A mode with no chips, such as moving a row, explains its keys.
             Overlay::None
@@ -1675,7 +2482,11 @@ impl Runtime {
                     key: "Fn h",
                     label: "help",
                 };
-                widgets::hint_bar(&mut self.canvas, &t, &h, Some(help));
+                let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
+                widgets::hint_bar_marked(&mut self.canvas, &t, &h, Some(help), &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, screen, k)
+                });
             }
             Overlay::None => {
                 let found = self.chips_of(top, &bars);
@@ -1708,14 +2519,29 @@ impl Runtime {
                 if bars.menu {
                     chips[4] = menu(Look::Normal);
                 }
+                // With no top bar to lead with a back arrow, 4 shows it:
+                // 4 is Back wherever no chip of the page's has the key.
+                if back && !bars.top && chips[0].is_empty() {
+                    chips[0] = widgets::Chip {
+                        icon: widgets::BACK_ICON,
+                        word: "",
+                        look: if self.pressed.is_some_and(|p| p.1 == 4) {
+                            Look::Pressed
+                        } else {
+                            Look::Normal
+                        },
+                    };
+                }
                 // Keys wait while the busy card shows, so no chip offers one.
                 if self.busy.as_ref().is_some_and(|b| b.shown) {
                     chips = [none; 5];
                 }
                 if bars.over {
                     widgets::action_bar_over(&mut self.canvas, &t, &chips);
+                    mark_chips(&mut self.hits, &t, &chips);
                 } else {
                     widgets::action_bar(&mut self.canvas, &t, &chips);
+                    mark_chips(&mut self.hits, &t, &chips);
                 }
             }
         }
@@ -1725,13 +2551,77 @@ impl Runtime {
             } else {
                 t.m.height
             };
-            let held = self
-                .hold
-                .as_ref()
-                .filter(|h| h.what == Held::Exit)
-                .map(|h| h.pc);
-            widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, held);
+            widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, None);
         }
+    }
+}
+
+/// Takes the detail panel's rows off the foot of `area`, as many of
+/// `lines` as fit while the page keeps the panel's own height. None when
+/// not one fits, as on the CardputerZero.
+fn detail_rect(t: &Theme, area: &mut Rect, lines: usize) -> Option<Rect> {
+    let edge = 2 * t.m.margin_v + 1;
+    let room = (area.h - theme::PAGE_MIN_H - edge) / t.m.line_h;
+    let n = (lines as i32).min(room);
+    if n < 1 {
+        return None;
+    }
+    let h = n * t.m.line_h + edge;
+    area.h -= h;
+    Some(Rect::new(area.x, area.bottom(), area.w, h))
+}
+
+/// The detail panel: a rule, then label and value lines.
+fn draw_detail(c: &mut Canvas, t: &Theme, r: Rect, lines: &[(&str, String)]) {
+    c.set_clip(r);
+    c.fill(r, t.c.bg);
+    let rule = Rect::new(r.x + t.m.margin, r.y, r.w - 2 * t.m.margin, 1);
+    c.fill(rule, t.c.border);
+    let mut y = r.y + 1 + t.m.margin_v;
+    for (label, value) in lines {
+        if y + t.m.line_h > r.bottom() {
+            break;
+        }
+        let line = Rect::new(
+            r.x + t.m.margin - 3,
+            y,
+            r.w - 2 * t.m.margin + 6,
+            t.m.line_h,
+        );
+        widgets::readout(c, t, line, label, value);
+        y += t.m.line_h;
+    }
+}
+
+/// Tells the shell what the top bar shows, if that changed.
+fn send_bar(
+    link: &Option<gh0st_core::link::Link>,
+    sent: &mut Option<Vec<String>>,
+    bar: Option<&gh0st_core::link::Bar>,
+) {
+    let m = gh0st_core::link::Bar::message(bar);
+    if sent.as_ref() == Some(&m) {
+        return;
+    }
+    let fields: Vec<&str> = m.iter().map(String::as_str).collect();
+    // Unsent, it goes again with the next frame.
+    if link.as_ref().is_some_and(|l| l.send(&fields)) {
+        *sent = Some(m);
+    }
+}
+
+/// Marks the slot of each chip in the bar, its whole key's width, as that
+/// chip's key.
+fn mark_chips(hits: &mut HitMap, t: &Theme, chips: &[widgets::Chip; 5]) {
+    let pitch = t.m.softkey_x[1] - t.m.softkey_x[0];
+    for i in (0..5).filter(|&i| !chips[i].is_empty()) {
+        let r = Rect::new(
+            t.m.softkey_x[i] - pitch / 2,
+            t.m.height - t.m.hint_h,
+            pitch,
+            t.m.hint_h,
+        );
+        hits.add(r, Target::Chip(i as u8 + 4));
     }
 }
 
@@ -1805,7 +2695,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("capacity"), "50\n").unwrap();
         std::fs::write(dir.join("status"), "Charging\n").unwrap();
-        let mut rt = Runtime::new(Box::new(Plain(top)), Some(dir.join("config.json")));
+        let mut rt = Runtime::new(
+            Box::new(Plain(top)),
+            Some(dir.join("config.json")),
+            (320, 170),
+        );
         rt.off_device();
         rt.bar.battery_dir = Some(dir.clone());
         rt.start(0);
@@ -1878,7 +2772,7 @@ mod tests {
             peer.send(Message::reply(&call).arg(Value::str("/r/1")))
                 .unwrap();
             let dir = std::env::temp_dir().join(format!("gh0st-rt-portal-{}", std::process::id()));
-            let mut rt = Runtime::new(root, Some(dir.join("config.json")));
+            let mut rt = Runtime::new(root, Some(dir.join("config.json")), (320, 170));
             rt.off_device();
             rt.portal = Some(Client::over(Conn::raw(a).unwrap()));
             (rt, peer)
@@ -2094,22 +2988,34 @@ mod tests {
         }
 
         #[test]
-        fn an_esc_tap_can_open_the_menu_and_the_hold_still_exits() {
+        fn help_says_what_an_esc_tap_does_on_the_page() {
+            let rt =
+                crate::runtime::Runtime::new(Box::new(Menuer { hold: false }), None, (320, 170));
+            assert_eq!(rt.help(0, None).says("Esc"), Some("Menu; hold to close"));
+            let page = Forgetter {
+                log: Log::default(),
+            };
+            let rt = crate::runtime::Runtime::new(Box::new(page), None, (320, 170));
+            assert_eq!(rt.help(0, None).says("Esc"), Some("Back; hold to close"));
+        }
+
+        #[test]
+        fn an_esc_tap_can_open_the_menu_and_a_hold_is_the_shells() {
             let mut d = Driver::new(Menuer { hold: false });
+            d.listen().shell_hello(&["5"]);
             d.keys("esc").wait(1000);
             assert!(d.menu_open());
-            assert_eq!(d.toast(), None, "the hold's toast goes with the tap");
+            assert_eq!(d.toast(), None);
             d.keys("esc").wait(100);
             assert!(!d.menu_open(), "Esc closes the menu");
+            d.keys("down esc").wait(3000).keys("up esc").wait(100);
             assert!(!d.quit());
-            d.keys("down esc").wait(300);
-            assert_eq!(
-                d.toast(),
-                Some("Hold to exit"),
-                "the same toast as every app"
+            assert!(!d.menu_open(), "let go after the strip showed: no menu");
+            let heard = d.heard();
+            assert!(
+                !heard.iter().any(|m| m == "close-hint"),
+                "the tap is the menu's: {heard:?}"
             );
-            d.wait(500);
-            assert!(d.quit());
         }
 
         #[test]
@@ -2123,24 +3029,38 @@ mod tests {
         }
 
         #[test]
-        fn esc_on_the_first_page_closes_only_when_held() {
+        fn esc_on_the_first_page_never_closes_the_app_and_asks_the_shell_to_say_how() {
             let (mut d, _) = probe(false, false);
+            d.listen().shell_hello(&["5"]);
             d.keys("esc").wait(1000);
-            assert!(!d.quit(), "a tap only asks for a hold");
-            assert_eq!(d.toast(), Some("Hold to exit"));
-            d.keys("down esc").wait(500);
             assert!(!d.quit());
-            d.keys("up esc").wait(1000);
-            assert!(!d.quit(), "let go early: nothing happens");
-            d.keys("down esc").wait(800);
-            assert!(d.quit());
+            assert_eq!(d.toast(), None, "the shell's strip says it");
+            assert_eq!(d.heard(), ["close-hint"]);
+            d.keys("down esc").wait(1500);
+            assert!(!d.quit(), "past the old 0.7 s: closing is the shell's");
+            d.wait(2000);
+            assert!(!d.quit());
+            assert_eq!(d.heard(), ["close-hint"], "once a press");
+            d.keys("up esc");
+            assert_eq!(d.idle_wakes(5000), 0, "nothing waits on the let go");
         }
 
         #[test]
-        fn a_hold_begun_on_a_deeper_page_goes_back_and_no_further() {
+        fn without_a_shell_a_first_page_esc_does_nothing() {
             let (mut d, _) = probe(false, false);
-            d.keys("enter");
-            d.keys("down esc").wait(1500);
+            d.keys("esc\ndown esc").wait(4000).keys("up esc");
+            assert!(!d.quit());
+            assert_eq!(d.toast(), None);
+            assert_eq!(d.depth(), 1);
+        }
+
+        #[test]
+        fn a_held_esc_goes_back_one_page_and_no_further() {
+            let (mut d, _) = probe(false, false);
+            d.keys("enter\nenter");
+            assert_eq!(d.depth(), 3);
+            d.keys("down esc").wait(3000);
+            assert_eq!(d.depth(), 2);
             assert!(!d.quit());
             assert_eq!(d.toast(), None);
         }
@@ -2150,12 +3070,8 @@ mod tests {
             let (mut d, log) = probe(false, false);
             d.keys("enter\n5\n4\n4").wait(100);
             assert_eq!(*log.borrow(), ["Enter", "Soft(5)"]);
-            assert!(!d.quit());
-            assert_eq!(
-                d.toast(),
-                Some("Hold to exit"),
-                "the second 4 was on the first page"
-            );
+            assert!(!d.quit(), "the second 4 was on the first page");
+            assert_eq!(d.depth(), 1);
         }
 
         #[test]
@@ -2236,8 +3152,9 @@ mod tests {
                 got,
                 [format!("raw {esc} fn false"), "raw 6 fn false".into()]
             );
+            d.listen().shell_hello(&["5"]);
             d.keys("esc");
-            assert_eq!(d.toast(), Some("Hold to exit"));
+            assert_eq!(d.heard(), ["close-hint"], "Esc is still the way out");
         }
 
         #[test]
@@ -2256,11 +3173,11 @@ mod tests {
         }
 
         #[test]
-        fn no_deadline_outlives_the_hold() {
+        fn no_deadline_outlives_a_held_chip() {
             let (mut d, _) = probe(false, false);
-            d.keys("down esc").wait(200).keys("up esc").wait(3000);
-            assert!(!d.quit());
-            assert_eq!(d.toast(), None, "the toast has gone too");
+            d.keys("down 6").wait(200).keys("up 6");
+            d.wait(3000);
+            assert_eq!(d.idle_wakes(5000), 0);
         }
 
         /// Asks on Enter: text on 5, a held erase on 6.
@@ -2338,6 +3255,7 @@ mod tests {
             fd: fds[1],
             out: Vec::new(),
             reads: true,
+            priority: false,
         };
         let chunk = vec![b'x'; 64 * 1024];
         for _ in 0..64 {

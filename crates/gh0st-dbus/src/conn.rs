@@ -281,11 +281,13 @@ impl Conn {
                         return Ok(None);
                     }
                 }
-                if let Some(h) = head {
-                    if h.kind == Kind::Call && !h.no_reply() && h.sender.is_some() {
-                        let no = Message::error(&h, crate::bus::err::LIMITS, "message too long");
-                        let _ = self.send(no);
-                    }
+                if let Some(h) = head
+                    && h.kind == Kind::Call
+                    && !h.no_reply()
+                    && h.sender.is_some()
+                {
+                    let no = Message::error(&h, crate::bus::err::LIMITS, "message too long");
+                    let _ = self.send(no);
                 }
                 self.skipped += 1;
                 self.discard = total;

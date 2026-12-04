@@ -6,6 +6,23 @@ use crate::fb::Framebuffer;
 use crate::geom::Rect;
 use std::path::PathBuf;
 
+/// The screen a host run draws: `GH0ST_SIZE=320x240`, else the panel's.
+/// `--sim` and the test driver take it, so any app can be seen at a size
+/// no device has yet.
+pub fn sim_size() -> (i32, i32) {
+    std::env::var("GH0ST_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .filter(|&(w, h): &(i32, i32)| (64..=4096).contains(&w) && (64..=4096).contains(&h))
+        .unwrap_or((
+            crate::theme::CARDPUTER.width,
+            crate::theme::CARDPUTER.height,
+        ))
+}
+
 pub trait Display {
     /// Writes the rows `area` covers. Returns how many changed.
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize;
@@ -32,9 +49,16 @@ pub trait Display {
         let _ = (slot, area, px, mask);
         false
     }
+    /// The driver has held an overlay: what the shell lays over an app costs
+    /// no repaints.
+    fn holds_overlays(&self) -> bool {
+        false
+    }
     /// Takes slot `slot` off; the driver sends the app's own pixels again.
-    fn overlay_clear(&mut self, slot: u8) {
+    /// False if there is no such slot.
+    fn overlay_clear(&mut self, slot: u8) -> bool {
         let _ = slot;
+        false
     }
     /// The device path a child app should draw to.
     fn device(&self) -> String;
@@ -51,6 +75,10 @@ pub trait Display {
 }
 
 impl Display for Framebuffer {
+    fn holds_overlays(&self) -> bool {
+        Framebuffer::holds_overlays(self)
+    }
+
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize {
         Framebuffer::flush(self, c, area)
     }
@@ -71,7 +99,7 @@ impl Display for Framebuffer {
         Framebuffer::overlay_set(self, slot, area, px, mask)
     }
 
-    fn overlay_clear(&mut self, slot: u8) {
+    fn overlay_clear(&mut self, slot: u8) -> bool {
         Framebuffer::overlay_clear(self, slot)
     }
 
@@ -91,7 +119,7 @@ pub struct Frames {
     last: Canvas,
     /// As gh0st's panel driver: overlays laid over each saved frame and
     /// never read back. None: as M5's driver, which has none.
-    slots: Option<[Option<Slot>; 2]>,
+    slots: Option<[Option<Slot>; 3]>,
 }
 
 struct Slot {
@@ -114,7 +142,7 @@ impl Frames {
     /// Frames with overlays, as gh0st's panel driver composes them.
     pub fn composited(dir: PathBuf, w: i32, h: i32) -> std::io::Result<Frames> {
         let mut f = Frames::new(dir, w, h)?;
-        f.slots = Some([None, None]);
+        f.slots = Some([None, None, None]);
         Ok(f)
     }
 
@@ -145,6 +173,10 @@ impl Frames {
 }
 
 impl Display for Frames {
+    fn holds_overlays(&self) -> bool {
+        self.slots.is_some()
+    }
+
     fn flush(&mut self, c: &Canvas, area: Rect) -> usize {
         // `c` may be a strip smaller than the panel (the ESC hint), drawn at
         // the top. Copy its rows into the full picture, as the panel would.
@@ -179,7 +211,14 @@ impl Display for Frames {
         };
         let n = (area.w.max(0) * area.h.max(0)) as usize;
         let inside = area.intersect(&self.last.bounds()) == area;
-        if slot > 1 || n == 0 || !inside || px.len() != n || mask.is_some_and(|m| m.len() != n) {
+        let big = slot == crate::fb::CURSOR_SLOT && n > crate::fb::CURSOR_MAX_PX;
+        if slot > crate::fb::CURSOR_SLOT
+            || big
+            || n == 0
+            || !inside
+            || px.len() != n
+            || mask.is_some_and(|m| m.len() != n)
+        {
             return false;
         }
         slots[slot as usize] = Some(Slot {
@@ -191,16 +230,14 @@ impl Display for Frames {
         true
     }
 
-    fn overlay_clear(&mut self, slot: u8) {
-        if let Some(slots) = &mut self.slots {
-            if slots
-                .get_mut(slot as usize)
-                .and_then(Option::take)
-                .is_some()
-            {
-                self.save();
-            }
+    fn overlay_clear(&mut self, slot: u8) -> bool {
+        let Some(slot) = self.slots.as_mut().and_then(|s| s.get_mut(slot as usize)) else {
+            return false;
+        };
+        if slot.take().is_some() {
+            self.save();
         }
+        true
     }
 
     fn device(&self) -> String {
@@ -227,6 +264,24 @@ mod tests {
             20,
             "only the strip rows differ"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_cursor_slot_is_on_top_and_small() {
+        use crate::fb::CURSOR_SLOT;
+        let dir = std::env::temp_dir().join(format!("gh0st-frames-cur-{}", std::process::id()));
+        let mut f = Frames::composited(dir.clone(), 64, 64).unwrap();
+        assert!(f.overlay_clear(CURSOR_SLOT), "the sim has slot 2");
+        let all = |c: u16, n: usize| vec![c; n];
+        assert!(f.overlay_set(0, Rect::new(0, 0, 4, 4), &all(1, 16), None));
+        assert!(f.overlay_set(CURSOR_SLOT, Rect::new(2, 2, 4, 4), &all(2, 16), None));
+        assert_eq!(f.shown().get(2, 2), 2, "laid on last");
+        let big = Rect::new(0, 0, 33, 32);
+        assert!(!f.overlay_set(CURSOR_SLOT, big, &all(3, 33 * 32), None));
+        assert!(!f.overlay_set(3, Rect::new(0, 0, 1, 1), &[4], None));
+        let mut m5 = Frames::new(dir.clone(), 64, 64).unwrap();
+        assert!(!m5.overlay_clear(CURSOR_SLOT), "M5's driver has none");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

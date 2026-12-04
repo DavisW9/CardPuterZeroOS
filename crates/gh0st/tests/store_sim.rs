@@ -1,35 +1,43 @@
 //! The Store's engine end to end: the real `gh0st store job` with a fake
-//! curl that serves a folder, a fake sqv that says yes or no, and a fake
-//! apt-get that logs. Nothing on the host changes. Real installs as root
-//! are checked in the build container (docs/store.md).
+//! curl that serves a folder in place of M5's servers, and a fake apt-get
+//! that logs. Nothing on the host changes. Real installs as root are
+//! checked in the build container (docs/store.md).
 
-use gh0st_core::store::{Catalog, Outcome, State};
+use gh0st_core::store::{About, Catalog, Icons, Outcome, State};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 /// Copies `$SITE/<name>` to the `-o` file, as curl -f would; exit 22 when
-/// the site lacks it, 7 when `$FAKE/offline` exists.
+/// the site lacks it, 7 when `$FAKE/offline` exists. With `-K` it serves
+/// each `url` and `output` pair of the config and prints `-w`'s line for
+/// each, as `--parallel` does.
 const CURL: &str = r#"#!/bin/sh
 echo "curl $*" >> "$FAKE/log"
 [ -e "$GH0ST_STORE_RUN/progress" ] && cp "$GH0ST_STORE_RUN/progress" "$FAKE/progress-seen"
 [ -e "$FAKE/offline" ] && exit 7
-out=; url=; next=
+out=; url=; next=; cfg=
 for a in "$@"; do
     if [ "$next" = o ]; then out=$a; next=; continue; fi
+    if [ "$next" = K ]; then cfg=$a; next=; continue; fi
     if [ "$next" = url ]; then url=$a; continue; fi
-    case $a in -o) next=o ;; --) next=url ;; esac
+    case $a in -o) next=o ;; -K) next=K ;; --) next=url ;; esac
 done
-name=${url##*/}
-[ -f "$SITE/$name" ] || exit 22
-cp "$SITE/$name" "$out"
-"#;
-
-/// Yes, unless `$FAKE/bad_sig` exists.
-const SQV: &str = r#"#!/bin/sh
-echo "sqv $*" >> "$FAKE/log"
-[ -e "$FAKE/bad_sig" ] && exit 1
-exit 0
+serve() { name=${1##*/}; [ -f "$SITE/$name" ] || return 22; cp "$SITE/$name" "$2"; }
+if [ -n "$cfg" ]; then
+    code=0
+    while read -r key _ val; do
+        val=${val#\"}; val=${val%\"}
+        case $key in
+            url) u=$val ;;
+            output)
+                echo "icon $u" >> "$FAKE/log"
+                if serve "$u" "$val"; then echo "0 $val"; else echo "22 $val"; code=22; fi ;;
+        esac
+    done < "$cfg"
+    exit $code
+fi
+serve "$url" "$out" || exit 22
 "#;
 
 /// Logs. A real remove empties the status file, as if dpkg removed the
@@ -63,6 +71,57 @@ struct Sim {
     dir: PathBuf,
 }
 
+/// One app of a registry this test publishes.
+struct Entry {
+    package: &'static str,
+    sha256: String,
+    size: usize,
+}
+
+impl Entry {
+    fn new(package: &'static str) -> Entry {
+        Entry {
+            package,
+            sha256: "e".repeat(64),
+            size: 58_940,
+        }
+    }
+}
+
+const POOL: &str = "https://raw.githubusercontent.com/CardputerZero/packages/main/pool/main";
+const RELEASE: &str = "https://github.com/CardputerZero/packages/releases/download/apt-pool";
+
+/// M5's registry, schema 2, with these apps at version 0.2.0.
+fn registry(apps: &[Entry], description: &str) -> String {
+    let apps: Vec<String> = apps
+        .iter()
+        .map(|e| {
+            let p = e.package;
+            format!(
+                r#"{{"title": "AcidZero", "summary": "Synth", "description": "{description}",
+                "categories": ["Games"], "author": {{"display_name": "me"}}, "version": "0.2.0",
+                "license": "MIT", "share_code": "ACID",
+                "download": {{"type": "deb", "package": "{p}", "sha256": "{}", "size": {},
+                  "url": "{RELEASE}/{p}_0.2.0_arm64.deb"}},
+                "permissions": {{"network": true}},
+                "icon": "{POOL}/{p}/{p}_icon.png",
+                "screenshots": ["{POOL}/{p}/screenshots/{p}-0.png"]}}"#,
+                e.sha256, e.size
+            )
+        })
+        .collect();
+    format!(r#"{{"schema_version": 2, "apps": [{}]}}"#, apps.join(","))
+}
+
+/// A small PNG, as M5's icons are.
+fn icon_png() -> Vec<u8> {
+    gh0st_ui::wallpaper::encode(&gh0st_ui::wallpaper::Picture {
+        w: 96,
+        h: 96,
+        px: vec![[200.0, 40.0, 40.0]; 96 * 96],
+    })
+}
+
 fn sha256(data: &[u8]) -> String {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -73,23 +132,17 @@ fn sha256(data: &[u8]) -> String {
     h
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
 impl Sim {
     fn new(name: &str) -> Sim {
         let dir = std::env::temp_dir().join(format!("gh0st-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for d in ["bin", "site", "state", "run", "cache", "urun", "notify"] {
+        for d in [
+            "bin", "site", "state", "run", "cache", "urun", "notify", "info",
+        ] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
         for (n, body) in [
             ("curl", CURL),
-            ("sqv", SQV),
             ("apt-get", APT_GET),
             ("dpkg-deb", DPKG_DEB),
             ("apt-mark", APT_MARK),
@@ -102,42 +155,31 @@ impl Sim {
         Sim { dir }
     }
 
-    /// Publishes a catalog dated `date` with one app, and its about and
-    /// icons under their hashes.
-    fn publish(&self, date: u64, about: &str) -> String {
-        let about = about.as_bytes();
-        let icons = b"gh0st-icons 1\n\n";
-        let site = self.dir.join("site");
-        let (ah, ih) = (sha256(about), sha256(icons));
-        std::fs::write(site.join(format!("about-{ah}")), about).unwrap();
-        std::fs::write(site.join(format!("icons-{ih}")), icons).unwrap();
-        let text = format!(
-            "gh0st-store 1\ndate {date}\nexpires {}\nabout {ah} {}\nicons {ih} {}\n\
-             app\tacidzero\t0.2.0\t58940\t{}\tGames\t-\tAcidZero\tSynth\tme\tMIT\t\
-             https://github.com/x/a.deb\t\tACID\tacidzero\n",
-            date + 30 * 86_400,
-            about.len(),
-            icons.len(),
-            "e".repeat(64)
-        );
-        std::fs::write(site.join("catalog"), &text).unwrap();
-        std::fs::write(site.join("catalog.sig"), b"sig").unwrap();
-        text
+    fn site(&self, name: &str, data: impl AsRef<[u8]>) {
+        std::fs::write(self.dir.join("site").join(name), data).unwrap();
     }
 
-    /// The catalog of [`publish`](Sim::publish), with a deb on the site that
-    /// matches it and `extras` as the line's last field.
-    fn publish_deb(&self, extras: &str) {
+    /// Publishes a registry with acidzero, its icon and no deb.
+    fn publish(&self, description: &str) {
+        self.site(
+            "registry.json",
+            registry(&[Entry::new("acidzero")], description),
+        );
+        self.site("acidzero_icon.png", icon_png());
+    }
+
+    /// The registry of [`publish`](Sim::publish), with a deb on the site
+    /// that matches it.
+    fn publish_deb(&self) {
         let deb = b"not really a deb";
-        std::fs::write(self.dir.join("site/a.deb"), deb).unwrap();
-        let text = self.publish(now() - 60, "acidzero\tA synth.\n");
-        let line = text.lines().find(|l| l.starts_with("app\t")).unwrap();
-        let mut f: Vec<String> = line.split('\t').map(String::from).collect();
-        f[3] = deb.len().to_string();
-        f[4] = sha256(deb);
-        f.push(extras.into());
-        let text = text.replace(line, &f.join("\t"));
-        std::fs::write(self.dir.join("site/catalog"), text).unwrap();
+        self.site("acidzero_0.2.0_arm64.deb", deb);
+        let e = Entry {
+            sha256: sha256(deb),
+            size: deb.len(),
+            ..Entry::new("acidzero")
+        };
+        self.site("registry.json", registry(&[e], "A synth."));
+        self.site("acidzero_icon.png", icon_png());
     }
 
     fn set(&self, what: &str, on: bool) {
@@ -161,7 +203,12 @@ impl Sim {
             .env("PATH", path)
             .env("FAKE", &self.dir)
             .env("SITE", self.dir.join("site"))
-            .env("GH0ST_STORE_URL", "https://store.example/store")
+            .env("GH0ST_STORE_REGISTRY", "https://m5.example/registry.json")
+            .env(
+                "GH0ST_STORE_CN_REGISTRY",
+                "https://cn.example/cn-registry.json",
+            )
+            .env("GH0ST_DPKG_INFO", self.dir.join("info"))
             .env("GH0ST_STORE_STATE", self.dir.join("state"))
             .env("GH0ST_STORE_RUN", self.dir.join("run"))
             .env("GH0ST_STORE_CACHE", self.dir.join("cache"))
@@ -169,7 +216,6 @@ impl Sim {
             .env("GH0ST_POWER_SUPPLY", self.dir.join("power"))
             .env("GH0ST_NOTIFY_SYSTEM", self.dir.join("notify"))
             .env("GH0ST_DPKG_STATUS", self.dir.join("status"))
-            .env("GH0ST_STORE_PINS", self.dir.join("pins"))
             .output()
             .unwrap();
         assert!(
@@ -192,6 +238,15 @@ impl Sim {
         std::fs::read_to_string(self.dir.join("state/about")).ok()
     }
 
+    fn icons(&self) -> Option<Icons> {
+        Icons::parse(std::fs::read(self.dir.join("state/icons")).ok()?)
+    }
+
+    fn app(&self) -> gh0st_core::store::App {
+        let c = Catalog::parse(&self.catalog().unwrap()).unwrap();
+        c.find("acidzero").unwrap().clone()
+    }
+
     fn log(&self) -> String {
         std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
     }
@@ -204,31 +259,53 @@ impl Drop for Sim {
 }
 
 #[test]
-fn a_refresh_lands_the_catalog_and_what_it_names() {
+fn a_refresh_builds_the_catalog_from_m5s_list() {
     let sim = Sim::new("refresh");
-    let text = sim.publish(now() - 60, "acidzero\tA synth.\n");
+    sim.publish("A synth.");
     let st = sim.job("refresh\nmirror auto\n");
     assert_eq!((st.op.as_str(), st.outcome), ("refresh", Outcome::Ok));
     assert!(st.refreshed > 0 && st.ended > 0);
-    assert_eq!(sim.catalog().as_deref(), Some(text.as_str()));
-    assert_eq!(sim.about().as_deref(), Some("acidzero\tA synth.\n"));
-    assert!(sim.dir.join("state/catalog.sig").exists());
+    let c = Catalog::parse(&sim.catalog().unwrap()).unwrap();
+    assert!(c.date >= st.refreshed && c.expires >= c.date + 29 * 86_400);
+    let a = sim.app();
+    assert_eq!(
+        (a.version.as_str(), a.title.as_str()),
+        ("0.2.0", "AcidZero")
+    );
+    assert_eq!(a.flags.text(), "network");
+    assert!(a.desktop.is_empty() && a.cn_url.is_empty());
+    let about = About::find(&sim.about().unwrap(), "acidzero").unwrap();
+    assert_eq!(about.description, "A synth.");
+    assert_eq!(about.shots[0].0, "-");
+    assert!(c.about.matches(&sim.dir.join("state/about")));
+    assert!(c.icons.matches(&sim.dir.join("state/icons")));
+    let icon = sim.icons().unwrap();
+    let png = icon.png("acidzero").unwrap();
+    assert_eq!(gh0st_ui::image::png_size(png), Some((48, 48)));
+    let log = sim.log();
+    assert!(log.contains("--proto =https"), "{log}");
     assert!(
-        sim.log().contains("--proto =https") && sim.log().contains("sqv --keyring"),
-        "{}",
-        sim.log()
+        log.contains("icon https://raw.githubusercontent.com/"),
+        "{log}"
     );
     assert!(
         !sim.dir.join("run/progress").exists(),
         "progress goes at the end"
     );
 
-    // The same catalog again: nothing to fetch past the catalog.
+    // Again: the icon comes from the cache.
     std::fs::write(sim.dir.join("log"), "").unwrap();
     let again = sim.job("refresh\nmirror auto\n");
     assert_eq!(again.outcome, Outcome::Ok);
     assert!(again.ended >= st.ended);
-    assert!(!sim.log().contains("about-"), "{}", sim.log());
+    assert!(!sim.log().contains("icon "), "{}", sim.log());
+    assert_eq!(sim.icons().unwrap().png("acidzero"), Some(png));
+
+    // A new version may bring a new icon at the same URL.
+    let reg = std::fs::read_to_string(sim.dir.join("site/registry.json")).unwrap();
+    sim.site("registry.json", reg.replace("\"0.2.0\"", "\"0.3.0\""));
+    sim.job("refresh\nmirror auto\n");
+    assert!(sim.log().contains("icon "), "{}", sim.log());
 }
 
 #[test]
@@ -239,7 +316,7 @@ fn an_update_posts_one_notice_and_it_goes_when_none_are_left() {
         "Package: acidzero\nStatus: install ok installed\nVersion: 0.1.0\n\n",
     )
     .unwrap();
-    sim.publish(now() - 60, "acidzero\tA synth.\n");
+    sim.publish("A synth.");
     sim.job("refresh\nmirror auto\n");
     let notice = std::fs::read_to_string(sim.dir.join("notify/gh0st-store.apps")).unwrap();
     assert!(notice.contains("1 app update"), "{notice}");
@@ -254,56 +331,119 @@ fn an_update_posts_one_notice_and_it_goes_when_none_are_left() {
 }
 
 #[test]
-fn a_bad_signature_changes_nothing() {
-    let sim = Sim::new("badsig");
-    let old = sim.publish(now() - 600, "acidzero\tOld.\n");
+fn a_list_this_version_cant_read_changes_nothing() {
+    let sim = Sim::new("schema");
+    sim.publish("Old.");
     sim.job("refresh\nmirror auto\n");
-    sim.publish(now() - 60, "acidzero\tNew.\n");
-    sim.set("bad_sig", true);
-    let st = sim.job("refresh\nmirror auto\n");
-    assert_eq!(st.outcome, Outcome::BadSignature);
-    assert_eq!(sim.catalog().as_deref(), Some(old.as_str()));
-    assert_eq!(sim.about().as_deref(), Some("acidzero\tOld.\n"));
-}
-
-#[test]
-fn a_catalog_from_the_future_blames_the_clock() {
-    let sim = Sim::new("clock");
-    sim.publish(now() + 7 * 86_400, "acidzero\tA synth.\n");
-    // sqv refuses a signature dated after the clock.
-    sim.set("bad_sig", true);
-    let st = sim.job("refresh\nmirror auto\n");
-    assert_eq!(st.outcome, Outcome::Clock);
-    assert!(sim.catalog().is_none());
-}
-
-#[test]
-fn an_older_catalog_is_not_an_error_and_lands_nothing() {
-    let sim = Sim::new("older");
-    let new = sim.publish(now() - 60, "acidzero\tNew.\n");
-    sim.job("refresh\nmirror auto\n");
-    sim.publish(now() - 6000, "acidzero\tOld.\n");
-    let st = sim.job("refresh\nmirror auto\n");
-    assert_eq!(st.outcome, Outcome::Ok);
-    assert_eq!(sim.catalog().as_deref(), Some(new.as_str()));
-    assert_eq!(sim.about().as_deref(), Some("acidzero\tNew.\n"));
-}
-
-#[test]
-fn a_missing_about_keeps_the_old_catalog() {
-    let sim = Sim::new("half");
-    let old = sim.publish(now() - 600, "acidzero\tOld.\n");
-    sim.job("refresh\nmirror auto\n");
-    sim.publish(now() - 60, "acidzero\tNew.\n");
-    for e in std::fs::read_dir(sim.dir.join("site")).unwrap().flatten() {
-        if e.file_name().to_string_lossy().starts_with("about-") {
-            std::fs::remove_file(e.path()).unwrap();
-        }
+    let old = sim.catalog().unwrap();
+    for bad in [
+        registry(&[Entry::new("acidzero")], "New.")
+            .replace("\"schema_version\": 2", "\"schema_version\": 3"),
+        "{\"schema_version\": 2, \"apps\": [".to_string(),
+    ] {
+        sim.site("registry.json", bad);
+        let st = sim.job("refresh\nmirror auto\n");
+        assert_eq!(st.outcome, Outcome::Failed, "{}", st.detail);
+        assert_eq!(sim.catalog().as_deref(), Some(old.as_str()));
+        assert!(sim.about().unwrap().contains("Old."));
     }
+}
+
+#[test]
+fn an_empty_or_shrunken_list_keeps_the_old_one() {
+    let sim = Sim::new("shrunk");
+    let three = [
+        Entry::new("acidzero"),
+        Entry::new("bsnake"),
+        Entry::new("czero"),
+    ];
+    sim.site("registry.json", registry(&three, "Old."));
+    sim.job("refresh\nmirror auto\n");
+    let old = sim.catalog().unwrap();
+    assert_eq!(Catalog::parse(&old).unwrap().apps.len(), 3);
+    sim.site("registry.json", registry(&three[..1], "New."));
     let st = sim.job("refresh\nmirror auto\n");
     assert_eq!(st.outcome, Outcome::Failed);
+    assert!(st.detail.contains("down from 3"), "{}", st.detail);
+    sim.site("registry.json", registry(&[], "New."));
+    assert_eq!(sim.job("refresh\nmirror auto\n").outcome, Outcome::Failed);
     assert_eq!(sim.catalog().as_deref(), Some(old.as_str()));
-    assert_eq!(sim.about().as_deref(), Some("acidzero\tOld.\n"));
+    // Two of three is still most of it.
+    sim.site("registry.json", registry(&three[..2], "New."));
+    assert_eq!(sim.job("refresh\nmirror auto\n").outcome, Outcome::Ok);
+}
+
+#[test]
+fn chinas_list_gives_its_urls_and_its_absence_none() {
+    let sim = Sim::new("china");
+    sim.publish("A synth.");
+    let url = "https://cardputer-zero-repo.oss-cn-shenzhen.aliyuncs.com/packages/pool/main/acidzero/acidzero_0.2.0_arm64.deb";
+    sim.site(
+        "cn-registry.json",
+        format!(
+            r#"{{"schema_version": 2, "apps": [{{"download": {{"package": "acidzero", "sha256": "{}", "url": "{url}"}}}}]}}"#,
+            "e".repeat(64)
+        ),
+    );
+    assert_eq!(sim.job("refresh\nmirror auto\n").outcome, Outcome::Ok);
+    assert_eq!(sim.app().cn_url, url);
+    // GitHub's users don't fetch it.
+    std::fs::write(sim.dir.join("log"), "").unwrap();
+    sim.job("refresh\nmirror github\n");
+    assert!(!sim.log().contains("cn-registry"), "{}", sim.log());
+    assert!(sim.app().cn_url.is_empty());
+    // Gone: the list still builds, without it.
+    std::fs::remove_file(sim.dir.join("site/cn-registry.json")).unwrap();
+    assert_eq!(sim.job("refresh\nmirror china\n").outcome, Outcome::Ok);
+    assert!(sim.app().cn_url.is_empty());
+}
+
+#[test]
+fn a_bad_icon_is_left_out_and_a_missing_one_asked_again() {
+    let sim = Sim::new("icons");
+    sim.publish("A synth.");
+    sim.site("acidzero_icon.png", b"not a png");
+    assert_eq!(sim.job("refresh\nmirror auto\n").outcome, Outcome::Ok);
+    assert_eq!(sim.icons().unwrap().png("acidzero"), None);
+    // Fetched once: a bad icon isn't fetched every day.
+    std::fs::write(sim.dir.join("log"), "").unwrap();
+    sim.job("refresh\nmirror auto\n");
+    assert!(!sim.log().contains("icon "), "{}", sim.log());
+
+    // A new URL is a new icon; one that didn't come is asked for again.
+    let reg = std::fs::read_to_string(sim.dir.join("site/registry.json")).unwrap();
+    sim.site(
+        "registry.json",
+        reg.replace("acidzero_icon.png", "new_icon.png"),
+    );
+    sim.job("refresh\nmirror auto\n");
+    assert!(sim.log().contains("icon ") && sim.log().contains("new_icon.png"));
+    std::fs::write(sim.dir.join("log"), "").unwrap();
+    sim.site("new_icon.png", icon_png());
+    sim.job("refresh\nmirror auto\n");
+    assert!(sim.log().contains("new_icon.png"), "{}", sim.log());
+    assert!(sim.icons().unwrap().png("acidzero").is_some());
+    let cached: Vec<_> = std::fs::read_dir(sim.dir.join("state/icon-cache"))
+        .unwrap()
+        .collect();
+    assert_eq!(cached.len(), 1, "the old URL's file goes");
+}
+
+#[test]
+fn an_older_engines_catalog_is_replaced_and_its_signature_goes() {
+    let sim = Sim::new("old-engine");
+    let old = format!(
+        "gh0st-store 1\ndate 1\nexpires 2\nabout {h} 1\nicons {h} 1\n\
+         app-pin\tacidzero\t0.1.0\t1\t{h}\tGames\t-\tAcidZero\t\t\t\t\
+         https://github.com/x/a.deb\t\t\tacidzero\tgpg\n",
+        h = "e".repeat(64)
+    );
+    std::fs::write(sim.dir.join("state/catalog"), old).unwrap();
+    std::fs::write(sim.dir.join("state/catalog.sig"), "sig").unwrap();
+    sim.publish("A synth.");
+    assert_eq!(sim.job("refresh\nmirror auto\n").outcome, Outcome::Ok);
+    assert_eq!(sim.app().version, "0.2.0");
+    assert!(!sim.dir.join("state/catalog.sig").exists());
 }
 
 #[test]
@@ -317,11 +457,11 @@ fn offline_says_so() {
 #[test]
 fn a_deb_that_doesnt_match_never_reaches_apt() {
     let sim = Sim::new("checksum");
-    sim.publish(now() - 60, "acidzero\tA synth.\n");
+    sim.publish("A synth.");
     sim.job("refresh\nmirror auto\n");
     assert!(Catalog::parse(&sim.catalog().unwrap()).is_ok());
-    // The site serves a.deb, but not the bytes the catalog pins.
-    std::fs::write(sim.dir.join("site/a.deb"), vec![0u8; 58_940]).unwrap();
+    // The site serves the deb, but not the bytes the catalog pins.
+    sim.site("acidzero_0.2.0_arm64.deb", vec![0u8; 58_940]);
     let st = sim.job("install acidzero\nmirror github\n");
     assert_eq!(st.outcome, Outcome::Checksum, "{}", st.detail);
     assert_eq!(st.failed, "acidzero");
@@ -331,43 +471,9 @@ fn a_deb_that_doesnt_match_never_reaches_apt() {
 }
 
 #[test]
-fn a_pinned_app_keeps_debians_package_of_its_name_out_while_installed() {
-    let sim = Sim::new("pin");
-    let text = sim.publish(now() - 60, "acidzero\tA synth.\n");
-    let text = text.replace("\napp\t", "\napp-pin\t");
-    std::fs::write(sim.dir.join("site/catalog"), text).unwrap();
-    sim.job("refresh\nmirror auto\n");
-    let pins = || std::fs::read_to_string(sim.dir.join("pins")).ok();
-    let status = |v: &str| {
-        let s = format!("Package: acidzero\nStatus: install ok installed\nVersion: {v}\n");
-        std::fs::write(sim.dir.join("status"), s).unwrap();
-    };
-
-    // Debian's acidzero, newer than the app: the user put it there.
-    status("9.9-1");
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert!(st.detail.contains("Debian's acidzero"), "{}", st.detail);
-    assert_eq!(pins(), None);
-
-    // The pin lands before the download, which fails here (no deb), and
-    // goes again with the failure.
-    std::fs::write(sim.dir.join("status"), "").unwrap();
-    sim.job("install acidzero\nmirror github\n");
-    assert_eq!(pins(), None, "{}", sim.log());
-
-    // Installed and pinned, as a good install leaves it.
-    status("0.2.0");
-    let pin = gh0st_core::store::pins_text(&["acidzero"]);
-    std::fs::write(sim.dir.join("pins"), pin).unwrap();
-    // Removed: the pin goes with it.
-    sim.job("remove acidzero\nmirror auto\n");
-    assert_eq!(pins(), None, "{}", sim.log());
-}
-
-#[test]
 fn an_app_that_changed_since_the_user_looked_is_not_installed() {
     let sim = Sim::new("seen");
-    sim.publish(now() - 60, "acidzero\tA synth.\n");
+    sim.publish("A synth.");
     sim.job("refresh\nmirror auto\n");
     // The user saw 0.1.0; the list now has 0.2.0.
     let st = sim.job("install acidzero=0.1.0\nmirror github\n");
@@ -384,7 +490,7 @@ fn an_app_that_changed_since_the_user_looked_is_not_installed() {
 #[test]
 fn an_installs_own_refresh_shows_as_that_install() {
     let sim = Sim::new("stale");
-    sim.publish(now() - 60, "acidzero\tA synth.\n");
+    sim.publish("A synth.");
     sim.job("refresh\nmirror auto\n");
     // A day later the install refreshes the list first.
     let st = std::fs::read_to_string(sim.dir.join("state/state")).unwrap();
@@ -418,50 +524,10 @@ fn a_held_lock_reads_as_locked() {
 }
 
 #[test]
-fn extras_the_device_lacks_install_with_the_app_and_are_marked_auto() {
-    let sim = Sim::new("extras");
-    sim.publish_deb("gpg,zstd");
+fn an_app_installs_alone() {
+    let sim = Sim::new("alone");
+    sim.publish_deb();
     sim.job("refresh\nmirror auto\n");
-    // gpg is there already: naming it to apt would mark it manual.
-    std::fs::write(
-        sim.dir.join("status"),
-        "Package: gpg\nStatus: install ok installed\nVersion: 2.4.7\n\n",
-    )
-    .unwrap();
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let log = sim.log();
-    let install = log
-        .lines()
-        .find(|l| l.starts_with("apt-get install -y"))
-        .unwrap();
-    assert!(install.ends_with(".deb zstd"), "{install}");
-    assert!(log.contains("apt-mark auto zstd\n"), "{log}");
-}
-
-#[test]
-fn an_extra_that_would_remove_something_is_left_out() {
-    let sim = Sim::new("extras-remove");
-    sim.publish_deb("evil,zstd");
-    sim.job("refresh\nmirror auto\n");
-    sim.set("removes-evil", true);
-    let st = sim.job("install acidzero\nmirror github\n");
-    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let install = sim
-        .log()
-        .lines()
-        .find(|l| l.starts_with("apt-get install -y"))
-        .map(String::from)
-        .unwrap();
-    assert!(install.ends_with(".deb"), "{install}");
-}
-
-#[test]
-fn an_extra_apt_cant_install_never_stops_the_app() {
-    let sim = Sim::new("extras-broken");
-    sim.publish_deb("nope,zstd");
-    sim.job("refresh\nmirror auto\n");
-    sim.set("broken-nope", true);
     let st = sim.job("install acidzero\nmirror github\n");
     assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
     let log = sim.log();
@@ -471,26 +537,25 @@ fn an_extra_apt_cant_install_never_stops_the_app() {
         .unwrap();
     assert!(install.ends_with(".deb"), "{install}");
     assert!(!log.contains("apt-mark"), "{log}");
-}
 
-#[test]
-fn an_installed_app_gets_extras_it_gained_with_the_next_updates() {
-    let sim = Sim::new("extras-topup");
-    sim.publish_deb("zstd");
+    // Up to date: an upgrade installs nothing.
     std::fs::write(
         sim.dir.join("status"),
         "Package: acidzero\nStatus: install ok installed\nVersion: 0.2.0\n\n",
     )
     .unwrap();
-    sim.job("refresh\nmirror auto\n");
-    // A refresh installs nothing: the user didn't ask.
-    assert!(!sim.log().contains("apt-get install"), "{}", sim.log());
+    std::fs::write(sim.dir.join("log"), "").unwrap();
     let st = sim.job("upgrade\nmirror auto\n");
     assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
-    let log = sim.log();
-    assert!(
-        log.contains("--no-remove -o APT::Status-Fd=3 -o DPkg::Lock::Timeout=120 zstd\n"),
-        "{log}"
-    );
-    assert!(log.contains("apt-mark auto zstd\n"), "{log}");
+    assert!(!sim.log().contains("apt-get install"), "{}", sim.log());
+
+    // Removed: apt runs, and the stem comes from dpkg's list first.
+    std::fs::write(
+        sim.dir.join("info/acidzero.list"),
+        "/usr/share/APPLaunch/applications/acid.desktop\n",
+    )
+    .unwrap();
+    let st = sim.job("remove acidzero\nmirror auto\n");
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+    assert!(sim.log().contains("apt-get remove -y"), "{}", sim.log());
 }

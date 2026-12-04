@@ -1,5 +1,5 @@
-//! Something the shell draws over a running app: the ESC hint, the battery
-//! countdown, a toast. gh0st's panel driver lays it over every send, so the
+//! Something the shell draws over a running app: the strip in the top
+//! bar's place, a toast. gh0st's panel driver lays it over every send, so the
 //! app can draw underneath and never cover it. On M5's driver the shell
 //! draws it into the app's framebuffer: it remembers the pixels underneath
 //! and puts them back when it goes, except where the app has drawn since,
@@ -124,6 +124,12 @@ impl Overlay {
 
     /// Puts back what was underneath. A pixel the app changed since keeps
     /// the app's colour. Returns a canvas for reuse.
+    /// Lets go of a held overlay another has taken the slot from, leaving
+    /// the driver as it is. Returns the spare canvas.
+    pub fn forget(self) -> Canvas {
+        self.under
+    }
+
     pub fn hide(self, d: &mut dyn Display) -> Canvas {
         let Overlay {
             slot,

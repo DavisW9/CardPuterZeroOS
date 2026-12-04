@@ -1,0 +1,54 @@
+name: SDK bug
+description: Something in SDK v1 (Rust, C, C++ or Python) does not do what docs/sdk.md says.
+title: "SDK: "
+labels: [sdk]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a bug in an app built on the SDK. A bug in Gh0st OS itself goes in a plain issue (docs/beta.md, Report a bug).
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options: [Rust, C, C++, Python]
+    validations:
+      required: true
+  - type: input
+    id: sdk
+    attributes:
+      label: SDK version
+      description: "Rust: the sdk-v1 commit in your Cargo.lock. C, C++ and Python: the kit's file name and where you got it."
+      placeholder: sdk-v1 at 1a2b3c4
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - Gh0st OS on a device
+        - Stock M5 firmware on a device
+        - "--sim on a PC"
+        - The test driver
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Gh0st OS build
+      description: From Settings > About, when it happens on a device running Gh0st OS.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened. A frame from --sim or a photo of the screen helps.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest page that shows it
+      description: A page or a test with Driver, and the key script if there is one.
+      render: rust

@@ -12,11 +12,12 @@ builds its command; the shell runs it from `launch`.
 |---|---|---|
 | User | UID 1000, its groups and devices | the same |
 | Other processes | only its own: it can't trace, signal or read another app | all of UID 1000 |
+| Input | one keyboard of its own, which the shell types into only while the app is in front; no other input device | every input device |
 | Home | read-write, but start files, `~/bin`, `~/.local/bin`, user units, D-Bus, PipeWire and WirePlumber config, and our other apps' data are read-only | read-write |
 | Secrets | `~/.ssh`, `~/.gnupg` and the keyring's vault folder are empty; `~/.bash_history` can't be read | readable |
 | Runtime folder | only the session bus, PipeWire and pulse sockets | everything, systemd's private socket too |
 | cgroups | `/sys/fs/cgroup` is empty: it can't leave its own | it can move |
-| setuid | sudo and pkexec raise nothing | they work |
+| setuid | sudo and pkexec raise nothing | they work, but sudo has no terminal to ask on |
 
 What the user can take away, in Settings > Apps > the app. Each counts
 from the app's next start, and every app has all three until then.
@@ -26,7 +27,37 @@ from the app's next start, and every app has all three until then.
 | Network | its own network namespace, loopback only, and no system bus: NetworkManager and BlueZ can't reach out for it either |
 | Camera | the sensor, unicam, the ISP and their media devices are `/dev/null`; the codec Media plays through stays |
 | Microphone | ALSA's capture nodes are gone; pulse comes through `pulse/native-nomic`, whose clients see no source and can't record what the device plays; no PipeWire socket |
-| Isolation | none of the above: the app runs as any program of UID 1000 does |
+| Isolation | none of the above: the app runs as any program of UID 1000 does. Turning it off asks for the user's password |
+
+**Direct keyboard** gives a stock app what the user would otherwise turn
+Isolation off for: /dev/input as it is, the device's keyboard, mice and
+gamepads, in place of a keyboard of its own. It reads every key typed
+while it runs, into any app or the shell, and can type into the device's
+keyboard. The shell lets go of the keyboard while the app is in front. It
+is off for every app until the user turns it on, and our apps have no
+switch: they take keys from the shell.
+
+## What an app asks for
+
+An app names what it needs in its `.desktop` file:
+
+```ini
+X-Gh0st-Permissions=keyboard;network
+```
+
+The names are `network`, `camera`, `mic` and `keyboard`; others are
+ignored. A declaration is a request, never a grant:
+
+- What is on by default (network, camera, mic) stays as the user set it.
+  Declaring it changes nothing, and leaving it out takes nothing away.
+- What is off by default (`keyboard`) the shell asks about before the
+  app's first open, on its own screen, as it asks for the keyring. **Once**
+  opens it with the grant this time; **Always** keeps the grant; Esc keeps
+  a no. Either kept answer shows in Settings > Apps and can change there.
+- An app with no sandbox is not asked: it has the device's keyboard
+  anyway. Ours are never asked.
+- The answer lives in `~/.config/gh0st/settings.json` with the other
+  grants, which a sandbox only reads: an app can't answer for the user.
 
 ## Input methods
 
@@ -48,7 +79,7 @@ reads those drop-ins at each launch (`sandbox::bridges`).
   Outside a sandbox the app gets the same `LD_PRELOAD`.
 - Without it, `LD_PRELOAD` is unset for the app, in a sandbox or not.
 - User units are read-only in a sandbox, so an input method's own setup
-  can't write its drop-in from there. The Store marks such apps `keys`.
+  can't write its drop-in from there.
 
 ## Who runs outside a sandbox
 
@@ -56,98 +87,33 @@ reads those drop-ins at each launch (`sandbox::bridges`).
   Store, Updates, Keyboard and Keyring (`X-Gh0st-Sandbox=false`). The key
   counts only in our own app folder. Camera and Media run sandboxed: they
   read files from anywhere.
-- An app whose `Exec` runs `sudo`, `pkexec`, `doas`, `su` or `run0`.
-- A Store app the catalog marks `root`: CI found a setuid file, or sudo,
-  pkexec or doas as a command in its code (`store.md`). The Store asks
-  before it installs one. Its sudo asks for the password on the shell's
-  screen, or needs none once allowed (Root apps, below).
-- An app the user turned Isolation off for.
+- An app the user turned Isolation off for, with their password.
 - Files' root worker, while root mode is on: `gh0st-helper files-worker`
   starts it as root after the user's password (`files.md`, Root mode).
+- Desktop (`X-Gh0st-Sandbox=false`), and sway and swaybg under it. The
+  apps it opens on the TV run sandboxed, each in its own cgroup, with
+  only the Wayland socket from the runtime folder: not sway's IPC socket,
+  which runs any command (`desktop.md`). A device app on the TV gets a
+  virtual panel and keyboard bound over the device's own.
 
-The two automatic ones come from the app itself, so a hostile app can opt
-out. Settings > Apps shows why an app runs outside ("Built in" or "Runs as
-root").
+Nothing an app says takes it out: not sudo in its `Exec`, not a key in
+its desktop file. Settings > Apps shows "Built in" for ours.
 
-## Root apps
+## Isolation off
 
-An app that runs as root (the Store's `root` mark, or sudo in its
-`Exec`) calls sudo, and has no terminal to type a password into. On stock
-firmware sudo needs no password; here it does. Two ways in:
+The apps the user took out are listed in `/etc/gh0st/unsandboxed`, one
+desktop file stem a line. The list and its folder are root's alone, or
+the list counts for nothing. Only `gh0st-helper isolation STEM on|off`,
+behind the password, changes it, so a program of the user outside a
+sandbox can't take an app out. The Store's engine drops an app's line
+when it removes the app.
 
-- **The prompt.** The shell puts `/usr/lib/gh0st/sudo` first on such an
-  app's PATH and sets `SUDO_ASKPASS=/usr/libexec/gh0st-askpass`. That
-  `sudo` adds `-A` and runs the real one as its child, never `exec`: sudo
-  remembers a password by its parent, and the shell is every app's
-  parent, so a yes for one app would let the next one in. sudo runs the
-  helper, which asks the shell over `$XDG_RUNTIME_DIR/gh0st-askpass`. The
-  shell checks the helper before it asks: its binary is
-  `/usr/libexec/gh0st-askpass` (same file), its parent is a sudo running
-  with root's effective uid, and its cgroup names an app that runs as
-  root. Then, `go`: the helper makes itself non-dumpable and checks no
-  tracer attached; then `ready`. The shell parks the app and asks on its
-  own screen, "RaspyJack asks for root", checks the password with
-  `unix_chkpwd`, and hands it over. Esc is no. A question the shell drops
-  for any reason (Esc, a refusal, a restart of the keyring daemon, sudo
-  gone) is answered no, so no helper waits.
-- **A grant.** The user allows an app root without a password: the Store
-  asks when it installs an app marked `root`, and again at the update
-  that first marks one; Settings > Apps > the app > Root, no password
-  takes it back. Grants live in `/etc/gh0st/root-apps`, root's. Only
-  `gh0st-helper root-grant`, behind the password, changes it, and the
-  Store's engine drops an app's line when it removes the app. An app run
-  in a terminal, or whose `Exec` runs a file anyone but root can change,
-  can't be granted.
+## Root
 
-A grant works like this:
-
-1. The shell starts a granted app through the trampoline,
-   `gh0st root-app STEM`, in its own cgroup, and asks
-   `gh0st-helper root-place STEM PID`. The trampoline makes itself
-   non-dumpable and waits.
-2. The helper, as root, checks the process is this binary running
-   `root-app STEM` for the caller, untraced, and that the app is granted.
-   It makes `app-<stem>` under the shell's cgroup as root's, moves the
-   pid in, and checks by pidfd that the same process moved.
-3. The shell lets the trampoline go. It checks no tracer again, reads the
-   app's desktop file from the fixed folders (root's alone), and runs its
-   `Exec` and nothing else: the environment cut to a list (no `LD_*`,
-   `PYTHON*`, `BASH_ENV`), PATH the shim's and root's, the stock working
-   folder, stdin from `/dev/null`, no other fds but the link.
-4. sudo's PAM stack runs `gh0st-root-check` first (`pam_exec seteuid`,
-   from `pam-auth-update`): sudo through without the password when sudo's
-   own cgroup is `app-<stem>` right under the shell's unit, that cgroup and
-   its `cgroup.procs` are root's alone, and `stem` is granted. Anything
-   else falls to the password as before: terminal sudo, su, SSH. A missing
-   check counts as no.
-
-Root's helper places a process only if it is the trampoline, which runs
-nothing but the app's own `Exec`; so asking it gains nobody more than
-opening the app. Not placed (no grant, a hung helper), the app starts in
-its own cgroup as any app, and its sudo asks.
-
-**What can't be faked, and what can.** A grant holds for the processes in
-a root-owned `app-<stem>`, and the kernel decides who is in it:
-
-- No process of the user can join it: writing its `cgroup.procs` needs
-  root, and so does making a cgroup inside it.
-- The user can remove it once empty and make their own in its place; the
-  check sees it isn't root's and refuses.
-- A process outside it, in any cgroup of the user's, gets the password
-  question at most.
-- A sandboxed app can't use a grant at all: it has its own pid namespace
-  and sees no other process, `/sys/fs/cgroup` is hidden, and
-  `no_new_privs` keeps sudo from gaining root inside it.
-- A pid that ends or is reused: the helper holds a pidfd, so the process
-  it checked is the one it moved, or it kills what moved.
-
-Every process in the cgroup comes from the app's own `Exec`, started
-clean. That is not the same as running only the app's code. The kernel
-here has no Yama, so any program of the user outside a sandbox can
-`ptrace` the app's processes that run as the user and make them call
-sudo. And what the app loads from home as the user is the user's. Run
-such a program and a grant is as strong as it: the stock firmware's
-passwordless sudo, held to one app.
+No app gets root. In a sandbox setuid raises nothing, so an app's sudo,
+pkexec or doas fails. With Isolation off the app has no terminal and no
+askpass, so its sudo fails too. Root is the user's alone: at the Terminal
+or over SSH, with the password.
 
 ## The home folder
 
@@ -213,7 +179,7 @@ adds two small processes, about 0.4 MB PSS.
   than start outside its sandbox.
 
 The switches and the security keys (the terminal command, the lock, the
-Store's mirror, recent files, the clipboard) live in
+Store's mirror, recent files, the clipboard, mounting drives) live in
 `~/.config/gh0st/settings.json`, which a sandbox can read but not write.
 Stock apps write `config.json`, so a value one writes there for these keys
 is ignored. The shell moves them out of `config.json` once.
@@ -234,7 +200,31 @@ needs the `gh0st-base` of its own build.
 - An app granted the network keeps the system bus: NetworkManager and BlueZ
   answer it as they answer any program of the device user.
 - The kernel has no Landlock and no Yama, so nothing narrows an app outside
-  a sandbox.
+  a sandbox. Any program of the user outside one, the Terminal or an SSH
+  session included, can `ptrace` another outside one: Settings while it
+  asks for the password, say. Outside a sandbox is the user.
+- `gh0st-helper` verbs that need no password (power, radios, the hotspot
+  on or off, the USB keyboard, an app's keyboard, and mounting or ejecting
+  a USB drive) are open to any program of the user outside a sandbox. A
+  sandbox can't reach pkexec.
+- A mounted USB drive is open to every app, sandboxed or not: a sandbox
+  sees the host's tree, and a drive mounted while an app runs shows in it
+  too. Settings > USB > Auto-mount drives off keeps new drives unmounted.
+- A sandboxed stock app reads no mouse, touchscreen or gamepad of its own:
+  its /dev/input holds its keyboard alone. An app that needs one gets
+  Direct keyboard. SDK apps get the mouse from the shell (`docs/apps.md`).
+- An app with Direct keyboard can write key events into the device's
+  keyboard, and they reach whoever holds it, the shell's own screens too.
+  It is as trusted as an app outside a sandbox, for input.
+- An app outside a sandbox, or with Direct keyboard, reads every input
+  device. A stock one there
+  reads the device's keyboard itself, so while it is in front the shell
+  lets go of it, and a program outside a sandbox could read those keys
+  too. Every other app, and the shell's own screens, hold it.
+- An app the shell pauses is stopped as a process group, then its cgroup
+  is frozen, so what it started outside its group (`setsid`) stops too.
+  The shell thaws it before it asks the app to close. On a host, with no
+  cgroup of its own, it is only stopped.
 - While Files is in root mode, any program of the device user outside a
   sandbox could drive it: root mode is as strong as sudo, behind the same
   password, and ends when Files goes behind.
@@ -245,22 +235,16 @@ needs the `gh0st-base` of its own build.
 - A bridge's folder is bound as it is at the app's start. If its service
   makes the folder again while the app runs, the app sees the old one
   until it starts again.
-- An app that asks for root at run time without saying so in its `Exec` or
-  its code fails in a sandbox. If it quits within 5 s, the shell points at
-  Settings > Apps.
+- An app that asks for root fails, in a sandbox or out. If it quits
+  within 5 s, the shell points at Settings > Apps, where Isolation off
+  gives it the user's whole home but still not root.
 
 ## Tests
 
 - `sandbox.rs` unit tests: the bwrap command for each switch and lock.
-- Root apps: `gh0st_core::askpass` and `rootapps`, and the shell's
-  `askpass.rs`, test each check on `/proc` and cgroup fixtures.
-  `crates/gh0st/tests/sudo_sim.rs` runs the prompt through the real shell
-  (right, wrong, Esc, an app not marked root). `crates/gh0st/tests/root_e2e.sh`
-  runs real sudo, PAM, cgroups, the shim, the trampoline and `root-place`
-  in a privileged container, with what must fail: a program outside any
-  app, joining or remaking the app's cgroup, placing another process,
-  another app's trampoline, a pid that's gone, a traced trampoline,
-  `no_new_privs`, and terminal sudo with a wrong password.
+- `gh0st_core::unsandboxed`: a list anyone but root can write counts for
+  nothing. `apps.rs`: sudo in `Exec` and the old `settings.json` key take
+  no app out.
 - `crates/gh0st-core/tests/sandbox_run.rs`: a real bwrap, where it and user
   namespaces work (Linux CI, the device). An app keeps Documents, new
   folders and its notices, and reaches no secret, start file, other app's

@@ -1,6 +1,7 @@
 //! A grid of tiles: a gallery of pictures, a folder of images. It keeps
-//! the selection and the scroll and lays the tiles out; the page draws
-//! what goes in each one. The arrows move it: bind them as commands and call
+//! the selection and the scroll and lays the tiles out;
+//! [`Ui::pictures`](crate::Ui::pictures) draws them. The arrows move it:
+//! bind them with [`Commands::arrows`](crate::Commands::arrows) and call
 //! [`Tiles::step`].
 //!
 //! ```
@@ -19,15 +20,18 @@
 //! ```
 
 use gh0st_ui::Rect;
+use gh0st_ui::theme::Metrics;
+use std::cell::Cell;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tiles {
     len: usize,
     at: usize,
     /// The first row on screen.
-    top: usize,
-    cols: usize,
-    rows: usize,
+    top: Cell<usize>,
+    /// What fits, learned again from each frame a grid of pictures draws.
+    cols: Cell<usize>,
+    rows: Cell<usize>,
 }
 
 impl Tiles {
@@ -36,10 +40,20 @@ impl Tiles {
         Tiles {
             len: 0,
             at: 0,
-            top: 0,
-            cols: cols.max(1),
-            rows: rows.max(1),
+            top: Cell::new(0),
+            cols: Cell::new(cols.max(1)),
+            rows: Cell::new(rows.max(1)),
         }
+    }
+
+    /// A grid of pictures as [`Ui::pictures`](crate::Ui::pictures) lays
+    /// it out between the top bar and the action bar of a screen with
+    /// metrics `m`. A detail panel under the page leaves fewer rows, which
+    /// the first frame learns.
+    pub fn fitting(m: &Metrics) -> Tiles {
+        let page = Rect::new(0, m.bar_h, m.width, m.height - m.bar_h - m.hint_h);
+        let (cols, rows) = fit(m, inner(m, page));
+        Tiles::new(cols, rows)
     }
 
     pub fn len(&self) -> usize {
@@ -55,6 +69,11 @@ impl Tiles {
         self.at
     }
 
+    /// Tiles across.
+    pub fn cols(&self) -> usize {
+        self.cols.get()
+    }
+
     /// How many tiles there are now: the selection stays on one that is.
     pub fn set_len(&mut self, n: usize) {
         self.len = n;
@@ -64,12 +83,36 @@ impl Tiles {
     /// Selects tile `i`, or the last, and scrolls it into view.
     pub fn select(&mut self, i: usize) {
         self.at = i.min(self.len.saturating_sub(1));
-        let row = self.at / self.cols;
-        if row < self.top {
-            self.top = row;
-        } else if row >= self.top + self.rows {
-            self.top = row + 1 - self.rows;
+        self.scroll();
+    }
+
+    fn scroll(&self) {
+        let (row, top, rows) = (self.at / self.cols(), self.top.get(), self.rows.get());
+        if row < top {
+            self.top.set(row);
+        } else if row >= top + rows {
+            self.top.set(row + 1 - rows);
         }
+    }
+
+    /// As [`List::scroll_to`](crate::List): a drag moved the first row.
+    pub(crate) fn scroll_to(&self, top: usize) {
+        self.top.set(top);
+    }
+
+    /// The rows on screen, at the last frame.
+    pub(crate) fn rows(&self) -> usize {
+        self.rows.get()
+    }
+
+    /// What a frame found room for: the selection stays in view.
+    pub(crate) fn fit(&self, cols: usize, rows: usize) {
+        let first = self.top.get() * self.cols();
+        self.cols.set(cols.max(1));
+        self.rows.set(rows.max(1));
+        // The first tile shown stays in the top row.
+        self.top.set(first / self.cols());
+        self.scroll();
     }
 
     /// Moves by `dx` tiles across and `dy` rows down. Across runs on into
@@ -79,7 +122,7 @@ impl Tiles {
             return false;
         }
         let last = self.len as isize - 1;
-        let to = (self.at as isize + dx + dy * self.cols as isize).clamp(0, last);
+        let to = (self.at as isize + dx + dy * self.cols() as isize).clamp(0, last);
         let moved = to as usize != self.at;
         self.select(to as usize);
         moved
@@ -87,7 +130,8 @@ impl Tiles {
 
     /// The first tile on screen and how many fit: for a scrollbar.
     pub fn window(&self) -> (usize, usize) {
-        (self.top * self.cols, self.rows * self.cols)
+        let cols = self.cols();
+        (self.top.get() * cols, self.rows.get() * cols)
     }
 
     /// The tiles on screen, each with its place: `tile` sized, `gap` apart,
@@ -98,12 +142,11 @@ impl Tiles {
         tile: (i32, i32),
         gap: i32,
     ) -> impl Iterator<Item = (usize, Rect)> {
-        let cols = self.cols as i32;
-        let w = cols * tile.0 + (cols - 1) * gap;
+        let cols = self.cols();
+        let w = cols as i32 * tile.0 + (cols as i32 - 1) * gap;
         let x0 = area.x + (area.w - w) / 2;
-        let first = self.top * self.cols;
-        let end = (first + self.rows * self.cols).min(self.len);
-        let cols = self.cols;
+        let (first, n) = self.window();
+        let end = (first + n).min(self.len);
         (first..end).map(move |i| {
             let k = i - first;
             let (col, row) = ((k % cols) as i32, (k / cols) as i32);
@@ -116,6 +159,21 @@ impl Tiles {
             (i, r)
         })
     }
+}
+
+/// Where a grid of pictures goes in a page's `area`: under a strip of
+/// `grid_v`, as home's grid.
+pub(crate) fn inner(m: &Metrics, area: Rect) -> Rect {
+    Rect::new(area.x, area.y + m.grid_v, area.w, area.h - m.grid_v)
+}
+
+/// How many pictures fit across and down `r`, with room for a scrollbar
+/// either side so the grid stays centred.
+pub(crate) fn fit(m: &Metrics, r: Rect) -> (usize, usize) {
+    let gap = m.tile_gap;
+    let cols = (r.w - 2 * m.scrollbar_w + gap) / (m.thumb_w + gap);
+    let rows = (r.h + gap) / (m.thumb_h + gap);
+    (cols.max(1) as usize, rows.max(1) as usize)
 }
 
 #[cfg(test)]

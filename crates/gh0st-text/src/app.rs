@@ -16,13 +16,14 @@ use crate::recent::Recent;
 use crate::view::{self, Glyph};
 use crate::warm;
 use crate::watch::{Change, FileWatch};
-use gh0st_app::gfx::color::mix;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::theme::{self, TermFace};
-use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::{Pick, PickSpec, RawKey};
 use gh0st_core::keys::{Nav, State, code};
+use gh0st_ui::cells::CellGrid;
+use gh0st_ui::color::mix;
+use gh0st_ui::theme;
+use gh0st_ui::widgets;
+use gh0st_ui::{Rect, Theme};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -107,6 +108,30 @@ const NEAR: u64 = 4 << 10;
 const INDENT: &[u8] = b"    ";
 /// The most a copy reads.
 const COPY_MAX: u64 = 16 << 20;
+/// The text's spot for a pointer.
+const TEXT_SPOT: u32 = 1;
+/// Rows a notch of the wheel scrolls.
+const WHEEL_ROWS: i64 = 3;
+/// A mouse held past the text's top or foot scrolls a row this often,
+/// two panel refreshes, and only while it is held there.
+const EDGE_MS: u64 = 40;
+
+/// A press in the text, while the button is down. A mouse selects from
+/// where it pressed; a finger scrolls, and a tap puts the cursor there.
+struct Press {
+    touch: bool,
+    /// It went past the slop: a finger scrolls, a mouse selects.
+    moved: bool,
+    /// Rows a finger scrolled so far.
+    went: i64,
+    /// Where the mouse is, and the text's rect, for the edge's scroll.
+    at: (i32, i32),
+    rect: Rect,
+    /// The mouse is held past the top or the foot: the next row's timer.
+    edge: Option<Timer>,
+    /// The cell the mouse selected to last: a move within it does nothing.
+    cell: (usize, usize),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyModel {
@@ -231,7 +256,10 @@ pub struct Editor {
     numbers: bool,
     /// The undo state the file on disk has.
     saved: u64,
+    /// The page's rect and the scroll mark's room on its right, from the
+    /// theme on every event.
     area: Rect,
+    mark_w: i32,
     index: Option<Timer>,
     budget: u64,
     /// A find under way, and the text's version it searches.
@@ -283,6 +311,8 @@ pub struct Editor {
     flush_at: Option<Timer>,
     /// Edits found from before, waiting for the user's answer.
     recovered: Option<Recovered>,
+    /// The pointer's button is down in the text.
+    press: Option<Press>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -345,7 +375,8 @@ impl Editor {
             size: 0,
             numbers: true,
             saved: 0,
-            area: Rect::new(0, 18, 320, 152),
+            area: Rect::default(),
+            mark_w: 0,
             index: None,
             budget: 1 << 20,
             finder: None,
@@ -371,6 +402,7 @@ impl Editor {
             journal: None,
             flush_at: None,
             recovered: None,
+            press: None,
             journal_waits: false,
         }
     }
@@ -1089,12 +1121,12 @@ impl Editor {
         self.saving.is_some()
     }
 
-    fn look(&self) -> Look {
-        Look::of(&theme::TERM_TERMINUS[self.size.min(theme::TERM_TERMINUS.len() - 1)])
+    fn look(&self) -> CellGrid {
+        CellGrid::sized(self.size)
     }
 
     fn rows(&self) -> usize {
-        (self.area.h / self.look().ch).max(1) as usize
+        self.look().fit(self.area.w, self.area.h).1
     }
 
     fn lines(&self) -> Lines {
@@ -1109,10 +1141,27 @@ impl Editor {
         n.ilog10() + 2
     }
 
+    /// Columns of text: the width less the line numbers and, on the
+    /// right, the scroll mark's room.
     fn cols(&self) -> u32 {
         let look = self.look();
-        let w = self.area.w - self.gutter_cells() as i32 * look.cw - theme::TEXT_GUTTER_GAP;
-        (w / look.cw).max(1) as u32
+        let w = self.area.w
+            - self.gutter_cells() as i32 * look.cw
+            - theme::TEXT_GUTTER_GAP
+            - self.mark_w;
+        look.fit(w, look.ch).0 as u32
+    }
+
+    /// Where the text's first column starts on a page at `area`, past the
+    /// line numbers.
+    fn text_x(&self, area: Rect) -> i32 {
+        let gutter = self.gutter_cells() as i32;
+        let gap = if gutter > 0 {
+            theme::TEXT_GUTTER_GAP
+        } else {
+            0
+        };
+        area.x + gutter * self.look().cw + gap
     }
 
     /// The selection, start to end, if any.
@@ -1408,10 +1457,20 @@ impl Editor {
             Some(c) => c,
             None => self.col_of(self.cursor) - seg * cols,
         };
+        let (line, seg, _) = self.step_rows(start, seg, rows);
+        let to = self.at_row(line, seg, vcol, 0);
+        self.go(to, select);
+        self.want = Some(vcol);
+    }
+
+    /// Steps `n` rows on screen, down for positive, from row `seg` of the
+    /// line starting at `line`: a row a line, or with wrap a row of one.
+    /// Where it lands, and how many rows it went.
+    fn step_rows(&self, mut line: u64, mut seg: u32, n: i64) -> (u64, u32, i64) {
         let len = self.doc.borrow().buf.len();
-        let (mut line, mut seg) = (start, seg);
-        for _ in 0..rows.unsigned_abs() {
-            if rows < 0 {
+        let mut went = 0;
+        for _ in 0..n.unsigned_abs() {
+            if n < 0 {
                 if seg > 0 {
                     seg -= 1;
                 } else if line == 0 {
@@ -1431,23 +1490,161 @@ impl Editor {
                     seg = 0;
                 }
             }
+            went += 1;
         }
+        (line, seg, went)
+    }
+
+    /// The offset at column `vcol` of row `seg` of the line starting at
+    /// `line`, as the screen shows it: with wrap, a row's last cell rather
+    /// than the next row's first. A line that doesn't wrap shows from
+    /// column `pan`.
+    fn at_row(&self, line: u64, seg: u32, vcol: u32, pan: u32) -> u64 {
         let (start, end) = self.bounds(line);
-        let to = if end - start > LONG {
-            self.at_col(line, vcol)
+        if !self.wrap || end - start > LONG {
+            return self.at_col(line, pan.saturating_add(vcol));
+        }
+        let cols = self.cols();
+        let bytes = self.line_at(line).bytes;
+        let col = seg * cols + vcol.min(cols - 1);
+        let to = line + view::byte_at(&bytes, col) as u64;
+        if self.seg_of(to).1 > seg {
+            line + view::prev_char(&bytes, (to - line) as usize) as u64
         } else {
-            let bytes = self.line_at(line).bytes;
-            // The row's last cell, not the next row's first.
-            let col = seg * cols + vcol.min(cols - 1);
-            let to = line + view::byte_at(&bytes, col) as u64;
-            if self.seg_of(to).1 > seg {
-                line + view::prev_char(&bytes, (to - line) as usize) as u64
-            } else {
-                to
-            }
+            to
+        }
+    }
+
+    /// The wheel: the view moves `rows`, and the cursor with it, so it
+    /// keeps its row on screen. A selection grows with it.
+    fn wheel(&mut self, rows: i64) {
+        let select = self.anchor.is_some();
+        if self.binary {
+            let per = self.hex_per();
+            // The top of the last full screen, so the end stays at the foot.
+            let lines = self.doc.borrow().buf.len().div_ceil(per);
+            let last = lines.saturating_sub(self.rows() as u64) * per;
+            let was = self.top / per * per;
+            let top = was
+                .saturating_add_signed(rows * per as i64)
+                .min(last.max(was));
+            self.top = top;
+            return self.hex_move(top as i64 - was as i64);
+        }
+        let (line, seg, went) = self.step_rows(self.top, self.top_seg, rows);
+        if went == 0 {
+            return;
+        }
+        self.top = line;
+        self.top_seg = seg;
+        let by = if rows < 0 { -went } else { went };
+        if self.wrap {
+            self.vertical_wrapped(by, select);
+        } else {
+            self.vertical(by, select);
+        }
+    }
+
+    /// The button moved: a finger scrolls a row for each row it passed,
+    /// a mouse selects to where it is. False when nothing changed.
+    fn drag(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let ch = self.look().ch.max(1) as i64;
+        let Some(p) = self.press.as_mut() else {
+            return false;
         };
+        let (dx, dy) = (e.x - e.from.0, e.y - e.from.1);
+        if !p.moved && dx.abs().max(dy.abs()) <= theme::DRAG_SLOP {
+            return false;
+        }
+        p.moved = true;
+        p.at = (e.x, e.y);
+        if p.touch {
+            // Up the screen shows what is further on, as on a phone.
+            let went = -(dy as i64) / ch;
+            let rows = went - p.went;
+            p.went = went;
+            if rows != 0 {
+                self.wheel(rows);
+            }
+            return rows != 0;
+        }
+        // Hex selects nothing.
+        if self.binary {
+            return false;
+        }
+        let r = p.rect;
+        let past = e.y < r.y || e.y >= r.bottom();
+        match (past, p.edge) {
+            (true, None) => p.edge = Some(cx.after(EDGE_MS)),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                p.edge = None;
+            }
+            _ => {}
+        }
+        let y = e.y.clamp(r.y, r.bottom() - 1);
+        // A mouse reports far more often than it crosses a character.
+        let look = self.look();
+        let cell = look.at(self.text_x(r), r.y, e.x, y);
+        let Some(p) = self.press.as_mut().filter(|p| p.cell != cell) else {
+            return false;
+        };
+        p.cell = cell;
+        self.place(e.x, y, r, true);
+        true
+    }
+
+    /// The mouse is held past the text's top or foot: a row more, the
+    /// selection with it, and again while it stays.
+    fn edge_step(&mut self, cx: &mut Cx) {
+        let Some(p) = self.press.as_mut() else {
+            return;
+        };
+        let (x, y, r) = (p.at.0, p.at.1, p.rect);
+        let rows = if y < r.y {
+            -1
+        } else if y >= r.bottom() {
+            1
+        } else {
+            p.edge = None;
+            return;
+        };
+        p.edge = Some(cx.after(EDGE_MS));
+        self.wheel(rows);
+        self.place(x, y.clamp(r.y, r.bottom() - 1), r, true);
+        cx.redraw();
+    }
+
+    /// A press at `(x, y)` in the text, whose page is `area`: the cursor
+    /// goes to the character drawn there, the selection with it when
+    /// `select`. Under the last line, to its end.
+    fn place(&mut self, x: i32, y: i32, area: Rect, select: bool) {
+        let look = self.look();
+        if self.binary {
+            let per = self.hex_per();
+            let (col, row) = look.at(area.x + look.cw / 2, area.y, x, y);
+            let (hex, text) = hex_cols(per as usize);
+            let i = if hex.contains(&col) {
+                (col - hex.start) / 3
+            } else if text.contains(&col) {
+                col - text.start
+            } else {
+                return;
+            };
+            let off = self.top / per * per + (row as u64) * per + i as u64;
+            let last = self.doc.borrow().buf.len().saturating_sub(1);
+            self.cursor = off.min(last);
+            return;
+        }
+        let (col, row) = look.at(self.text_x(area), area.y, x, y);
+        let (line, seg, went) = self.step_rows(self.top, self.top_seg, row as i64);
+        let to = if (went as usize) < row {
+            self.bounds(line).1
+        } else {
+            self.at_row(line, seg, col as u32, self.pan)
+        };
+        self.want = None;
         self.go(to, select);
-        self.want = Some(vcol);
     }
 
     /// Keeps the cursor on screen.
@@ -1874,11 +2071,11 @@ impl Editor {
             self.seen = version;
             // What was found is of the text before.
             self.hit = None;
-            if self.finder.as_ref().is_some_and(|f| f.2 != version) {
-                if let Some((_, t, _)) = self.finder.take() {
-                    cx.cancel(t);
-                    cx.idle();
-                }
+            if self.finder.as_ref().is_some_and(|f| f.2 != version)
+                && let Some((_, t, _)) = self.finder.take()
+            {
+                cx.cancel(t);
+                cx.idle();
             }
             // An edit the index could not follow sends it back a way.
             if self.index.is_none() && !self.lines().exact {
@@ -1889,6 +2086,7 @@ impl Editor {
         }
         let t = *cx.theme();
         self.area = self.bars().content(&t);
+        self.mark_w = t.m.scrollbar_w;
         self.reveal();
         self.refresh();
         self.pair = self.find_pair();
@@ -1942,20 +2140,15 @@ impl Editor {
                     self.find_next(cx);
                 }
             }
-            code::BACKSPACE => {
-                self.search.key(Key::Backspace);
-            }
             _ => {
-                if let Some(c) = k.ch.filter(|c| !c.is_control()) {
-                    self.search.key(Key::Char(c));
-                }
+                self.search.raw(k);
             }
         }
     }
 
     /// Bytes on a row of the hex view.
     fn hex_per(&self) -> u64 {
-        hex_per((self.area.w / self.look().cw) as usize) as u64
+        hex_per(self.look().fit(self.area.w, self.area.h).0) as u64
     }
 
     fn hex_key(&mut self, k: &RawKey) {
@@ -2246,30 +2439,6 @@ fn byte_col(n: u64) -> u32 {
     n.min(u32::MAX as u64) as u32
 }
 
-/// A face and the cell it sets in.
-#[derive(Clone, Copy)]
-struct Look {
-    font: Font,
-    bold: Font,
-    cw: i32,
-    ch: i32,
-    base: i32,
-}
-
-impl Look {
-    fn of(face: &TermFace) -> Look {
-        let font = face.regular;
-        let ch = font.line.max(1);
-        Look {
-            font,
-            bold: face.bold.unwrap_or(font),
-            cw: font.measure("M").max(1),
-            ch,
-            base: font.ascent + (ch - font.ascent + font.descent) / 2,
-        }
-    }
-}
-
 impl Page for Editor {
     fn title(&self) -> &str {
         &self.title
@@ -2308,9 +2477,8 @@ impl Page for Editor {
             (_, Mode::Find | Mode::Goto) => Bars::top().search(&self.search),
             (KeyModel::Modeless, _) => Bars::top_only(),
             (KeyModel::Modal, Mode::View) => Bars::top(),
-            (KeyModel::Modal, _) => {
-                Bars::top().hints([("Esc", "view"), ("Ctrl S", "save"), ("Fn H", "keys")])
-            }
+            // The SDK adds "Fn h help" on the right.
+            (KeyModel::Modal, _) => Bars::top().hints([("Esc", "view"), ("Ctrl s", "save")]),
         }
     }
 
@@ -2463,6 +2631,8 @@ impl Page for Editor {
             self.find_step(cx);
         } else if self.saving.as_ref().is_some_and(|s| s.1 == t) {
             self.save_step(cx);
+        } else if self.press.as_ref().is_some_and(|p| p.edge == Some(t)) {
+            self.edge_step(cx);
         }
         self.settle(cx);
     }
@@ -2516,6 +2686,15 @@ impl Page for Editor {
         self.raw_key(k, cx);
         self.settle(cx);
         cx.redraw();
+    }
+
+    fn can_back(&self) -> bool {
+        matches!(self.mode, Mode::Find | Mode::Goto)
+            || self.anchor.is_some()
+            || (self.model == KeyModel::Modal && self.mode == Mode::Edit)
+            || self.files.len() > 1
+            // Esc asks to save them.
+            || self.dirty()
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -2685,8 +2864,7 @@ impl Page for Editor {
             Command::choice(cmd::PAGE, "Page up, down", "").keys("PgUp PgDn"),
         ));
         c.group("View");
-        let face = &theme::TERM_TERMINUS[self.size.min(theme::TERM_TERMINUS.len() - 1)];
-        let l = Look::of(face);
+        let l = self.look();
         c.add(
             Command::choice(cmd::SIZE, "Text size", format!("{}x{}", l.cw, l.ch))
                 .keys("Fn+r Fn+t")
@@ -2731,6 +2909,56 @@ impl Page for Editor {
         if self.index.is_some() { 20 } else { 0 }
     }
 
+    /// The wheel scrolls. A mouse press puts the cursor there and a drag
+    /// selects to the pointer, scrolling while it is held past the top or
+    /// the foot. A finger's drag scrolls, and its tap puts the cursor there.
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        if self.start.is_some() {
+            return false;
+        }
+        let on = e.target == Some(Target::Raw(TEXT_SPOT));
+        match e.kind {
+            PointerKind::Wheel(n) => self.wheel(n as i64 * WHEEL_ROWS),
+            PointerKind::Press if on => {
+                if matches!(self.mode, Mode::Find | Mode::Goto) {
+                    self.leave_query();
+                }
+                if !e.touch {
+                    self.place(e.x, e.y, e.rect, false);
+                }
+                self.press = Some(Press {
+                    touch: e.touch,
+                    moved: false,
+                    went: 0,
+                    at: (e.x, e.y),
+                    rect: e.rect,
+                    edge: None,
+                    cell: (usize::MAX, usize::MAX),
+                });
+            }
+            PointerKind::Move => {
+                if !self.drag(e, cx) {
+                    return false;
+                }
+            }
+            PointerKind::Release | PointerKind::Cancel => {
+                let Some(p) = self.press.take() else {
+                    return on;
+                };
+                if let Some(t) = p.edge {
+                    cx.cancel(t);
+                }
+                let tap = p.touch && !p.moved && e.kind == PointerKind::Release;
+                if tap {
+                    self.place(e.x, e.y, p.rect, false);
+                }
+            }
+            _ => return on,
+        }
+        self.settle(cx);
+        true
+    }
+
     fn draw(&self, ui: &mut Ui) {
         if let Some(list) = &self.start {
             let names: Vec<(String, String)> = self
@@ -2761,23 +2989,24 @@ impl Page for Editor {
         }
         let t: Theme = *ui.theme();
         let area = ui.area();
+        ui.hit(area, Target::Raw(TEXT_SPOT));
         let look = self.look();
+        let bold = look.bold_or_regular();
         let gutter = self.gutter_cells() as i32;
         let cols = self.cols();
         let rows = self.rows();
+        let x0 = self.text_x(area);
         let mut d = self.doc.borrow_mut();
         let d = &mut *d;
         if self.binary {
             draw_hex(ui, &t, area, look, &mut d.buf, self.top, self.cursor);
+            let rows = look.fit(area.w, area.h).1;
+            let per = self.hex_per() as usize;
+            let track = Rect::new(area.x, area.y, area.w - self.mark_w, rows as i32 * look.ch);
+            let len = d.buf.len() as usize;
+            widgets::scrollbar(ui.canvas(), &t, track, self.top as usize, rows * per, len);
             return;
         }
-        let x0 = area.x
-            + gutter * look.cw
-            + if gutter > 0 {
-                theme::TEXT_GUTTER_GAP
-            } else {
-                0
-            };
         let len = d.buf.len();
         let first_line = d.buf.line_of(self.top).ok().flatten();
         let mut state = d.cache.state_at(&mut d.buf, self.top).unwrap_or(0);
@@ -2794,11 +3023,14 @@ impl Page for Editor {
         let mut run = String::new();
         let mut r = 0usize;
         let mut line_no = first_line;
+        // Where the text on screen ends, for the scroll mark.
+        let mut shown_end = self.top;
         while r < rows {
             if start > len {
                 break;
             }
             let end = d.buf.line_end(start).unwrap_or(len);
+            shown_end = end;
             // Measured as `bounds` does, without a CR LF's CR.
             let cr = end > start && d.buf.bytes(end - 1..end).ok().as_deref() == Some(b"\r");
             let long = end - start - cr as u64 > LONG;
@@ -2905,7 +3137,7 @@ impl Page for Editor {
                 let mut si = 0;
                 let mut run_x = 0;
                 let mut run_color = 0;
-                let flush = |c: &mut gh0st_app::gfx::Canvas, run: &mut String, x: i32, color| {
+                let flush = |c: &mut gh0st_ui::Canvas, run: &mut String, x: i32, color| {
                     if !run.is_empty() {
                         look.font.draw(c, x, y + look.base, run, color);
                         run.clear();
@@ -2944,7 +3176,7 @@ impl Page for Editor {
                         _ => t.c.syntax(role),
                     };
                     let font = if role == Role::Heading {
-                        look.bold
+                        bold
                     } else {
                         look.font
                     };
@@ -2983,12 +3215,7 @@ impl Page for Editor {
                     };
                     if on_row {
                         let x = x0 + (col - c0).min(cols - 1) as i32 * look.cw;
-                        let ink = if self.mode == Mode::View {
-                            t.c.muted
-                        } else {
-                            t.c.accent
-                        };
-                        c.fill(Rect::new(x, y, theme::TERM_CURSOR_W, look.ch), ink);
+                        widgets::caret(c, &t, x, y, look.ch, self.mode != Mode::View);
                     }
                 }
                 r += 1;
@@ -3000,6 +3227,11 @@ impl Page for Editor {
             }
             start = end + 1;
         }
+        // By bytes, not lines: until the index is done the line count is
+        // a guess.
+        let track = Rect::new(area.x, area.y, area.w - self.mark_w, rows as i32 * look.ch);
+        let shown = (shown_end - self.top) as usize;
+        widgets::scrollbar(c, &t, track, self.top as usize, shown, len as usize);
     }
 }
 
@@ -3021,14 +3253,31 @@ fn remember(cell: &Cell<Option<(Memo, u32)>>, key: Memo, f: impl FnOnce() -> u32
 fn hex_per(cols: usize) -> usize {
     [16usize, 8, 4]
         .into_iter()
-        .find(|&n| 9 + 3 * n + 1 + n <= cols)
+        .find(|&n| hex_cols(n).1.end <= cols)
         .unwrap_or(4)
 }
 
-fn draw_hex(ui: &mut Ui, t: &Theme, area: Rect, look: Look, b: &mut Buffer, top: u64, cursor: u64) {
+/// The columns of a hex row of `per` bytes, after its offset: the bytes
+/// in hex, three columns each, then as text, one each.
+fn hex_cols(per: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let hex = 9..9 + 3 * per;
+    let text = hex.end + 1..hex.end + 1 + per;
+    (hex, text)
+}
+
+fn draw_hex(
+    ui: &mut Ui,
+    t: &Theme,
+    area: Rect,
+    look: CellGrid,
+    b: &mut Buffer,
+    top: u64,
+    cursor: u64,
+) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let per = hex_per((area.w / look.cw) as usize);
-    let rows = (area.h / look.ch) as usize;
+    let (cols, rows) = look.fit(area.w, area.h);
+    let per = hex_per(cols);
+    let (hex, ascii) = hex_cols(per);
     let top = top / per as u64 * per as u64;
     let len = b.len();
     let sel = mix(t.c.bg, t.c.accent, theme::TEXT_SELECT);
@@ -3056,7 +3305,7 @@ fn draw_hex(ui: &mut Ui, t: &Theme, area: Rect, look: Look, b: &mut Buffer, top:
         let text = std::str::from_utf8(&off_text[..digits]).unwrap_or("");
         look.font.draw(c, x, y, text, t.c.muted);
         for (i, &byte) in row[..got].iter().enumerate() {
-            let hx = x + (9 + 3 * i) as i32 * look.cw;
+            let hx = x + (hex.start + 3 * i) as i32 * look.cw;
             let role = if byte == 0 {
                 Role::Comment
             } else {
@@ -3071,7 +3320,7 @@ fn draw_hex(ui: &mut Ui, t: &Theme, area: Rect, look: Look, b: &mut Buffer, top:
             let pair = [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]];
             let pair = std::str::from_utf8(&pair).unwrap_or("");
             look.font.draw(c, hx, y, pair, t.c.syntax(role));
-            let ax = x + (9 + 3 * per + 1 + i) as i32 * look.cw;
+            let ax = x + (ascii.start + i) as i32 * look.cw;
             let shown = [if byte.is_ascii_graphic() { byte } else { b'.' }];
             let ink = if byte.is_ascii_graphic() {
                 t.c.syntax(Role::String)

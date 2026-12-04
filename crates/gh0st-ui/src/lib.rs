@@ -2,6 +2,7 @@
 //! the shared widgets, and the ways a frame leaves the process.
 
 pub mod canvas;
+pub mod cells;
 pub mod color;
 pub mod display;
 pub mod drm;
@@ -12,7 +13,9 @@ pub mod icon;
 pub mod image;
 pub mod lint;
 pub mod qr;
+pub mod screen;
 pub mod snapshot;
+pub mod text;
 pub mod theme;
 pub mod wallpaper;
 pub mod widgets;

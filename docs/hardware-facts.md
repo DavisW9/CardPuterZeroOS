@@ -21,6 +21,7 @@ From M5's documentation and device tree (Sources, below), not measured.
 | USB | `dwc2`, then a GL852G hub: SR9900A Ethernet, USB-A, USB-C, HAT. A switch picks host or device |
 | Camera | IMX219 on CSI, through unicam and libcamera. Not on the Lite |
 | HDMI | VC4 KMS (`vc4-kms-v3d`) |
+| SPI0 for Caps | CS1 on GPIO7 (`spidev0.1`, the Cap CC1101's radio). CS2 on GPIO22 through M5's `gpio-forwarder` (`spidev0.2`, the Cap CC1101's ST25R3916 NFC chip), only once an app loads `spi0-spidev2-gpio22-overlay` with `dtoverlay` |
 
 ## Measured
 
@@ -60,8 +61,8 @@ From M5's documentation and device tree (Sources, below), not measured.
 - Fn+Q, W and E send 164 (play or pause), 165 (previous) and 163 (next).
   Nothing on the device acts on them.
 - The only side button is power/boot. It sends no key event.
-- The side switch to Slave drops the hub (Ethernet, USB-A, the other USB-C);
-  back on Host the hub and the Ethernet chip come back in about 2 s. The
+- The side switch to Slave drops the hub (Ethernet, USB-A, the other USB-C)
+  and every USB drive on it; back on Host the hub and the Ethernet chip come back in about 2 s. The
   chip (CoreChips `0fe6:9900`) has no address of its own and takes a random
   one at every plug. Its `enx` name followed it, and NetworkManager's stable
   wired address mixes in the name, so every plug got a new IP. The image
@@ -108,10 +109,16 @@ From M5's documentation and device tree (Sources, below), not measured.
   ran while the TE wait was broken (see Frame pacing), so redo them.
 - Backlight: `/sys/class/backlight/backlight`, max 100, group `video` writable.
   Stock leaves it at 0 after its idle timeout, so the shell must turn it on.
-  The driver is `m5stack,pwm-backlight` on M5IOE1's pwm-3 (50 us period,
-  levels 0 to 5500 ns). At 0 it switches the PWM off, and the LED then runs
-  at full: battery current 385 mA at 0, 381 mA at 90, 340 mA at 5, 336 mA at
-  1, on home, discharging. So dark writes 1 and a black frame.
+  The driver is `m5stack,pwm-backlight` on M5IOE1's pwm-3 (registers 0x21
+  and 0x22, 20 kHz, 50 us period, levels 0 to 50000 ns in steps of 500). Its
+  supply is a `regulator-fixed` with no GPIO, so `bl_power` cuts nothing.
+  M5's driver stops the PWM at 0 because the node has a `power-supply`, and
+  a stopped PWM leaves the LED at full: battery current 385 mA at 0, 381 mA
+  at 90, 336 mA at 1. Level 1 (1% duty) still glows in a dark room. The PWM
+  running at 0% duty is dark, about 7 mA under level 1. Our build of the
+  driver (`os/kernel/m5-patches`) keeps the PWM running at 0, at shutdown
+  and in suspend, and reports module version `gh0st-dark`. Dark writes 0
+  with that driver, 1 with M5's, and a black frame either way.
 - Battery: `bq27220-0`, `type=Battery`, with no interrupt in the device tree.
   The kernel polls it every 360 s (`poll_interval`). Nothing tells the kernel
   about the charger: no expander input, USB event or log line follows the
@@ -265,10 +272,11 @@ through the shell on the panel: that needs the engine deployed as root.
   from tmpfs, so its 1.3 MB of pages count as shared memory; 1.0 MB is
   anonymous.
 - **At rest: nothing.** 0 CPU ticks in 10 s, 0 wakeups in 5 s.
-- **What a refresh downloads**, from a dry run of CI's mirror: the
-  catalog, 76 KB (23 KB compressed); the descriptions, 266 KB, and the icon
-  pack, 551 KB, only when their hash changes. Opening the Store downloads
-  nothing.
+- **What a refresh downloads**: M5's registry, 1.2 MB for 290 apps (less
+  compressed). The first refresh also fetches every icon once, about 13 MB,
+  kept as 48 px PNGs; later ones fetch only new icons. On the device the
+  catalog is 127 KB, the descriptions 390 KB and the icon pack 760 KB.
+  Opening the Store downloads nothing.
 
 ## The stock system
 
@@ -343,6 +351,12 @@ averaged over 10 to 20 s. Each change was reverted after its run.
 - After a restart of Gh0st OS the Ethernet chip reads `power/control=auto`
   from the image's rule, the hub and root hub are suspended, and dwc2 fired
   no IRQ in 10 s.
+- A USB stick in the USB-A port sits under `usb1/1-1/1-1.2` in sysfs, on
+  port 2 of the hub. A FAT stick mounts after the unlock, owned by the user.
+  Eject removes the mount and its folder, and the USB device's `remove`
+  takes the stick off the bus: it leaves `lsusb`. A process with its cwd on
+  the drive holds it, and the helper names that process. Turning the port
+  off and on (`1-1-port2/disable`) brings the stick back as a new plug.
 
 ## Stock current, measured by others
 
@@ -803,6 +817,7 @@ Checked in a container with trixie's packages, not on a device.
 | `61-gh0st-cpu.rules` | runs after stock's rule, so the governor survives a restart | Advanced |
 | Swap on the image | `zram-size` in `/etc/systemd/zram-generator.conf.d/90-gh0st-swap-size.conf` beats `50-gh0st.conf`; 0 leaves no zram0 | Advanced |
 | Swap compression and swappiness on the image | the same drop-ins work without rpi-swap | Advanced |
+| USB drives | exFAT and NTFS mount (the modules load on demand); `blkid -p -o export` gives the type and label as root; a card pushed into a plugged reader raises a uevent; mountinfo raises POLLPRI on a mount and nothing else; a mount made after a sandboxed app starts shows inside it; the hub suspends after Eject; a label with a space and a non-ASCII letter comes through `blkid` export intact; a Mac's GPT stick prints `PART_ENTRY_TYPE` and its EFI part is skipped; Enter on the ready notice opens Files in the drive; the free space of a large FAT32 stick reads fast on the first Places load | `gh0st-helper drive`, Files |
 | NetworkManager secret agent | accepted from UID 1000 with linger and no logind session; `psk-flags 1` calls `SaveSecrets`; registering clears `NO_SECRETS` | Wi-Fi in the keyring |
 
 ## Stock system baseline (`scripts/measure.sh system`)

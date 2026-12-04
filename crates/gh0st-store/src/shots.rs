@@ -1,7 +1,13 @@
 //! Screenshots: fetched one at a time when the user asks, checked against
-//! the catalog's SHA-256, and kept in a small cache in ~/.cache.
+//! the about file's SHA-256 when it has one, and kept in a small cache in
+//! ~/.cache. M5 pins none: those must be the screen's size.
 
+use gh0st_core::store;
+use gh0st_ui::image::png_size;
 use std::path::{Path, PathBuf};
+
+/// A screenshot is the panel's size.
+const SCREEN: (u32, u32) = (320, 170);
 
 /// The cache holds this much; the oldest go first.
 const KEEP_BYTES: u64 = 4 << 20;
@@ -25,13 +31,32 @@ pub fn old_store_cache() -> PathBuf {
     cache_home().join("cardputerzero-appstore")
 }
 
-pub fn path(sha256: &str) -> PathBuf {
-    dir().join(format!("{sha256}.png"))
+/// The cache's name for a shot: its SHA-256, or one from its URL when it
+/// has none.
+pub fn key(sha256: &str, url: &str) -> String {
+    if store::is_sha256(sha256) {
+        sha256.to_string()
+    } else {
+        format!("url-{}", store::url_key(url))
+    }
 }
 
-pub fn cached(sha256: &str) -> Option<PathBuf> {
-    let p = path(sha256);
+pub fn path(key: &str) -> PathBuf {
+    dir().join(format!("{key}.png"))
+}
+
+pub fn cached(key: &str) -> Option<PathBuf> {
+    let p = path(key);
     p.is_file().then_some(p)
+}
+
+/// A PNG of the screen's size, by its header: what M5 publishes.
+pub fn screen_sized(file: &Path) -> bool {
+    let mut head = [0u8; 24];
+    std::fs::File::open(file)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok()
+        && png_size(&head) == Some(SCREEN)
 }
 
 /// The curl command that downloads `url` to `to`: HTTPS only, redirects
@@ -56,9 +81,9 @@ pub fn fetch(url: &str, to: &Path) -> Vec<String> {
     .collect()
 }
 
-/// Keeps a download whose hash matched, then trims the cache.
-pub fn keep(tmp: &Path, sha256: &str) -> bool {
-    if std::fs::rename(tmp, path(sha256)).is_err() {
+/// Keeps a download that checked out, then trims the cache.
+pub fn keep(tmp: &Path, key: &str) -> bool {
+    if std::fs::rename(tmp, path(key)).is_err() {
         let _ = std::fs::remove_file(tmp);
         return false;
     }
@@ -114,6 +139,31 @@ mod tests {
         assert!(!d.join("a").exists() && !d.join("b").exists());
         assert!(d.join("c").exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_shot_without_a_hash_is_cached_by_its_url() {
+        let sha = "e".repeat(64);
+        assert_eq!(key(&sha, "https://x/1.png"), sha);
+        let a = key("-", "https://x/1.png");
+        assert!(a.starts_with("url-") && a.len() == 20, "{a}");
+        assert_ne!(a, key("-", "https://x/2.png"));
+    }
+
+    #[test]
+    fn only_a_screen_sized_png_passes() {
+        let d = std::env::temp_dir().join(format!("gh0st-store-sized-{}", std::process::id()));
+        let mut head = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        head.extend(320u32.to_be_bytes());
+        head.extend(170u32.to_be_bytes());
+        std::fs::write(&d, &head).unwrap();
+        assert!(screen_sized(&d));
+        head[23] = 171;
+        std::fs::write(&d, &head).unwrap();
+        assert!(!screen_sized(&d));
+        std::fs::write(&d, b"short").unwrap();
+        assert!(!screen_sized(&d));
+        std::fs::remove_file(&d).unwrap();
     }
 
     #[test]

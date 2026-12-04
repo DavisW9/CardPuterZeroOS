@@ -3,9 +3,18 @@
 
 use gh0st_core::keys::{self, State, code};
 
+/// The input code of digit key `n` (0 to 9), as a chip's key sends it.
+pub(crate) fn digit_code(n: u8) -> u16 {
+    match n {
+        0 => 11,
+        n => n as u16 + 1,
+    }
+}
+
 /// One key press. Held keys repeat as more presses of the same key; the SDK
 /// sends releases to no one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Key {
     /// Fn+F, or F when the page is not typing.
     Up,
@@ -17,8 +26,8 @@ pub enum Key {
     Right,
     Enter,
     /// Esc, or 4 when not typing, as template apps have it. The SDK goes
-    /// back a page on it unless [`Page::back`] says no; on the first page,
-    /// held 0.7 s, it closes the app.
+    /// back a page on it unless [`Page::back`] says no. It never closes the
+    /// first page: Esc held 3 s, the shell closes the app.
     ///
     /// [`Page::back`]: crate::Page::back
     Back,
@@ -34,7 +43,8 @@ pub enum Key {
     /// Alt and a letter or digit.
     Alt(char),
     /// Any other key, by Linux input code. The brightness and volume keys
-    /// arrive here after the OS has acted on them.
+    /// arrive here after the OS has acted on them, and Alt on its own while
+    /// the page is typing: it shows or hides a password.
     Other(u16),
 }
 
@@ -45,7 +55,14 @@ pub use gh0st_core::keys::code as codes;
 /// characters; `chips` says which of keys 4 to 7 have a chip. Without one,
 /// 4 is Back, as in the template.
 pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key> {
-    if raw.state == State::Release || is_modifier(raw.code) {
+    if raw.state == State::Release {
+        return None;
+    }
+    if matches!(raw.code, code::LEFTALT | code::RIGHTALT) {
+        let bare = raw.state == State::Press && !raw.ctrl && !raw.fn_;
+        return (typing && bare).then_some(Key::Other(raw.code));
+    }
+    if is_modifier(raw.code) {
         return None;
     }
     let repeat = raw.state == State::Repeat;
@@ -101,6 +118,16 @@ mod tests {
 
     fn press(kb: &mut Keyboard, c: u16) -> keys::Key {
         kb.event(c, 1, 0).unwrap()
+    }
+
+    #[test]
+    fn alt_alone_reaches_a_typing_page_only() {
+        let mut kb = Keyboard::new(Vec::new());
+        let alt = press(&mut kb, code::LEFTALT);
+        assert_eq!(map(&alt, true, [false; 4]), Some(Key::Other(code::LEFTALT)));
+        assert_eq!(map(&alt, false, [false; 4]), None);
+        let x = press(&mut kb, code::X);
+        assert_eq!(map(&x, true, [false; 4]), Some(Key::Alt('x')));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, Mask4};
 use crate::color::Color;
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Glyph {
     pub cp: u32,
     pub w: u8,
@@ -30,6 +31,7 @@ const fn g(cp: u32, w: u32, h: u32, left: i32, top: i32, adv: u32, off: u32) -> 
     }
 }
 
+#[non_exhaustive]
 pub struct BakedFont {
     pub ascent: i32,
     pub descent: i32,
@@ -162,6 +164,25 @@ impl BakedFont {
         if !line.is_empty() {
             lines.push(line);
         }
+        lines
+    }
+
+    /// Breaks `s` anywhere into lines no wider than `w`, for text with no
+    /// spaces to break at, such as a password. Always at least one line.
+    pub fn wrap_chars(&self, s: &str, w: i32) -> Vec<String> {
+        let max = (w.max(0) as u32) << 6;
+        let mut lines = Vec::new();
+        let (mut line, mut pen) = (String::new(), 0);
+        for ch in s.chars() {
+            let a = self.advance(ch);
+            if pen + a > max && !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                pen = 0;
+            }
+            line.push(ch);
+            pen += a;
+        }
+        lines.push(line);
         lines
     }
 
@@ -364,6 +385,12 @@ mod tests {
         let mut c = Canvas::new(200, 20);
         let end = SANS_15.draw_elided(&mut c, 0, 14, "A rather long application name", 60, 0xffff);
         assert!(end <= 60, "{end}");
+    }
+
+    #[test]
+    fn wrap_chars_breaks_anywhere() {
+        assert_eq!(MONO_12.wrap_chars("abcdefghij", 28), ["abcd", "efgh", "ij"]);
+        assert_eq!(MONO_12.wrap_chars("", 28), [""]);
     }
 
     #[test]

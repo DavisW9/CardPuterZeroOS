@@ -35,6 +35,7 @@ usbutils                lsusb
 i2c-tools               i2cdetect, for the board's buses and Grove modules
 gpiod                   gpioinfo, gpioget, gpioset: the GPIO pins
 spi-tools               spi-config, spi-pipe
+raspi-utils-dt          dtoverlay, which Cap apps run to load the NFC SPI overlay
 picocom                 a serial terminal, for Grove UART modules
 python3-libgpiod        GPIO from Python
 python3-smbus2          I2C from Python
@@ -66,5 +67,6 @@ gh0st                   the shell and Settings
 gh0st-term              the terminal
 gh0st-camera            the Camera app and its libcamera helper
 gh0st-media             pictures, video and music, and their helper
+gh0st-desktop           the HDMI desktop: sway and light GTK apps, idle until opened
 ffmpeg                  ffmpeg and ffprobe, for the terminal and Store apps
 m5cardputerzero-recorder stock Recorder app

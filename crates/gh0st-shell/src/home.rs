@@ -3,9 +3,9 @@
 //! Nav mode moves and opens. Search mode, entered with S, filters as you
 //! type.
 //!
-//! Folders are home's alone: an app's folder (Settings > Apps) groups it
-//! under one tile, which opens to its apps. An app opens the same from a
-//! folder as from home. Search on home finds every app wherever it sits;
+//! Folders are home's alone: an app's folder (Settings > Apps, or home's
+//! menu) groups it under one tile, which opens to its apps. An app opens
+//! the same from a folder as from home. Search on home finds every app wherever it sits;
 //! in a folder, only its apps.
 //!
 //! Motion is short (`gh0st.animations` turns it off): the selection frame
@@ -36,36 +36,104 @@ pub struct MenuRow<'a> {
     /// A count in a tag: how many notifications.
     pub count: Option<&'a str>,
     pub keys: &'a str,
-    /// Can't be used now: Pin with no app selected.
+    /// Can't be used now: Pin with nothing selected, Folder on a folder.
     pub dim: bool,
 }
 
-/// Home's menu over the grid: its rows with their keys, and the menu chip lit.
-pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize) {
+impl MenuRow<'_> {
+    fn row(&self, t: &Theme) -> widgets::Row<'_> {
+        widgets::Row {
+            icon: None,
+            tint: t.c.accent,
+            label: self.label,
+            trailing: match (self.choice, self.count) {
+                (Some(v), _) => widgets::Trailing::Choice(v),
+                (None, Some(n)) => widgets::Trailing::Tag(n, gh0st_ui::theme::Tone::Info),
+                (None, None) => widgets::Trailing::None,
+            },
+        }
+    }
+}
+
+/// Where home's menu lies: each shown row's index and rect, and the keys
+/// column's width.
+pub struct MenuPlace {
+    pub rows: Vec<(usize, Rect)>,
+    keys_w: i32,
+    /// The first row shown, how many fit, and how many there are.
+    top: usize,
+    fit: usize,
+    total: usize,
+}
+
+impl MenuPlace {
+    /// The row under `(x, y)`, by its index in the menu.
+    pub fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.rows
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|&(i, _)| i)
+    }
+}
+
+/// How many of home's menu rows fit the body: six on the panel.
+pub fn menu_fit(t: &Theme) -> usize {
+    (widgets::body(t).h / t.m.menu_row_h).max(1) as usize
+}
+
+/// The first row to show so `sel` is in view, moving `top` as little as
+/// it can.
+pub fn menu_top(fit: usize, total: usize, sel: usize, top: usize) -> usize {
+    let top = top.min(total.saturating_sub(fit));
+    if sel < top {
+        sel
+    } else if sel >= top + fit {
+        sel + 1 - fit
+    } else {
+        top
+    }
+}
+
+/// Home's menu laid out over the body, from its top, `top` the first row
+/// shown. Rows that don't fit scroll, with a bar in the right margin.
+pub fn menu_place(t: &Theme, rows: &[MenuRow], top: usize) -> MenuPlace {
     let body = widgets::body(t);
-    c.clear(body, t.c.bg);
-    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin);
     let keys_w = rows
         .iter()
         .map(|r| widgets::pills_w(t, r.keys))
         .max()
         .unwrap_or(0);
-    // Six rows fill the body exactly; the chip on 8 says whose menu it is.
-    let mut y = body.y;
-    for (i, r) in rows.iter().enumerate() {
-        let row = widgets::Row {
-            icon: None,
-            tint: t.c.accent,
-            label: r.label,
-            trailing: match (r.choice, r.count) {
-                (Some(v), _) => widgets::Trailing::Choice(v),
-                (None, Some(n)) => widgets::Trailing::Tag(n, gh0st_ui::theme::Tone::Info),
-                (None, None) => widgets::Trailing::None,
-            },
-        };
-        let rr = Rect::new(x, y, w, t.m.menu_row_h);
-        widgets::menu_row(c, t, rr, &row, r.keys, keys_w, i == sel, r.dim);
-        y += t.m.menu_row_h;
+    let fit = menu_fit(t);
+    let total = rows.len();
+    let top = top.min(total.saturating_sub(fit));
+    let h = t.m.menu_row_h;
+    let bar = if total > fit { t.m.scrollbar_w } else { 0 };
+    let (x, w) = (t.m.margin, t.m.width - 2 * t.m.margin - bar);
+    let rows = (top..total.min(top + fit))
+        .map(|i| (i, Rect::new(x, body.y + (i - top) as i32 * h, w, h)))
+        .collect();
+    MenuPlace {
+        rows,
+        keys_w,
+        top,
+        fit,
+        total,
+    }
+}
+
+/// Home's menu over the grid: its rows with their keys, and the menu chip
+/// lit.
+pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize, top: usize) {
+    let place = menu_place(t, rows, top);
+    c.clear(widgets::body(t), t.c.bg);
+    // The chip on 8 says whose menu it is.
+    for &(i, rr) in &place.rows {
+        let r = &rows[i];
+        widgets::menu_row(c, t, rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
+    }
+    if let (Some(&(_, first)), Some(&(_, last))) = (place.rows.first(), place.rows.last()) {
+        let track = Rect::new(first.x, first.y, first.w, last.bottom() - first.y);
+        widgets::scrollbar(c, t, track, place.top, place.fit, place.total);
     }
     widgets::action_bar(c, t, &chips(true, false));
 }
@@ -435,6 +503,55 @@ impl Home {
         self.keep_visible();
     }
 
+    /// Where the screen starts: the list's first row, the grid page's first
+    /// tile, the row's middle card.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// How far a drag goes for one step, and whether it runs across: a
+    /// list row, a grid row (a step is a page), a card in the row.
+    pub fn pitch(&self) -> (i32, bool) {
+        match self.layout {
+            Layout::Grid => (self.geo.tile_h + self.geo.gap, false),
+            Layout::List => (self.geo.row_h, false),
+            Layout::Row => (self.geo.row_pitch, true),
+        }
+    }
+
+    /// A drag moved the list `steps` rows, or the grid `steps` pages, on
+    /// from where it started at `top0`. The selection stays on screen, and
+    /// the screen follows the pointer with no motion of its own. True when
+    /// anything moved. The row wraps, so a drag steps it as the arrows do.
+    pub fn scroll_to(&mut self, top0: usize, steps: i32) -> bool {
+        let n = self.shown.len();
+        if n == 0 {
+            return false;
+        }
+        let (top, sel) = (self.top, self.selected);
+        let per = self.per_screen();
+        match self.layout {
+            Layout::List => {
+                let last = n.saturating_sub(per) as i64;
+                self.top = (top0 as i64 + steps as i64).clamp(0, last) as usize;
+                self.selected = sel.clamp(self.top, (self.top + per - 1).min(n - 1));
+            }
+            Layout::Grid => {
+                let last = (n - 1) / per;
+                let page = (top0 / per) as i64 + steps as i64;
+                self.top = page.clamp(0, last as i64) as usize * per;
+                // The same slot on the new page, or the last tile.
+                self.selected = (self.top + sel.saturating_sub(top) % per).min(n - 1);
+            }
+            Layout::Row => return false,
+        }
+        if (self.top, self.selected) != (top, sel) {
+            self.anim = None;
+            return true;
+        }
+        false
+    }
+
     /// The `n`th item on screen (0-based), for the digit keys.
     pub fn select_on_screen(&mut self, n: usize) -> bool {
         if self.layout == Layout::Row {
@@ -449,6 +566,24 @@ impl Home {
         }
         self.selected = self.top + n;
         true
+    }
+
+    /// The item under `(x, y)` as the screen lies at rest: a tile, a row,
+    /// or one of the row's three cards.
+    pub fn item_at(&self, x: i32, y: i32) -> Option<usize> {
+        let n = self.shown.len();
+        let on = |s: usize| (self.top + s < n).then_some(self.top + s);
+        match self.layout {
+            Layout::Grid => (0..self.per_screen())
+                .find(|&s| self.geo.tile(s).contains(x, y))
+                .and_then(on),
+            Layout::List => (0..self.geo.list_rows)
+                .find(|&s| self.geo.row(s as i32).contains(x, y))
+                .and_then(on),
+            Layout::Row => (-1..=1)
+                .find(|&k| self.geo.card(k).contains(x, y))
+                .and_then(|k| self.row_item(k)),
+        }
     }
 
     /// The item `k` places from the selected one in the row. The row wraps,
@@ -482,20 +617,55 @@ impl Home {
         self.entries = with_folders(entries, self.art);
         self.pins = pins.to_vec();
         // The folder is gone once its last app moved out.
-        if let Some(name) = &self.open {
-            if !self.entries.iter().any(|e| e.is_folder && e.id == *name) {
-                self.open = None;
-            }
+        if let Some(name) = &self.open
+            && !self.entries.iter().any(|e| e.is_folder && e.id == *name)
+        {
+            self.open = None;
         }
         self.refilter();
-        if let Some((id, folder)) = keep {
-            if let Some(pos) = self
+        if let Some((id, folder)) = keep
+            && let Some(pos) = self
                 .shown
                 .iter()
                 .position(|&i| self.entries[i].id == id && self.entries[i].is_folder == folder)
-            {
-                self.select(pos);
+        {
+            self.select(pos);
+        }
+    }
+
+    /// The folders on home, by name, in letter order.
+    pub fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_folder)
+            .map(|e| e.id.clone())
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Selects app `id` where it now sits: itself on this level, else its
+    /// folder's tile on home. False when neither shows.
+    pub fn select_app(&mut self, id: &str) -> bool {
+        let Some(folder) = self
+            .entries
+            .iter()
+            .find(|e| !e.is_folder && e.id == id)
+            .map(|e| e.folder.clone())
+        else {
+            return false;
+        };
+        let pos = self.shown.iter().position(|&i| {
+            let e = &self.entries[i];
+            (!e.is_folder && e.id == id) || (e.is_folder && e.id == folder)
+        });
+        match pos {
+            Some(p) => {
+                self.select(p);
+                true
             }
+            None => false,
         }
     }
 
@@ -1192,6 +1362,65 @@ mod tests {
     }
 
     #[test]
+    fn an_app_moved_into_a_folder_is_found_on_its_tile_and_inside() {
+        let mut h = foldered(Layout::Grid);
+        assert_eq!(h.folders(), ["Media"]);
+        let mut all = foldered_entries();
+        all[0].folder = "tools".into();
+        h.replace_entries(all, &[]);
+        assert_eq!(h.folders(), ["Media", "tools"], "letter order, any case");
+        assert!(h.select_app("terminal"));
+        let e = h.selected().unwrap();
+        assert!(
+            e.is_folder && e.id == "tools",
+            "home selects the folder's tile"
+        );
+        h.enter_folder(0);
+        assert!(h.select_app("terminal"));
+        assert_eq!(h.selected().unwrap().id, "terminal");
+        assert!(
+            !h.select_app("camera"),
+            "not in this folder, not on its level"
+        );
+        assert!(!h.select_app("gone"));
+    }
+
+    #[test]
+    fn the_menu_scrolls_on_the_panel_and_fits_a_taller_screen() {
+        let row = || MenuRow {
+            label: "Row",
+            choice: None,
+            count: None,
+            keys: "",
+            dim: false,
+        };
+        let rows: Vec<MenuRow> = (0..7).map(|_| row()).collect();
+        let panel = Theme::default();
+        assert_eq!(menu_fit(&panel), 6);
+        assert_eq!(menu_top(6, 7, 0, 0), 0);
+        assert_eq!(menu_top(6, 7, 6, 0), 1, "the last row scrolls in");
+        assert_eq!(menu_top(6, 7, 3, 1), 1, "a row in view moves nothing");
+        assert_eq!(
+            menu_top(6, 7, 0, 1),
+            0,
+            "wrapping to the first scrolls back"
+        );
+        let p = menu_place(&panel, &rows, 1);
+        let shown: Vec<usize> = p.rows.iter().map(|&(i, _)| i).collect();
+        assert_eq!(shown, [1, 2, 3, 4, 5, 6]);
+        let (_, r) = p.rows[0];
+        assert_eq!(
+            p.row_at(r.x + 1, r.y + 1),
+            Some(1),
+            "a rect maps to its row"
+        );
+        let tall = Theme::sized(gh0st_ui::theme::MINT, 320, 240);
+        let p = menu_place(&tall, &rows, 1);
+        assert_eq!(p.rows.len(), 7, "all fit: nothing scrolls");
+        assert_eq!(p.rows[0].0, 0);
+    }
+
+    #[test]
     fn a_folder_counts_its_apps_badges_and_closes_when_emptied() {
         let mut h = foldered(Layout::Grid);
         h.set_counts(|id| if id == "music" { 2 } else { 1 });
@@ -1366,6 +1595,28 @@ mod tests {
         assert_eq!((h.selected, h.top), (3, 1));
         h.move_by(-1, 0, 0);
         assert_eq!((h.selected, h.top), (0, 0));
+    }
+
+    #[test]
+    fn a_drag_scrolls_the_list_by_rows_and_the_grid_by_pages() {
+        let mut h = home(&TEN, Layout::List);
+        // Three rows on screen: four on, the selection is pushed along.
+        assert!(h.scroll_to(0, 4));
+        assert_eq!((h.top, h.selected), (4, 4));
+        // Past the end it stops with the last row at the foot.
+        h.scroll_to(0, 40);
+        assert_eq!((h.top, h.selected), (7, 7));
+        // Back to the top: the selection stays in view at the foot.
+        h.scroll_to(7, -9);
+        assert_eq!((h.top, h.selected), (0, 2));
+        assert!(!h.scroll_to(0, -1), "nothing above the first");
+        let mut g = home(&TEN, Layout::Grid);
+        let per = g.per_screen();
+        g.select(1);
+        assert!(g.scroll_to(0, 1));
+        assert_eq!((g.top, g.selected), (per, (per + 1).min(9)));
+        g.scroll_to(per, 5);
+        assert_eq!(g.top, 9 / per * per, "the last page");
     }
 
     #[test]

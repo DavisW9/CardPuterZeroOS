@@ -2,6 +2,8 @@
 //! the end the action runs. The switcher's All and the notifications'
 //! All use it. It lasts only while the key is down.
 
+use gh0st_core::esc::FRAME_MS;
+
 /// How long the key is held.
 pub const HOLD_MS: u64 = 700;
 /// A frame of the fill.
@@ -89,7 +91,7 @@ impl HeldKey {
 /// Tab held this long locks: on home and in the switcher at once, over an
 /// app when Tab comes up.
 pub const LOCK_HOLD_MS: u64 = 3000;
-/// Over an app, when the banner says to keep holding.
+/// Over an app, when the strip says to keep holding.
 pub const LOCK_HINT_MS: u64 = 1500;
 
 /// Tab held over an app, timed from the raw keys: the app gets Tab too. Any
@@ -99,68 +101,68 @@ pub struct TabHold {
     since: Option<u64>,
     hinted: bool,
     done: bool,
+    /// The last update, for the next frame of the strip's line.
+    at: u64,
 }
 
 /// What a tick of the Tab hold asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TabStep {
-    /// Show "Hold Tab to lock".
-    pub hint: bool,
     /// Held long enough: lock once every key is up.
     pub lock: bool,
 }
 
 impl TabHold {
     /// A raw key event: `value` 1 down, 0 up, 2 a repeat. `alone`: no
-    /// other key is down. True if a hint showing should go.
-    pub fn key(&mut self, code: u16, value: i32, now: u64, alone: bool) -> bool {
+    /// other key is down.
+    pub fn key(&mut self, code: u16, value: i32, now: u64, alone: bool) {
         use gh0st_core::keys::code::TAB;
         match (code == TAB, value) {
-            (_, 2) => false,
+            (_, 2) => {}
             (true, 1) if alone => {
                 *self = TabHold {
                     since: Some(now),
                     ..TabHold::default()
                 };
-                false
             }
-            (true, 0) | (_, 1) => {
-                // Once the lock is due it stays due: its banner says to let go.
-                let hide = self.hinted && !self.done;
-                *self = TabHold::default();
-                hide
-            }
-            _ => false,
+            // Once the lock is due it stays due: its strip says to let go.
+            (true, 0) if self.done => {}
+            (true, 0) | (_, 1) => *self = TabHold::default(),
+            _ => {}
         }
     }
 
     pub fn update(&mut self, now: u64) -> TabStep {
+        self.at = now;
         let Some(t) = self.since else {
             return TabStep::default();
         };
         if !self.done && now >= t + LOCK_HOLD_MS {
             self.done = true;
-            return TabStep {
-                lock: true,
-                ..TabStep::default()
-            };
+            return TabStep { lock: true };
         }
-        if !self.hinted && now >= t + LOCK_HINT_MS {
-            self.hinted = true;
-            return TabStep {
-                hint: true,
-                ..TabStep::default()
-            };
-        }
+        self.hinted |= now >= t + LOCK_HINT_MS;
         TabStep::default()
     }
 
-    /// The next hint or lock, only while Tab is down.
+    /// What the strip shows once the hint is due: whether to let go, and
+    /// how far the line has run, 0 to 1000.
+    pub fn phase(&self, now: u64) -> Option<(bool, u16)> {
+        let t = self.since?;
+        if self.done {
+            return Some((true, 1000));
+        }
+        let held = now.saturating_sub(t).min(LOCK_HOLD_MS);
+        self.hinted
+            .then_some((false, (held * 1000 / LOCK_HOLD_MS) as u16))
+    }
+
+    /// The hint, the line's frames and the lock, only while Tab is down.
     pub fn next_at(&self) -> Option<u64> {
         let t = self.since?;
         match (self.hinted, self.done) {
             (_, true) => None,
-            (true, false) => Some(t + LOCK_HOLD_MS),
+            (true, false) => Some((self.at + FRAME_MS).min(t + LOCK_HOLD_MS)),
             (false, false) => Some(t + LOCK_HINT_MS),
         }
     }
@@ -176,20 +178,27 @@ mod tests {
     use gh0st_core::keys::code::TAB;
 
     #[test]
-    fn tab_held_hints_then_locks_once() {
+    fn tab_held_hints_fills_then_locks_once() {
         let mut h = TabHold::default();
         assert_eq!(h.next_at(), None);
         h.key(TAB, 1, 1000, true);
         assert_eq!(h.next_at(), Some(1000 + LOCK_HINT_MS));
         assert_eq!(h.update(2000), TabStep::default());
-        assert!(h.update(1000 + LOCK_HINT_MS).hint);
+        assert_eq!(h.phase(2000), None, "no strip yet");
+        h.update(1000 + LOCK_HINT_MS);
+        assert_eq!(h.phase(1000 + LOCK_HINT_MS), Some((false, 500)));
+        assert_eq!(h.next_at(), Some(1000 + LOCK_HINT_MS + FRAME_MS));
+        h.update(3990);
         assert_eq!(h.next_at(), Some(1000 + LOCK_HOLD_MS));
         assert!(h.update(1000 + LOCK_HOLD_MS).lock);
         assert_eq!(h.update(9000), TabStep::default(), "once");
+        assert_eq!(h.phase(9000), Some((true, 1000)), "let go to lock");
         assert_eq!(h.next_at(), None);
-        assert!(
-            !h.key(TAB, 0, 9000, true),
-            "the let-go banner stays for the lock"
+        h.key(TAB, 0, 9000, true);
+        assert_eq!(
+            h.phase(9000),
+            Some((true, 1000)),
+            "the strip stays for the lock"
         );
     }
 
@@ -198,7 +207,8 @@ mod tests {
         let mut h = TabHold::default();
         h.key(TAB, 1, 0, true);
         h.update(LOCK_HINT_MS);
-        assert!(h.key(16, 1, 1600, false), "the hint goes");
+        h.key(16, 1, 1600, false);
+        assert_eq!(h.phase(1600), None, "the strip goes");
         assert_eq!(h.update(LOCK_HOLD_MS), TabStep::default());
         assert_eq!(h.next_at(), None);
         let mut chord = TabHold::default();

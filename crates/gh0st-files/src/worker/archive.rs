@@ -164,14 +164,14 @@ fn extract_local(
             .stage()
             .join(format!("extract-{}-{id}", std::process::id())),
     };
-    if let Some(free) = stage.parent().and_then(free_bytes) {
-        if free < total {
-            return Err(format!(
-                "Not enough space: it needs {}, {} is free",
-                crate::model::size_text(total),
-                crate::model::size_text(free)
-            ));
-        }
+    if let Some(free) = stage.parent().and_then(free_bytes)
+        && free < total
+    {
+        return Err(format!(
+            "Not enough space: it needs {}, {} is free",
+            crate::model::size_text(total),
+            crate::model::size_text(free)
+        ));
     }
     std::fs::create_dir_all(&stage).map_err(|e| words(&e))?;
     let r = (|| {

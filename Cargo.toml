@@ -10,6 +10,7 @@ members = [
     "crates/gh0st-ui",
     "crates/gh0st-shell",
     "crates/gh0st-app",
+    "crates/gh0st-app-c",
     "crates/gh0st-settings",
     "crates/gh0st-term",
     "crates/gh0st-update",
@@ -19,12 +20,14 @@ members = [
     "crates/gh0st-text",
     "crates/gh0st-media",
     "crates/gh0st-keyboard",
+    "crates/gh0st-desktop",
+    "crates/gh0st-wayland",
 ]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/therezor/CardPuterZeroOS"
 description = "The Gh0st OS shell for the M5Stack CardputerZero"
@@ -38,6 +41,7 @@ gh0st-dbus = { path = "crates/gh0st-dbus" }
 libc = "0.2"
 gh0st-keyringd = { path = "crates/gh0st-keyringd" }
 gh0st-session = { path = "crates/gh0st-session" }
+gh0st-wayland = { path = "crates/gh0st-wayland" }
 # The keyring's crypto: audited RustCrypto crates, never our own.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }

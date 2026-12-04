@@ -127,14 +127,18 @@ fn a_choice_steps_in_place_and_the_menu_stays() {
     // t steps it again through the menu.
     a.d.keys("fn+c\nt\nenter");
     assert_eq!(a.ids(), [SIZE, SIZE, SIZE]);
+    a.d.listen();
     a.d.keys("esc");
-    assert_eq!(a.d.toast(), None, "Esc closes the menu first");
+    assert!(!a.d.menu_open(), "Esc closes the menu first");
+    assert!(!asked_close(&mut a.d));
     a.d.keys("esc");
-    assert_eq!(
-        a.d.toast(),
-        Some("Hold to exit"),
-        "then Esc reaches the page"
-    );
+    assert!(asked_close(&mut a.d), "then Esc reaches the page");
+}
+
+/// The page told the shell Esc reached it: the shell's strip says how to
+/// close the app.
+fn asked_close(d: &mut Driver) -> bool {
+    d.heard().iter().any(|m| m == "close-hint")
 }
 
 #[test]
@@ -152,8 +156,8 @@ fn an_action_closes_the_menu_then_runs() {
     let mut a = app();
     a.d.keys("8\nn");
     assert_eq!(a.ids(), [FIND]);
-    a.d.keys("esc");
-    assert_eq!(a.d.toast(), Some("Hold to exit"), "the menu had closed");
+    a.d.listen().keys("esc");
+    assert!(asked_close(&mut a.d), "the menu had closed");
 }
 
 #[test]

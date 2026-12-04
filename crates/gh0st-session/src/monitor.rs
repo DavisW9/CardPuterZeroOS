@@ -186,10 +186,11 @@ impl Network {
             }
             Kind::Signal if m.is(bus::PROPERTIES, "PropertiesChanged") => {
                 let ours = m.sender.is_some() && m.sender == self.owner;
-                if ours && m.body.first().and_then(Value::as_str) == Some(NM) {
-                    if let Some(changed) = m.body.get(1) {
-                        self.nm.apply(changed);
-                    }
+                if ours
+                    && m.body.first().and_then(Value::as_str) == Some(NM)
+                    && let Some(changed) = m.body.get(1)
+                {
+                    self.nm.apply(changed);
                 }
             }
             Kind::Return if self.asked.is_some() && m.reply_serial == self.asked => {

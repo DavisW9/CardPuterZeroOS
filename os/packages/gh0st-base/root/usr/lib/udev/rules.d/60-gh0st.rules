@@ -19,6 +19,11 @@ SUBSYSTEM=="*gpiomem*", GROUP="gpio", MODE="0660"
 SUBSYSTEM=="gpio", GROUP="gpio", MODE="0660"
 SUBSYSTEM=="pwm", ACTION!="remove", PROGRAM="/bin/sh -c 'chgrp -R gpio /sys%p && chmod -R g=u /sys%p'"
 
+# /dev/serial0 and serial1 by the device tree's aliases. Cap apps open
+# serial0, the mini UART on the header (a GPS on the Cap LoRa-1262).
+# sh drops the alias's trailing NUL, so this needs no `strings`.
+KERNEL=="ttyAMA[0-9]*|ttyS[0-9]*", PROGRAM="/bin/sh -c 'n=$$(readlink -f /sys/class/tty/%k/device/of_node) || exit 1; for i in 0 1; do a=/proc/device-tree/aliases/serial$$i; [ -e $$a ] && [ $$n = /sys/firmware/devicetree/base$$(cat $$a) ] && echo $$i && exit 0; done; exit 1'", SYMLINK+="serial%c"
+
 # CPU governor: schedutil scales with the scheduler's load signal and
 # needs no sampling timer. Settings' CPU mode writes 61-gh0st-cpu.rules.
 SUBSYSTEM=="cpu", KERNEL=="cpu0", ACTION=="add", ATTR{cpufreq/scaling_governor}="schedutil"
@@ -26,3 +31,8 @@ SUBSYSTEM=="cpu", KERNEL=="cpu0", ACTION=="add", ATTR{cpufreq/scaling_governor}=
 # The SR9900A USB Ethernet chip never suspends on its own: it keeps the hub
 # and dwc2 awake at about 8000 IRQ/s and costs about 105 mA.
 ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0fe6", ATTR{idProduct}=="9900", TEST=="power/control", ATTR{power/control}="auto"
+
+# The keyboards the shell makes for sandboxed apps (gh0st-helper
+# app-keyboard): each is one app's alone, so no seat takes it, and the
+# Desktop's sway never reads one.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="gh0st app keyboard", ENV{ID_SEAT}="seat-gh0st-app"

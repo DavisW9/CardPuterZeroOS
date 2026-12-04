@@ -18,7 +18,11 @@ fn an_odd_name_reaches_the_helper_whole() {
     let mut ppm = b"P6\n4 3\n255\n".to_vec();
     ppm.extend_from_slice(&[200u8; 36]);
     std::fs::write(&path, ppm).unwrap();
-    let h = Helper::start(&Source::Exec(vec![exe.to_string_lossy().into_owned()])).unwrap();
+    let h = Helper::start(
+        &Source::Exec(vec![exe.to_string_lossy().into_owned()]),
+        gh0st_app::frames::SCREEN_PX,
+    )
+    .unwrap();
     h.send(&Cmd::Hello);
     h.send(&Cmd::Probe {
         id: 7,

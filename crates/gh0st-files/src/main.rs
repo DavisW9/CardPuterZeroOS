@@ -43,6 +43,7 @@ fn spec(q: Question) -> Spec {
         PickMode::Open => Mode::Open,
         PickMode::Save => Mode::Save,
         PickMode::Folder => Mode::Folder,
+        _ => Mode::Open,
     };
     let mut s = Spec::new(mode, &q.app);
     s.multiple = q.multiple;

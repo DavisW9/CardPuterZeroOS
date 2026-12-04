@@ -1,13 +1,15 @@
 //! The event loop: one `poll` over the keyboard, signals and job output.
-//! On the device frames go to the panel; with `--sim DIR` keys come from a
-//! script on stdin and frames land in DIR as PNGs.
+//! On the device frames go to the panel; with `--sim DIR` keys and pointer
+//! steps come from a script on stdin and frames land in DIR as PNGs. On the
+//! device the pointer comes from the shell, over the link: an app opens no
+//! mouse of its own.
 
 use crate::page::Page;
 use crate::runtime::Runtime;
 use gh0st_core::evdev;
 use gh0st_core::link::Link;
 use gh0st_core::rt::{self, Signals};
-use gh0st_core::script::Script;
+use gh0st_core::script::{Script, Step};
 use gh0st_ui::display::{Display, Frames};
 use gh0st_ui::fb::{self, Framebuffer};
 use std::path::PathBuf;
@@ -15,9 +17,9 @@ use std::path::PathBuf;
 /// How an app runs. [`run`] takes the default.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    /// False for an app the user must finish, as first-boot setup is: Esc
-    /// held on the first page does nothing, the menu has no Close app, and
-    /// the last page never closes. [`Cx::quit`](crate::Cx::quit) and
+    /// False for an app the user must finish, as first-boot setup is: the
+    /// shell is never asked to show its close strip, the menu has no Close
+    /// app, and the last page never closes. [`Cx::quit`](crate::Cx::quit) and
     /// SIGTERM still end it.
     pub closable: bool,
 }
@@ -38,15 +40,21 @@ pub fn run(page: impl Page + 'static) -> ! {
 /// As [`run`], with [`Options`].
 pub fn run_with(page: impl Page + 'static, opts: Options) -> ! {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let (sim, files) = parse_args(&args);
-    let code = match main_loop(Box::new(page), sim, files, opts) {
+    std::process::exit(run_args(Box::new(page), opts, &args))
+}
+
+/// Runs the app with these arguments, the program's name left out, and
+/// returns its exit code instead of exiting: for the C library, whose
+/// caller may be Python with its own argv.
+pub(crate) fn run_args(page: Box<dyn Page>, opts: Options, args: &[std::ffi::OsString]) -> i32 {
+    let (sim, files) = parse_args(args);
+    match main_loop(page, sim, files, opts) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("gh0st app: {e}");
             1
         }
-    };
-    std::process::exit(code)
+    }
 }
 
 /// `--sim DIR`, and the files to open: what is left once `--sim DIR` is
@@ -94,39 +102,49 @@ fn main_loop(
     files: Vec<PathBuf>,
     opts: Options,
 ) -> Result<(), String> {
-    let mut rt_ = Runtime::new(page, None);
+    // The screen first: the theme and the canvas take its size.
+    let (mut display, mut input, size): (Box<dyn Display>, Input, (i32, i32)) = match &sim {
+        Some(dir) => {
+            let (w, h) = gh0st_ui::display::sim_size();
+            let frames =
+                Frames::new(dir.clone(), w, h).map_err(|e| format!("{}: {e}", dir.display()))?;
+            (Box::new(frames), Input::Script(Script::stdin()), (w, h))
+        }
+        None => {
+            let path = fb::find();
+            let fb = Framebuffer::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let size = (fb.width, fb.height);
+            // Opened once the shell has said whether it types for us.
+            let kb = evdev::find().unwrap_or_else(|| evdev::DEFAULT_DEVICE.into());
+            (Box::new(fb), Input::Keyboard(None, kb), size)
+        }
+    };
+    let mut rt_ = Runtime::new(page, None, size);
     rt_.s.closable = opts.closable;
     rt_.files = files;
     if sim.is_some() {
         rt_.off_device();
     }
-    let (w, h) = (rt_.canvas.width(), rt_.canvas.height());
-    let (mut display, mut input): (Box<dyn Display>, Input) = match &sim {
-        Some(dir) => (
-            Box::new(
-                Frames::new(dir.clone(), w, h).map_err(|e| format!("{}: {e}", dir.display()))?,
-            ),
-            Input::Script(Script::stdin()),
-        ),
-        None => {
-            let path = fb::find();
-            let fb = Framebuffer::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let kb = evdev::find().ok_or("no keyboard found")?;
-            let dev = evdev::Device::open(&kb).map_err(|e| format!("{}: {e}", kb.display()))?;
-            (Box::new(fb), Input::Keyboard(Some(dev), kb))
-        }
-    };
     let signals = Signals::install(&[libc::SIGTERM, libc::SIGINT, libc::SIGCHLD])
         .map_err(|e| format!("signals: {e}"))?;
     // Under --sim too when a test hands one over.
     rt_.link = Link::from_env();
     if let Some(l) = &rt_.link {
-        l.send(&["hello", &gh0st_core::link::VERSION.to_string()]);
+        let m = hello();
+        l.send(&m.iter().map(String::as_str).collect::<Vec<_>>());
         // The shell says hello first, as it starts the app: know its
         // version before a page can ask it for anything.
         if let Some(m) = l.wait_msg("hello", 0) {
-            rt_.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+            rt_.hello(&m);
         }
+    }
+    // Keys come from the shell when it types for us: no other program can
+    // read them then. Without it, the device's keyboard, as on stock.
+    if let Input::Keyboard(dev, path) = &mut input
+        && !rt_.shell_keys
+    {
+        let d = evdev::Device::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        *dev = Some(d);
     }
 
     rt_.start(rt::now_ms());
@@ -146,6 +164,7 @@ fn main_loop(
         rt_.s.clip.offline = true;
     }
     let mut raw = Vec::new();
+    let mut steps = Vec::new();
     let mut full = false;
     // GH0ST_LOG=debug: what woke the loop, as the shell logs it.
     let debug = std::env::var("GH0ST_LOG").is_ok_and(|v| v == "debug");
@@ -182,11 +201,7 @@ fn main_loop(
         let jobs_at = fds.len();
         fds.extend(jobs.iter().map(|&(_, fd)| rt::pollfd(fd)));
         let watch_at = fds.len();
-        fds.extend(
-            watches
-                .iter()
-                .map(|&(_, fd, read, out)| rt::pollfd_rw(fd, read, out)),
-        );
+        fds.extend(watches.iter().map(|&(_, f)| f));
         let script_at = match &input {
             Input::Script(s) => s.next_at(),
             Input::Keyboard(..) => None,
@@ -239,7 +254,9 @@ fn main_loop(
                         }
                     }
                     Some("resume") => {
-                        if let Input::Keyboard(dev, path) = &mut input {
+                        if let Input::Keyboard(dev, path) = &mut input
+                            && !rt_.shell_keys
+                        {
                             *dev = evdev::Device::open(path).ok();
                         }
                         rt_.resume_input(now);
@@ -250,12 +267,24 @@ fn main_loop(
                         full = true;
                     }
                     Some("hello") => {
-                        rt_.shell_v = m.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+                        rt_.hello(&m);
+                        // A hello that came after the start: the shell types
+                        // for us from here, so the keyboard closes.
+                        if let (true, Input::Keyboard(dev, _)) = (rt_.shell_keys, &mut input) {
+                            *dev = None;
+                        }
                     }
+                    Some("pointer") => rt_.link_pointer(&m, now),
+                    Some("key") => rt_.link_key(&m, now),
                     Some("action") => {
                         if let (Some(tag), Some(id)) = (m.get(1), m.get(2)) {
                             rt_.notice_action(tag, id, now);
                         }
+                    }
+                    Some("lock") => rt_.locked(m.get(1).map(String::as_str) == Some("1"), now),
+                    Some("unlock-refused") => {
+                        let secs = m.get(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                        rt_.unlock_refused(secs * 1000, now);
                     }
                     Some("lowmem") => {
                         if let Some(level) = m.get(1).and_then(|v| v.parse().ok()) {
@@ -274,43 +303,57 @@ fn main_loop(
             }
             // The shell is gone: run on alone rather than spin on its socket.
             if rt_.link.as_ref().is_some_and(|l| l.closed()) {
-                rt_.link = None;
+                rt_.shell_gone(now);
+                // Nobody types for us now: read the keyboard again.
+                if let Input::Keyboard(dev @ None, path) = &mut input
+                    && !rt_.paused
+                {
+                    *dev = evdev::Device::open(path).ok();
+                }
             }
         }
         if portal_at.is_some_and(|i| fds[i].revents != 0) {
             rt_.portal_ready(now);
         }
         #[cfg(target_os = "linux")]
-        if let (Some(i), Some(w)) = (net_at, net.as_ref()) {
-            if rt::readable(&fds[i]) && w.drain() {
-                rt_.network_changed(now);
-            }
+        if let (Some(i), Some(w)) = (net_at, net.as_ref())
+            && rt::readable(&fds[i])
+            && w.drain()
+        {
+            rt_.network_changed(now);
         }
         raw.clear();
+        steps.clear();
         match &mut input {
             Input::Keyboard(d, _) => {
-                if let (Some(d), Some(i)) = (d.as_mut(), input_at) {
-                    if rt::readable(&fds[i]) {
-                        d.read_keys(&mut raw);
-                    }
+                if let (Some(d), Some(i)) = (d.as_mut(), input_at)
+                    && rt::readable(&fds[i])
+                {
+                    d.read_keys(&mut raw);
                 }
             }
             Input::Script(s) => {
                 // Always try: stdin is non-blocking, and macOS poll answers
                 // POLLNVAL for /dev/null instead of readable.
                 s.read(now);
-                s.due(now, &mut raw);
+                s.steps(now, &mut steps);
             }
         }
         for &(code, value) in &raw {
             rt_.raw_key(code, value, now);
+        }
+        for &step in &steps {
+            match step {
+                Step::Key(code, value) => rt_.raw_key(code, value, now),
+                Step::Pointer(e) => rt_.shell_pointer(e, now),
+            }
         }
         for (i, &(id, _)) in jobs.iter().enumerate() {
             if rt::readable(&fds[jobs_at + i]) {
                 rt_.read_job(id, now);
             }
         }
-        for (i, &(id, _, _, _)) in watches.iter().enumerate() {
+        for (i, &(id, _)) in watches.iter().enumerate() {
             let f = &fds[watch_at + i];
             if rt::writable(f) {
                 rt_.writable(id);
@@ -329,13 +372,25 @@ fn main_loop(
             }
             rt_.last_frame = now;
         }
-        if let Input::Script(s) = &input {
-            if s.finished(now) && raw.is_empty() {
-                break;
-            }
+        if let Input::Script(s) = &input
+            && s.finished(now)
+            && steps.is_empty()
+        {
+            break;
         }
     }
     Ok(())
+}
+
+/// The app's `hello`: the link it speaks, that it takes keys from the
+/// shell, and its SDK major, so a later shell speaks to it as SDK v1 does.
+fn hello() -> Vec<String> {
+    vec![
+        "hello".into(),
+        gh0st_core::link::VERSION.to_string(),
+        gh0st_core::link::OFFERS_KEYS.into(),
+        gh0st_core::link::sdk_word(crate::SDK),
+    ]
 }
 
 #[cfg(test)]
@@ -365,5 +420,12 @@ mod tests {
             parse(&["--x", "--", "-odd name"]).1,
             [PathBuf::from("-odd name")]
         );
+    }
+
+    #[test]
+    fn the_hello_names_sdk_v1() {
+        let m = hello();
+        assert_eq!(m, ["hello", "5", "keys", "sdk=1"]);
+        assert_eq!(gh0st_core::link::sdk_of(&m), Some(crate::SDK));
     }
 }

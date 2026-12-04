@@ -31,7 +31,22 @@ pub struct DesktopEntry {
     /// `X-Gh0st-Sandbox=false`: runs outside the sandbox. Honoured only
     /// for our own apps, which need the whole home or pkexec.
     pub no_sandbox: bool,
+    /// `X-Gh0st-Screen=any`: the app lays out on a screen of any size, as
+    /// SDK apps do. On the TV its window gets a screen of the window's own
+    /// size at the user's scale; any other app gets the panel's 320x170.
+    pub any_screen: bool,
+    /// `X-Gh0st-SDK`: the SDK major the app was built on, so a shell
+    /// that knows it speaks to the app as that SDK does. None: the raw
+    /// contract, or an SDK app that says it only in its `hello`.
+    pub sdk: Option<u32>,
+    /// `X-Gh0st-Permissions`: what the app says it needs, from
+    /// `PERMISSIONS`. A request, never a grant: what it asks for that is
+    /// off by default, the shell asks the user before its first run.
+    pub permissions: Vec<&'static str>,
 }
+
+/// What an app may declare in `X-Gh0st-Permissions`, by the grant's name.
+pub const PERMISSIONS: [&str; 4] = ["network", "camera", "mic", "keyboard"];
 
 /// At most this many `MimeType=` entries are kept.
 pub const MAX_MIME_TYPES: usize = 64;
@@ -86,6 +101,14 @@ fn truthy(v: &str) -> bool {
     matches!(v, "true" | "True" | "1")
 }
 
+/// Digits only, as `1`: no sign, no space, no `v`.
+fn sdk_major(v: &str) -> Option<u32> {
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    v.parse().ok()
+}
+
 fn has_control(s: &str) -> bool {
     s.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
@@ -130,6 +153,8 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
             "Sysplause" => e.sysplause = truthy(&v),
             "X-Gh0st-Background" => e.background = truthy(&v),
             "X-Gh0st-Sandbox" => e.no_sandbox = !truthy(&v),
+            "X-Gh0st-Screen" => e.any_screen = v == "any",
+            "X-Gh0st-SDK" => e.sdk = sdk_major(&v),
             "MimeType" => {
                 e.mime_types = v
                     .split(';')
@@ -137,6 +162,12 @@ pub fn parse(contents: &str) -> Option<DesktopEntry> {
                     .filter(|m| m.contains('/') && m.len() <= 255 && !has_control(m))
                     .take(MAX_MIME_TYPES)
                     .map(String::from)
+                    .collect()
+            }
+            "X-Gh0st-Permissions" => {
+                e.permissions = PERMISSIONS
+                    .into_iter()
+                    .filter(|p| v.split(';').any(|w| w.trim() == *p))
                     .collect()
             }
             "NoDisplay" => e.no_display = truthy(&v),
@@ -308,10 +339,10 @@ pub fn expand_exec(exec: &str, files: &[PathBuf]) -> Vec<OsString> {
                 while let Some(ch) = chars.next() {
                     if ch != '\u{1}' {
                         w.push(ch.encode_utf8(&mut [0; 4]));
-                    } else if let (Some(n), Some(c)) = (chars.next(), code) {
-                        if FieldCode::of(n).is_some() {
-                            w.push(c.args(files).join(" ".as_ref()));
-                        }
+                    } else if let (Some(n), Some(c)) = (chars.next(), code)
+                        && FieldCode::of(n).is_some()
+                    {
+                        w.push(c.args(files).join(" ".as_ref()));
                     }
                 }
                 if !w.is_empty() {
@@ -377,6 +408,43 @@ mod tests {
         assert_eq!(e.icon, "share/images/claw_100.png");
         assert!(!e.terminal);
         assert!(e.sysplause, "Sysplause defaults to true");
+    }
+
+    #[test]
+    fn permissions_keep_only_the_names_we_know() {
+        let e = parse(
+            "[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-Permissions=keyboard; root;network;keyboard;\n",
+        )
+        .unwrap();
+        assert_eq!(e.permissions, ["network", "keyboard"]);
+        assert!(
+            parse("[Desktop Entry]\nName=A\nExec=/bin/a\n")
+                .unwrap()
+                .permissions
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_sdk_major_is_digits_only() {
+        let sdk = |v: &str| {
+            parse(&format!(
+                "[Desktop Entry]\nName=A\nExec=/bin/a\nX-Gh0st-SDK={v}\n"
+            ))
+            .unwrap()
+            .sdk
+        };
+        assert_eq!(sdk("1"), Some(1));
+        assert_eq!(
+            sdk(" 2 "),
+            Some(2),
+            "spaces round the value go, as for any key"
+        );
+        for bad in ["", "v1", "1.0", "-1", "+1", "1 2", "99999999999"] {
+            assert_eq!(sdk(bad), None, "{bad:?}");
+        }
+        let none = parse("[Desktop Entry]\nName=A\nExec=/bin/a\n").unwrap();
+        assert_eq!(none.sdk, None);
     }
 
     #[test]

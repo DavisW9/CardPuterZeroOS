@@ -1,6 +1,6 @@
-//! The keyboard's evdev device, read raw. A child app opens the same device
-//! and must see every key, as in stock, so the shell grabs it only while no
-//! app is in front and some app is paused.
+//! The keyboard's evdev device, read raw. The shell holds the grab unless the
+//! app in front reads this device itself (a stock app outside a sandbox);
+//! every other app gets its keys from the shell (`docs/apps.md`, Keys).
 
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};

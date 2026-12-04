@@ -199,6 +199,10 @@ const fn face(
 /// drawn on a 24 grid with a 2 unit stroke; at 14 px that is a blurry 1.2 px.
 const ICON_SIZES: &[(u32, f32)] = &[(12, 1.2), (14, 1.2), (16, 1.2), (26, 2.0), (36, 2.6)];
 
+/// The mark alone on the boot splash. Every other icon skips it.
+const SPLASH_ICON: &str = "gh0st-components";
+const SPLASH_SIZE: (u32, f32) = (60, 4.2);
+
 /// Icons this size and under sit beside Terminus, so they are drawn near
 /// it: a thin stroke moved onto the pixel grid, then sharpened.
 const PIXEL_ICON_MAX: u32 = 16;
@@ -280,11 +284,11 @@ fn bake_fonts(dir: &Path, out: &Path) {
         font.set_variation(b"wght", f.wght);
         let upem = font.units_per_em().unwrap_or(1000.0);
         let mut em = f.em;
-        if f.snap_x_height {
-            if let Some(xh) = x_height(&font) {
-                let target = (xh / upem * em).round().max(1.0);
-                em = target * upem / xh;
-            }
+        if f.snap_x_height
+            && let Some(xh) = x_height(&font)
+        {
+            let target = (xh / upem * em).round().max(1.0);
+            em = target * upem / xh;
         }
         font.set_variation(b"opsz", em.clamp(14.0, 32.0));
         // ab_glyph's scale is the ascent-to-descent height, not the em.
@@ -564,7 +568,8 @@ fn bake_icons(dir: &Path, out: &Path) {
     let mut arms = String::new();
     for name in &names {
         let svg = std::fs::read_to_string(dir.join(format!("{name}.svg"))).unwrap();
-        for &(size, stroke_px) in ICON_SIZES {
+        let splash = (name == SPLASH_ICON).then_some(&SPLASH_SIZE);
+        for &(size, stroke_px) in ICON_SIZES.iter().chain(splash) {
             // Lucide's 24 grid halves cleanly to 12 but not to 14: there a
             // stroke straddles two pixels. So 14 draws the 12 px icon with
             // a pixel of room each side.

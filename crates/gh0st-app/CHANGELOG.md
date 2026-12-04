@@ -1,0 +1,68 @@
+# gh0st-app changelog
+
+The SDK's own versions, apart from Gh0st OS's (`docs/sdk.md`, Versions).
+Versions are majors only, each a branch: apps depend on `sdk-v1`. There
+are no point releases. Additions land on the branch and are listed under
+their major, by date.
+
+## SDK v1
+
+The first versioned SDK. What lands on `sdk-v1` only adds to it.
+
+- Pages in a stack, each with its title, bars and chips, drawn in
+  immediate mode. Layout by columns and regions; one text wrap.
+- Lists, grids, tiles, forms, text fields, search, steps, sliders, dialogs
+  and menus, all from the design system.
+- Any screen: the theme's metrics follow the display, the 320x170 panel,
+  a 320x240 one, and a TV through the Desktop. A detail panel where there
+  is room.
+- Keys from the shell over link 5, or the device's keyboard on stock.
+  The shell's pointer: clicks, drags, the wheel and the right button,
+  each mapped to the key its target stands for.
+- Work in the background: jobs, helpers in child processes and fds of
+  your own, all in the one poll loop, file watches, timers. No threads.
+- The system: notices, the clipboard, the portal's file chooser, the
+  keyring, settings, sounds, the lock, and the permissions an app
+  declares (`X-Gh0st-Permissions`).
+- A test driver and a sim backend, for apps tested on any host.
+- 2026-12-02: `Cx::watch_priority`, a watch that wakes on POLLPRI only,
+  for mountinfo.
+- 2026-12-02: Alt shows and hides a password, in a dialog and in a form,
+  where Tab did. Tab is the shell's lock key held, and in a form it only
+  moves. Alt on its own reaches a typing page as `Key::Other`.
+
+Other languages, through `libgh0st_app` (`crates/gh0st-app-c`):
+
+- 2026-12-01: a C ABI, `gh0st_app.h`, written by hand: pages as vtables
+  of hooks, bars, commands, the text calls of `Ui`, lists, apps, tiles,
+  fields, long text, dialogs, jobs, timers, watched fds, settings, the
+  clipboard, sounds and drawing of the page's own (`docs/sdk-c.md`).
+  Structs carry their size, so the ABI grows by additions.
+- 2026-12-01: C++17 over it, header only: `gh0st_app.hpp`.
+- 2026-12-01: Python over it: the `gh0st_app` package, pure Python on
+  ctypes (`docs/sdk-python.md`).
+- 2026-12-01: the SDK kit for arm64 glibc, `os/build.sh sdk`.
+
+What changed on the way to v1:
+
+- `gfx` names what a page draws with: the canvas, colours, rects, the
+  theme, fonts, text, icons, pictures, cells and a few widgets. It no
+  longer re-exports all of `gh0st-ui`.
+- `rt` is `now_ms`, `local_at` and `Local`. `dbus` names the connection,
+  messages, values and the bus calls an MPRIS player or a portal client
+  needs. Neither re-exports a whole crate now.
+- `notify` is gone. `Post` gained `count`, `tone` and `open`, so
+  `cx.post_with` posts any notice. `testing::Driver::notices` returns
+  the SDK's own `testing::Notice`.
+- `Page::resume` is `Page::uncovered`. `resume` stays, deprecated, until
+  SDK v2: a page that overrides it still hears it.
+- `Nav`, what `RawKey::nav` returns, is at the crate root.
+- `gh0st_app::SDK` is the major, 1. The SDK names it in its `hello`, and
+  an app says it in its `.desktop` file with `X-Gh0st-SDK=1`.
+- `system::version` is Gh0st OS's version, as before; the SDK's is `SDK`.
+- Enums that may grow are `#[non_exhaustive]`: `Key`, `Action`, `Edit`,
+  `Answer`, `Step`, `JobEvent`, `Size`, `Target`, `PointerKind`,
+  `PickMode`, `Outcome`, `HeldEvent`, `Lookup`, `Sound`, `Tone`, `Look`,
+  `Visual`, `IconSize`, `Syntax`, and `dbus::Error` and `dbus::Addr`.
+  Match them with a `_` arm. `Pointer`
+  and `Handler` may gain fields.

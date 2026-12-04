@@ -14,6 +14,9 @@ use gh0st_ui::geom::Rect;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, Chip, Hint, Look, Status};
 
+/// Under the low battery card's countdown: short enough for the card.
+pub const LOW_FOOT: &str = "Plug in to cancel.";
+
 const TITLE: &str = "Restart?";
 const BODY: &str = "Open apps close first. To power off, turn the side switch off.";
 

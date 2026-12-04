@@ -348,9 +348,13 @@ impl Keyboard {
         self.repeat_all = on;
     }
 
-    /// The map file if it exists, else the built-in table.
+    /// The map file the launcher names (`APPLAUNCH_LINUX_KEYBOARD_MAP`), else
+    /// the stock one, else the built-in table.
     pub fn load() -> Keyboard {
-        let sym = std::fs::read_to_string(SYM_MAP_PATH)
+        let sym = std::env::var_os("APPLAUNCH_LINUX_KEYBOARD_MAP")
+            .filter(|p| !p.is_empty())
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .or_else(|| std::fs::read_to_string(SYM_MAP_PATH).ok())
             .map(|s| parse_sym_map(&s))
             .unwrap_or_default();
         Keyboard::new(if sym.is_empty() {

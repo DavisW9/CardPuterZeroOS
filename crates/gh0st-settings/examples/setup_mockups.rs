@@ -5,20 +5,19 @@
 //!
 //!     cargo run -p gh0st-settings --example setup_mockups
 
-use gh0st_app::Page;
-use gh0st_app::gfx::font::Font;
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::snapshot::write_png;
-use gh0st_app::gfx::theme::{self, Theme};
-use gh0st_app::gfx::widgets::{
-    self, Battery, Chip, Field, Hint, Look, Net, Row, Status, Trailing, soft, text_in,
-};
-use gh0st_app::gfx::{Canvas, Rect};
-use gh0st_app::testing::Driver;
+use gh0st_app::testing::{self, Driver};
+use gh0st_app::{Options, Page, Steps};
 use gh0st_core::sysconf;
 use gh0st_settings::model::pages::{self, Network, State};
-use gh0st_settings::model::{self, Cursor, Dialog, PageId};
-use gh0st_settings::setup::{self, tour};
+use gh0st_settings::model::{self, Dialog, PageId, Place};
+use gh0st_settings::setup::{self, finish, tour};
+use gh0st_ui::font::Font;
+use gh0st_ui::snapshot::write_png;
+use gh0st_ui::theme::{self, Theme};
+use gh0st_ui::widgets::{
+    self, Battery, Chip, Field, Hint, Look, Net, Row, Status, Trailing, soft, text_in,
+};
+use gh0st_ui::{Canvas, Rect};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,13 +31,14 @@ fn setup(n: usize) -> String {
 
 // ---------------------------------------------------------------- bars
 
-/// The top bar: the step's name, then its count in its part. No network
-/// until the user joins one.
-fn top(c: &mut Canvas, t: &Theme, icon: &str, title: &str, context: &str, net: Net) {
+/// The top bar: the back arrow every step past the first leads with, the
+/// step's name, then its count in its part. No network until the user
+/// joins one.
+fn top(c: &mut Canvas, t: &Theme, title: &str, context: &str, net: Net) {
     let s = Status {
         dock: &[],
         front: None,
-        icon,
+        icon: widgets::BACK_ICON,
         title,
         context,
         tabs: &[],
@@ -209,8 +209,16 @@ fn secret<'a>(label: &'a str, text: &'a str, error: Option<&'a str>) -> Field<'a
 // The notice, the welcome and the training are the real pages, drawn by
 // the SDK as on the device: they can't drift from the code.
 
-fn real(page: impl Page + 'static, keys: &str, hold_ms: u64, t: &Theme) -> Canvas {
-    let mut d = Driver::new(page);
+/// `first`: the step setup opens on. The rest stand over a step before
+/// them, so their bar leads with the back arrow. As setup, it can't close.
+fn real(page: impl Page + 'static, first: bool, keys: &str, hold_ms: u64, t: &Theme) -> Canvas {
+    let mut page = Some(page);
+    let mut steps = Steps::new("");
+    if !first {
+        steps = steps.step(|_| tour::Notice);
+    }
+    let steps = steps.optional(move |_| page.take()).from(!first as usize);
+    let mut d = Driver::with(steps, Options { closable: false });
     d.palette(t.c.name);
     if !keys.is_empty() {
         d.keys(keys);
@@ -227,7 +235,7 @@ fn answers() -> setup::Shared {
 
 fn lesson(n: usize, keys: &str, t: &Theme) -> Canvas {
     let label = format!("Training {} of {}", n + 1, tour::LESSONS);
-    real(tour::Lesson::new(n, &label, answers()), keys, 0, t)
+    real(tour::Lesson::new(n, &label, answers()), false, keys, 0, t)
 }
 
 // Settings' own pages, which setup reuses.
@@ -259,33 +267,34 @@ fn sample_state() -> State {
 
 fn settings_page(c: &mut Canvas, t: &Theme, id: PageId, selected: usize) {
     let page = pages::build(&id, &sample_state());
-    let mut cur = Cursor { selected, top: 0 };
-    cur.fit(page.len(), model::rows(t).1);
-    model::draw(c, t, &page, cur, None);
+    let mut place = Place::new();
+    place.list.select(selected);
+    testing::draw(c, t, widgets::body(t), |ui| {
+        model::draw(ui, &page, &place, None)
+    });
 }
 
 fn country(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "globe", "Country", &setup(1), Net::None);
+    top(&mut c, t, "Country", &setup(1), Net::None);
     let st = State {
         country_query: "un".into(),
         country_skip: true,
         ..sample_state()
     };
     let page = pages::build(&PageId::Country, &st);
-    let mut cur = Cursor {
-        selected: 1,
-        top: 0,
-    };
-    cur.fit(page.len(), model::rows(t).1);
-    model::draw(&mut c, t, &page, cur, None);
+    let mut place = Place::new();
+    place.list.select(1);
+    testing::draw(&mut c, t, widgets::body(t), |ui| {
+        model::draw(ui, &page, &place, None)
+    });
     widgets::search_bar(&mut c, t, &st.country_query);
     c
 }
 
 fn time_zone(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "clock", "Time zone", &setup(2), Net::None);
+    top(&mut c, t, "Time zone", &setup(2), Net::None);
     let items = [
         row(t, "", "New York", Trailing::Value("UTC\u{2212}5")),
         row(t, "", "Chicago", Trailing::Value("UTC\u{2212}6")),
@@ -301,7 +310,7 @@ fn time_zone(t: &Theme) -> Canvas {
 
 fn privacy(t: &Theme, selected: usize) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "shield", "Privacy", &setup(3), Net::None);
+    top(&mut c, t, "Privacy", &setup(3), Net::None);
     let items = [
         row(t, "tag", "Send device name", Trailing::Toggle(false)),
         row(t, "globe", "IPv6 privacy address", Trailing::Toggle(true)),
@@ -325,7 +334,7 @@ fn privacy(t: &Theme, selected: usize) -> Canvas {
 
 fn network(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "wifi", "Network", &setup(4), Net::None);
+    top(&mut c, t, "Network", &setup(4), Net::None);
     settings_page(&mut c, t, PageId::Wifi, 1);
     chips(&mut c, t, n("refresh-cw", "Scan"), NONE, skip());
     c
@@ -333,7 +342,7 @@ fn network(t: &Theme) -> Canvas {
 
 fn wifi_password(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "wifi", "Network", &setup(4), Net::None);
+    top(&mut c, t, "Network", &setup(4), Net::None);
     settings_page(&mut c, t, PageId::Wifi, 1);
     let d = model::sdk_dialog(&Dialog::Text {
         title: "Join \u{201c}Office-5G\u{201d}".into(),
@@ -354,7 +363,7 @@ fn wifi_password(t: &Theme) -> Canvas {
 
 fn date_time(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "clock", "Date and time", &setup(5), Net::None);
+    top(&mut c, t, "Date and time", &setup(5), Net::None);
     let r = widgets::content(t);
     let s = "No network time yet. Check these.";
     let y = para(&mut c, t, r.y, s, t.f.small, 15);
@@ -370,7 +379,7 @@ fn date_time(t: &Theme) -> Canvas {
 
 fn account(t: &Theme, error: bool) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "user", "Account", &setup(6), Net::Wifi(3));
+    top(&mut c, t, "Account", &setup(6), Net::Wifi(3));
     let r = widgets::content(t);
     let y = field(
         &mut c,
@@ -390,14 +399,14 @@ fn account(t: &Theme, error: bool) -> Canvas {
     hint_bar(
         &mut c,
         t,
-        &[("Esc", "back"), ("Tab", "next field"), ("Enter", "next")],
+        &[("Esc", "back"), ("Alt", "show"), ("Enter", "next")],
     );
     c
 }
 
 fn account_again(t: &Theme, differ: bool) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "user", "Account", &setup(6), Net::Wifi(3));
+    top(&mut c, t, "Account", &setup(6), Net::Wifi(3));
     let r = widgets::content(t);
     let (text, why) = match differ {
         true => ("hunter2", Some("They differ. Type it again.")),
@@ -411,21 +420,14 @@ fn account_again(t: &Theme, differ: bool) -> Canvas {
     hint_bar(
         &mut c,
         t,
-        &[("Esc", "back"), ("Tab", "show"), ("Enter", "next")],
+        &[("Esc", "back"), ("Alt", "show"), ("Enter", "next")],
     );
     c
 }
 
 fn look(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(
-        &mut c,
-        t,
-        "palette",
-        "Device and look",
-        &setup(7),
-        Net::Wifi(3),
-    );
+    top(&mut c, t, "Device and look", &setup(7), Net::Wifi(3));
     let items = [
         row(t, "tag", "Device name", Trailing::ValueChevron("zero")),
         row(t, "layout-grid", "Home layout", Trailing::Choice("Grid")),
@@ -444,52 +446,23 @@ fn look(t: &Theme) -> Canvas {
 }
 
 fn finished(t: &Theme) -> Canvas {
-    let mut c = frame(t);
-    top(&mut c, t, "circle-check", "Ready", &setup(8), Net::Wifi(3));
-    let r = widgets::content(t);
-    let lines = [
-        ("Country", "Britain (UK)"),
-        ("Time zone", "Europe/London"),
-        ("Network", "HomeNet"),
-        ("Account", "alex"),
-    ];
-    let h = 19;
-    for (i, (k, v)) in lines.iter().enumerate() {
-        let rr = Rect::new(r.x, r.y + i as i32 * h, r.w, h);
-        widgets::readout(&mut c, t, rr, k, v);
-    }
-    let keys = [Hint {
-        key: "Enter",
-        label: "start",
-    }];
-    let y = r.y + 4 * h + 10;
-    widgets::key_row(&mut c, t, r.x + 3, y, &keys);
-    chips(&mut c, t, NONE, NONE, NONE);
-    c
+    let a = answers();
+    a.borrow_mut().name = "alex".into();
+    let page = finish::Finish::with(&setup(8), a, "Britain (UK)", "Europe/London", "HomeNet");
+    real(page, false, "", 0, t)
 }
 
 fn starting(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    let s = IconSize::Large as i32;
-    let b = c.bounds();
-    let ink = t.c.accent;
-    icon::draw(
-        &mut c,
-        widgets::LOGO,
-        IconSize::Large,
-        (b.w - s) / 2,
-        50,
-        ink,
-    );
-    let tr = Rect::new(0, 50 + s + 12, b.w, 18);
-    widgets::text_centre(&mut c, t.f.body, tr, "Starting\u{2026}", t.c.fg);
+    let screen = c.bounds();
+    testing::draw(&mut c, t, screen, finish::starting);
     c
 }
 
 /// Fn h on the network step: the chips, then the keys.
 fn help(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "keyboard", "Help", &setup(4), Net::None);
+    top(&mut c, t, "Help", &setup(4), Net::None);
     let (x, w, kw) = (6, t.m.width - 12, 62);
     let mut y = 19;
     let lines: [(&str, &str); 7] = [
@@ -560,7 +533,7 @@ fn main() {
         }
     }
     for palette in theme::PALETTES.iter().chain(theme::EARNED) {
-        let t = Theme::new(*palette);
+        let t = sized(*palette);
         let tag = palette.name.to_lowercase();
         let screens: Vec<(&str, &str, Canvas)> = SCREENS
             .iter()
@@ -584,27 +557,27 @@ fn main() {
 fn every_step_keeps_the_design_rules() {
     let mut found = Vec::new();
     for palette in theme::PALETTES.iter().chain(theme::EARNED) {
-        let t = Theme::new(*palette);
+        let t = sized(*palette);
         for &(name, _, draw) in SCREENS {
-            gh0st_app::gfx::lint::start();
+            gh0st_ui::lint::start();
             draw(&t);
-            let f = gh0st_app::gfx::lint::take();
+            let f = gh0st_ui::lint::take();
             found.extend(
                 f.into_iter()
                     .map(|f| format!("{name} {}: {f}", palette.name)),
             );
         }
     }
-    gh0st_app::gfx::lint::stop();
+    gh0st_ui::lint::stop();
     assert!(found.is_empty(), "{found:#?}");
 }
 
 const SCREENS: &[Screen] = &[
     ("00-notice", "beta, first of all", |t| {
-        real(tour::Notice, "", 0, t)
+        real(tour::Notice, true, "", 0, t)
     }),
     ("01-welcome", "Enter trains, 6 skips to settings", |t| {
-        real(tour::Welcome::new(answers()), "", 0, t)
+        real(tour::Welcome::new(answers()), true, "", 0, t)
     }),
     ("02-opsec", "swear in: type opsec", |t| {
         lesson(0, "type ops", t)
@@ -635,7 +608,13 @@ const SCREENS: &[Screen] = &[
     }),
     ("15-boom", "hold 7 to self-destruct", |t| {
         let label = format!("Training 8 of {}", tour::LESSONS);
-        real(tour::Lesson::new(7, &label, answers()), "down 7", 400, t)
+        real(
+            tour::Lesson::new(7, &label, answers()),
+            false,
+            "down 7",
+            400,
+            t,
+        )
     }),
     ("16-graduation", "the reward: Phantom", |t| lesson(8, "", t)),
     ("17-country", "a letter jumps", country),
@@ -663,7 +642,7 @@ const SCREENS: &[Screen] = &[
     ("26-account-short", "an error under the field", |t| {
         account(t, true)
     }),
-    ("27-again", "once more, Tab shows it", |t| {
+    ("27-again", "once more, Alt shows it", |t| {
         account_again(t, false)
     }),
     ("28-again-differ", "they differ", |t| account_again(t, true)),
@@ -672,3 +651,9 @@ const SCREENS: &[Screen] = &[
     ("31-starting", "the shell comes up", starting),
     ("32-help", "Fn h on a step", help),
 ];
+
+/// The theme at `GH0ST_SIZE`, so the lint sweep reaches other screens.
+fn sized(p: theme::Palette) -> Theme {
+    let (w, h) = gh0st_ui::display::sim_size();
+    Theme::sized(p, w, h)
+}

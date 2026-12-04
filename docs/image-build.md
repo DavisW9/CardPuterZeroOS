@@ -15,6 +15,7 @@ os/build.sh debs            # build our packages and the drivers
 os/build.sh image release   # os/out/gh0st-release-YYYYMMDD.img.xz
 os/build.sh check release   # tier 1 checks
 os/build.sh smoke           # first boot of the image in QEMU, about 10 min
+os/build.sh sdk             # the SDK kit for C, C++ and Python apps, os/out/sdk
 ```
 
 A clean build takes about ten minutes. `.github/workflows/os.yml` runs the
@@ -79,7 +80,8 @@ both install from it.
      (`docs/camera.md`).
    - The media helper (C++), against the container's ffmpeg, libheif,
      LibRaw, libwebp and libass (`docs/media.md`).
-   - The M5 drivers and our panel driver, against the pinned kernel headers.
+   - The M5 drivers, with our patches in `os/kernel/m5-patches`, and our panel
+     driver, against the pinned kernel headers.
      M5's `make install` writes to absolute paths, so only `make all` runs
      and an explicit file list goes into the package. Every module's
      vermagic must match the pinned kernel.
@@ -104,7 +106,9 @@ still builds, but maintainer scripts run without `/proc`.
 wpa_supplicant, BlueZ, PipeWire and ffmpeg. Raspberry Pi builds come only
 where `lock.json` pins them: the kernel, `raspi-firmware`, the Wi-Fi and
 Bluetooth firmware, libcamera and its IPA, libpisp, TensorFlow Lite (the
-IPA needs it) and `vcgencmd`. The device itself has no Raspberry Pi apt
+IPA needs it), `vcgencmd`, `pinctrl` and `dtoverlay`. Cap apps run the last two
+to reach the Cap CC1101's NFC chip, and the image ships M5's
+`spi0-spidev2-gpio22-overlay` for them. The device itself has no Raspberry Pi apt
 source. What Store apps need from Raspberry Pi has `use: repo` in
 `lock.json`: our repo publishes it and the image leaves it out. That is the
 full `firmware-atheros`, `firmware-mediatek` and `firmware-realtek`, and
@@ -114,8 +118,9 @@ the live index has moved on (libcamera-ipa 0.8, kernel 6.18.60), so a build
 from it would not resolve.
 
 **Base apps.** gh0st, Settings, Updates, the Store, the terminal, Files,
-Text, Media, Camera, Keyboard and Keyring, which are ours, and the stock
-Recorder at the version the dev device runs. M5's AppStore, Camera, Files
+Text, Media, Camera, Keyboard and Keyring, which are ours, the HDMI
+desktop (`gh0st-desktop`, `docs/desktop.md`), and the stock Recorder at
+the version the dev device runs. M5's AppStore, Camera, Files
 and Music are not in the image: migration `0002-store` removes the AppStore
 from older devices, `0003-camera` swaps M5's Camera for ours, and
 `0004-files-media` swaps M5's Files and Music for Files and Media, keeping
@@ -141,8 +146,7 @@ Only `gpg` is in, not `gnupg`: no agent, no keyserver. `alsa-utils` comes
 without its mixer restore: gh0st-base masks `alsa-restore.service`,
 `alsa-state.service` and its udev rule, so a boot never resets the codec.
 A device flashed before them gets them from the migration
-`0005-app-tools`. What else an app uses but doesn't ask for, the Store
-installs with it (docs/store.md, Extras).
+`0005-app-tools`.
 
 **ffmpeg.** `ffmpeg` and `ffprobe` are in the image for the terminal and
 Store apps. Media's helper links ffmpeg's libraries to decode, and Camera's
@@ -158,17 +162,19 @@ installed.
 | `gh0st-base` | Config only: apt sources and deny pins, dpkg excludes, unit presets, journald off, zram, sysctl, rfkill default, `/tmp` cap, the first-boot grow, udev rules in place of `raspberrypi-sys-mods`, NetworkManager privacy defaults, PipeWire realtime limits without rtkit, Bluetooth audio without a logind seat, the default volume, ALSA's mixer restore masked, the one-time migrations |
 | `gh0st-kernel` | Exact-version Depends on the kernel, drivers and firmware, so they move together |
 | `gh0st-no-initramfs` | Provides `linux-initramfs-tool`: the kernel has ext4 and the SD driver built in |
-| `gh0st-panel-modules` | The 15 M5 drivers and our panel driver, overlays, udev rules, firmware files, keymap, `fb_load` |
-| `gh0st`, `gh0st-term` | Our binaries, `.desktop` files, polkit files, the `gh0st.service` user unit, `gh0st-setup.service` |
+| `gh0st-panel-modules` | The 15 M5 drivers and our panel driver, overlays, udev rules, firmware files, keymap, `fb_load` (the fallback if the splash fails) |
+| `gh0st`, `gh0st-term` | Our binaries, `.desktop` files, polkit files, the `gh0st.service` user unit, `gh0st-setup.service`, the boot splash's drop-in for `fb_load.service` |
 | `gh0st-camera` | Camera and its libcamera helper, `gh0st-camd`, built against the pinned libcamera |
 | `gh0st-media` | Media and its decoding helper, `gh0st-mediad` |
 | `gh0st-wifi` | The built-in Wi-Fi chip's boot retry (a udev rule binds it again when its firmware load fails), and firmware for USB adapters with monitor mode, from Raspberry Pi's `firmware-atheros`, `firmware-mediatek` and `firmware-realtek` |
 
 **Services.** System: NetworkManager and its on-demand dispatcher,
-timesyncd, bluetoothd, `fb_load` (a oneshot, so setup draws after the logo),
-the first-boot grow and first-boot setup while its marker exists. sshd
-starts only once the user turns SSH on. User: gh0st, and
-PipeWire's sockets. One timer, the daily update check
+timesyncd, bluetoothd, `fb_load` running the boot splash (setup and the
+shell's session start once it is up), the first-boot grow and first-boot
+setup while its marker exists. sshd starts only once the user turns SSH on.
+The shell's session doesn't wait for the network: gh0st-base's copy of
+`systemd-user-sessions.service` leaves out `network.target`.
+User: gh0st, and PipeWire's sockets. One timer, the daily update check
 (`gh0st-update-daily.timer`, off from Settings); the tmpfiles timer is
 masked, `/tmp` is a tmpfs. `units-*.expected` in each variant is the list the checks hold it to.
 
@@ -186,12 +192,14 @@ kernel pointers are root-only, and core dumps go nowhere. The hostname is
 ## Kernel and boot
 
 - No initramfs. Root is found by PARTUUID.
+- `/boot/firmware` mounts on first use (`x-systemd.automount`), so boot doesn't wait for udev
+  to name the partition and fsck to check it.
 - `raspi-firmware` and the kernel hooks fill `/boot/firmware` in the chroot.
   The boot partition then keeps only what `boot-files.list` names: the
   CM0's firmware, kernel and dtb, and all overlays. Our four overlays are
   copied in by `gh0st-panel-modules`.
 - Stock Raspberry Pi firmware, not M5's custom `start.elf` with its LCD
-  splash. `fb_load` draws the logo once the kernel is up.
+  splash. `gh0st boot` turns the panel on with ours once the kernel is up.
 - `config.txt` is the stock one minus the Pi 4/5 sections, `auto_initramfs`
   and the splash. `gpu_mem=64` stays first, where Settings edits it.
 - Under KMS the GPU and the camera draw from the 64 MB CMA pool
@@ -237,6 +245,9 @@ reflash. Don't resize those partitions on a computer: a `/home` that no
 longer mounts stops the boot in emergency mode, with nothing on the panel. machine-id and the random seed are made by systemd.
 SSH host keys are made the first time SSH starts, by an `ExecStartPre`
 drop-in: Debian's `sshd-keygen.service` only runs on systemd's first boot.
+gh0st-base's `sshd_config.d/50-gh0st.conf` makes an address that keeps
+failing to log in wait, up to an hour, and turns off root login and X11
+forwarding. The device's password may be short, and it is sudo's too.
 
 ## Checks
 
@@ -275,8 +286,8 @@ writes, which a real card finishes in seconds. It checks: root mounted without a
 initramfs, root and its filesystem grown once (the stamp is written),
 `/home` bind-mounted, no ext4 errors and no emergency mode, zram on, setup started, no user
 session, SSH off, multi-user reached, and no failed unit but setup and
-gh0st (no keyboard) and `fb_load` (no panel). SSH host keys made on first
-start is a device test.
+gh0st (no keyboard). With no panel the splash gives up and exits cleanly.
+SSH host keys made on first start is a device test.
 
 ## Changing things
 
@@ -293,8 +304,7 @@ start is a device test.
 - **Move libcamera:** every `libcamera*` and `python3-libcamera` entry
   takes one version, and the Store's camera set (`rpicam-apps`,
   `python3-picamera2` and theirs, `use: repo`) moves to Raspberry Pi's
-  builds of the same release. The check fails on a split, and the Store
-  mirror's install check fails on a mismatch.
+  builds of the same release. The check fails on a split.
 - **Fix a pinned deb's control:** a `control` object on its lock entry
   sets those fields as the vendor repo is made, with a new `Version`. The
   files stay as they are. `rpicam-apps-encoder` uses it: Raspberry Pi's

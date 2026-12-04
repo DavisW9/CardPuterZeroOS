@@ -9,11 +9,17 @@
 use crate::files::{self, Kind, Shot};
 use crate::helper::{Helper, Source};
 use crate::proto::{Cmd, Event, Fault, Mode, Playing, State, VideoSize};
-use gh0st_app::gfx::icon::{self, IconSize};
-use gh0st_app::gfx::theme::{CARDPUTER, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE};
-use gh0st_app::gfx::{Canvas, Color, Rect, Theme, widgets};
-use gh0st_app::media::{AskQueue, Picture, PictureView, SeekBar, clock, plate, plate_text};
+use gh0st_app::Slider;
+use gh0st_app::media::{
+    self, AskQueue, Picture, PictureView, SeekBar, Thumb, Viewer, clock, plate, plate_text,
+    plate_text_right,
+};
 use gh0st_app::prelude::*;
+use gh0st_ui::icon::{self, IconSize};
+use gh0st_ui::theme::{
+    CONTROL_PLATE, FINDER_GRID, Metrics, ON_PICTURE, PANEL_OFF, PICTURE_PLATE, SHUTTER_FLASH,
+};
+use gh0st_ui::{Canvas, Color, Rect, Theme, widgets};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -66,6 +72,10 @@ const MIC_SOURCE: u32 = 27;
 const DELETE: u32 = 28;
 const SOUNDS: u32 = 29;
 const LOOK: u32 = 30;
+/// A pointer press on a video's seek bar, as `Target::Raw`.
+const SEEK: u32 = 31;
+/// A pointer press on the light's slider.
+const EV_SLIDER: u32 = 32;
 
 /// How long recording waits for its start sound, so the film doesn't catch
 /// it: the shell's sound player takes up to 190 ms to open, and the beep
@@ -76,8 +86,6 @@ const REC_LEAD_MS: u64 = 350;
 const SEEK_MS: u64 = 5000;
 
 /// The gallery grid: columns, and rows on screen.
-const GRID_COLS: usize = 5;
-const GRID_ROWS: usize = 3;
 const ZOOMS: [(f32, &str); 7] = [
     (1.0, "1\u{d7}"),
     (1.25, "1.25\u{d7}"),
@@ -172,6 +180,9 @@ struct Rec {
 struct Playback {
     pos_ms: u64,
     dur_ms: u64,
+    /// Where a drag on the bar is: the bar shows it, and the helper seeks
+    /// there once, on the release.
+    drag_ms: Option<u64>,
     state: Playing,
 }
 
@@ -216,6 +227,8 @@ pub struct Camera {
     full_pic: Picture,
     /// The full view's zoom and place over the photo's own size.
     full: PictureView,
+    /// The screen's metrics, from the theme once the page starts.
+    m: Metrics,
     info: bool,
     /// Photos sent to the helper and not yet saved, by path. It keeps two
     /// at most.
@@ -242,6 +255,7 @@ impl Camera {
 
     /// A camera over `source`, saving into `dir`: for tests and mockups.
     pub fn with(source: Source, dir: PathBuf) -> Camera {
+        let panel = gh0st_ui::Theme::default().m;
         Camera {
             source,
             dir,
@@ -271,9 +285,10 @@ impl Camera {
             last_pic: Picture::default(),
             tiles_pic: HashMap::new(),
             asks: AskQueue::new(),
-            tiles: gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS),
+            tiles: gh0st_app::Tiles::fitting(&panel),
             full_pic: Picture::default(),
-            full: PictureView::new(CARDPUTER.width, CARDPUTER.height),
+            full: PictureView::new(panel.width, panel.height),
+            m: panel,
             info: false,
             saving: Vec::new(),
             queued: false,
@@ -322,7 +337,7 @@ impl Camera {
     }
 
     fn launch(&mut self, cx: &mut Cx) {
-        let h = match Helper::start(&self.source) {
+        let h = match Helper::start(&self.source, (self.m.width * self.m.height) as usize) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("gh0st-camera: helper: {e}");
@@ -364,7 +379,7 @@ impl Camera {
     fn want_last_thumb(&mut self) {
         self.last = self.shots.first().map(|s| s.path.clone());
         if let Some(p) = self.last.clone() {
-            let t = thumb_size(&CARDPUTER);
+            let t = thumb_size(&self.m);
             self.ask(For::Last, p, t, 1.0, (0.5, 0.5));
         } else {
             self.last_pic = Picture::default();
@@ -405,8 +420,8 @@ impl Camera {
     /// The tiles on screen and the row past it, asked for if not drawn.
     fn want_tiles(&mut self) {
         let (first, n) = self.tiles.window();
-        let size = tile_size(&CARDPUTER);
-        let end = (first + n + GRID_COLS).min(self.shots.len());
+        let size = (self.m.thumb_w, self.m.thumb_h);
+        let end = (first + n + self.tiles.cols()).min(self.shots.len());
         for i in first..end {
             let p = self.shots[i].path.clone();
             self.ask(
@@ -426,7 +441,7 @@ impl Camera {
             return;
         };
         let p = s.path.clone();
-        let m = &CARDPUTER;
+        let m = &{ self.m };
         self.ask(
             For::Full,
             p,
@@ -565,12 +580,12 @@ impl Camera {
                 }
             }
             Event::Frame { slot, seq, .. } => {
-                if let Some(h) = &self.helper {
-                    if self.frame.read_into(h.ring(), slot, seq) {
-                        self.flash = false;
-                        if self.phase == Phase::Starting {
-                            self.phase = Phase::Live;
-                        }
+                if let Some(h) = &self.helper
+                    && self.frame.read_into(h.ring(), slot, seq)
+                {
+                    self.flash = false;
+                    if self.phase == Phase::Starting {
+                        self.phase = Phase::Live;
                     }
                 }
             }
@@ -688,8 +703,8 @@ impl Camera {
                         && a.cmd
                             == (Cmd::Thumb {
                                 path: path.into(),
-                                w: CARDPUTER.width as u16,
-                                h: CARDPUTER.height as u16,
+                                w: self.m.width as u16,
+                                h: self.m.height as u16,
                                 zoom: self.full.zoom(),
                                 cx: self.full.centre().0,
                                 cy: self.full.centre().1,
@@ -731,7 +746,7 @@ impl Camera {
         // behind the gallery.
         self.cancel_count(cx);
         self.cancel_wait(cx);
-        self.tiles = gh0st_app::Tiles::new(GRID_COLS, GRID_ROWS);
+        self.tiles = gh0st_app::Tiles::fitting(&self.m);
         self.tiles.set_len(self.shots.len());
         self.view = View::Gallery;
         // The sensor rests while you look back.
@@ -749,7 +764,7 @@ impl Camera {
         }
         match self.play.as_ref().map(|p| p.state) {
             None => {
-                let m = &CARDPUTER;
+                let m = &{ self.m };
                 self.send(Cmd::Play {
                     path: s.path.to_string_lossy().into_owned(),
                     w: m.width as u16,
@@ -758,6 +773,7 @@ impl Camera {
                 self.play = Some(Playback {
                     pos_ms: 0,
                     dur_ms: 0,
+                    drag_ms: None,
                     state: Playing::Playing,
                 });
             }
@@ -786,6 +802,22 @@ impl Camera {
             p.pos_ms.saturating_sub(SEEK_MS)
         };
         p.pos_ms = if p.dur_ms > 0 { to.min(p.dur_ms) } else { to };
+        let at = p.pos_ms;
+        self.send(Cmd::PlaySeek(at));
+    }
+
+    /// Sets the light to stop `i` of EVS.
+    fn set_ev(&mut self, i: usize) {
+        self.ev = i;
+        self.send(Cmd::Set("ev".into(), EVS[self.ev].0.to_string()));
+    }
+
+    /// Goes to `at`, where a drag on the bar was let go.
+    fn seek_to(&mut self, at: u64) {
+        let Some(p) = &mut self.play else {
+            return;
+        };
+        p.pos_ms = at.min(p.dur_ms);
         let at = p.pos_ms;
         self.send(Cmd::PlaySeek(at));
     }
@@ -914,9 +946,16 @@ impl Default for Camera {
     }
 }
 
-/// The viewfinder's picture height: the whole screen, under the buttons.
-fn finder_h(m: &Metrics) -> i32 {
-    m.height
+/// The viewfinder's 4:3 picture: as tall as the screen, and no wider than
+/// leaves each rail its `rail_w`, so a 4:3 screen keeps its rails.
+fn finder_size(m: &Metrics) -> (i32, i32) {
+    let (w, h) = (m.height * 4 / 3, m.height);
+    let room = m.width - 2 * m.rail_w;
+    if w <= room {
+        (w, h)
+    } else {
+        (room, (room * 3 + 3) / 4)
+    }
 }
 
 /// Where marks on the picture and in the rails must stop: the buttons lie
@@ -927,38 +966,39 @@ fn foot(m: &Metrics) -> i32 {
 
 /// A rail beside the 4:3 picture.
 fn rail_w(m: &Metrics) -> i32 {
-    (m.width - finder_h(m) * 4 / 3) / 2
+    (m.width - finder_size(m).0) / 2
 }
 
-/// The preview the helper draws: the picture's own size.
+/// The preview the helper draws: the picture's own size. Video is 16:9,
+/// as tall as the screen and no wider.
 pub fn preview_size(m: &Metrics, video: bool) -> (i32, i32) {
-    let h = finder_h(m);
-    let w = if video { h * 16 / 9 } else { h * 4 / 3 };
-    (w & !1, h)
+    if !video {
+        let (w, h) = finder_size(m);
+        return (w & !1, h);
+    }
+    let w = (m.height * 16 / 9).min(m.width) & !1;
+    (w, (w * 9 + 15) / 16)
 }
 
 /// The rail's last-shot picture: 4:3 inside the rail's margins.
 fn thumb_size(m: &Metrics) -> (u16, u16) {
-    let w = rail_w(m) - 2 * m.margin - 2;
+    let w = rail_w(m) - 2 * m.rail_shot_in;
     (w as u16, (w * 3 / 4) as u16)
-}
-
-/// A gallery tile: 4:3, three rows between the bars.
-fn tile_size(m: &Metrics) -> (i32, i32) {
-    let h = (m.height - m.bar_h - m.hint_h - 3 - 2 * m.tile_gap) / GRID_ROWS as i32 - 1;
-    (h * 4 / 3, h)
 }
 
 /// Where the preview goes: 4:3 between the rails, or 16:9 across, above
 /// the action bar.
 fn preview_rect(t: &Theme, video: bool) -> Rect {
     let (w, h) = preview_size(&t.m, video);
-    Rect::new((t.m.width - w) / 2, 0, w, h)
+    Rect::new((t.m.width - w) / 2, (t.m.height - h) / 2, w, h)
 }
 
 impl Camera {
-    fn draw_finder(&self, c: &mut Canvas, t: &Theme) {
+    fn draw_finder(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let t = &t;
         let p = preview_rect(t, self.video);
+        let c = ui.canvas();
         c.fill(p, PANEL_OFF);
         self.frame.draw(c, p);
         if self.frame.w == 0 && self.phase == Phase::Starting {
@@ -967,17 +1007,17 @@ impl Camera {
         if self.grid {
             let ink = ON_PICTURE;
             for i in 1..3 {
-                c.fill_alpha(Rect::new(p.x + p.w * i / 3, p.y, 1, p.h), ink, 90);
-                c.fill_alpha(Rect::new(p.x, p.y + p.h * i / 3, p.w, 1), ink, 90);
+                c.fill_alpha(Rect::new(p.x + p.w * i / 3, p.y, 1, p.h), ink, FINDER_GRID);
+                c.fill_alpha(Rect::new(p.x, p.y + p.h * i / 3, p.w, 1), ink, FINDER_GRID);
             }
         }
         if self.flash {
-            c.fill_alpha(p, ON_PICTURE, 200);
+            c.fill_alpha(p, ON_PICTURE, SHUTTER_FLASH);
         }
         if let Some((n, _)) = self.count {
             let s = n.to_string();
             let f = t.f.big;
-            let side = f.measure("10") + 24;
+            let side = f.measure("10") + 2 * t.m.count_pad;
             let r = Rect::new(p.x + (p.w - side) / 2, p.y + (p.h - side) / 2, side, side);
             plate(c, r);
             widgets::text_centre(c, f, r, &s, ON_PICTURE);
@@ -985,29 +1025,32 @@ impl Camera {
         if self.video {
             self.draw_video_marks(c, t, p);
         } else {
-            self.draw_rails(c, t);
+            self.draw_rails(ui);
         }
         if self.light {
-            self.draw_light(c, t, p);
+            self.draw_light(ui, p);
         }
     }
 
-    /// One control in the left rail: its icon, its value, and the keys
-    /// that move it. Returns the next free row.
+    /// One control in a rail from `x0`: its icon, its value, and the keys
+    /// that move it. A pointer press on its icon or value runs `target`,
+    /// and on a key presses it. Returns the next free row.
     #[allow(clippy::too_many_arguments)]
     fn rail_control(
-        c: &mut Canvas,
-        t: &Theme,
+        ui: &mut Ui,
         x0: i32,
         y: i32,
         icon_name: &str,
         value: &str,
         set: bool,
         keys: &str,
+        target: Target,
     ) -> i32 {
+        let t = *ui.theme();
         let rw = rail_w(&t.m);
         let line = t.m.line_h;
         let s = IconSize::Small as i32;
+        let c = ui.canvas();
         icon::draw(
             c,
             icon_name,
@@ -1017,71 +1060,62 @@ impl Camera {
             t.c.muted,
         );
         let ink = if set { t.c.accent } else { t.c.fg };
-        widgets::text_centre(
-            c,
-            t.f.small_bold,
-            Rect::new(x0, y + s + 1, rw, line),
-            value,
-            ink,
-        );
-        let pw = widgets::pills_w(t, keys);
-        let py = y + s + 1 + line + 2;
-        widgets::pills(c, t, x0 + (rw - pw) / 2, py, keys, widgets::Pill::Normal);
+        let vy = y + s + t.m.rail_icon_gap;
+        let words = Rect::new(x0, vy, rw, line);
+        widgets::text_centre(c, t.f.small_bold, words, value, ink);
+        ui.hit(Rect::new(x0, y, rw, vy + line - y), target);
+        let pw = widgets::pills_w(&t, keys);
+        let py = vy + line + t.m.rail_pills_gap;
+        ui.pills(x0 + (rw - pw) / 2, py, keys);
         py + t.m.pill_h
     }
 
-    /// An icon and a few words, centred in a rail.
-    fn rail_mark(
-        c: &mut Canvas,
-        t: &Theme,
-        x0: i32,
-        y: i32,
-        icon_name: &str,
-        word: &str,
-        ink: Color,
-    ) {
+    /// An icon and a few words in an ink, centred in a rail; a pointer
+    /// press on it runs `target`.
+    fn rail_mark(ui: &mut Ui, x0: i32, y: i32, mark: (&str, &str, Color), target: Target) {
+        let (icon_name, word, ink) = mark;
+        let t = *ui.theme();
         let rw = rail_w(&t.m);
         let s = IconSize::Small as i32;
-        let w = s + 3 + t.f.small.measure(word);
+        let gap = t.m.rail_mark_gap;
+        let w = s + gap + t.f.small.measure(word);
         let x = x0 + (rw - w) / 2;
-        icon::draw(
-            c,
-            icon_name,
-            IconSize::Small,
-            x,
-            y + (t.m.line_h - s) / 2,
-            ink,
-        );
-        widgets::text_in(
-            c,
-            t.f.small,
-            Rect::new(x + s + 3, y, w - s - 3, t.m.line_h),
-            word,
-            ink,
-        );
+        let line = t.m.line_h;
+        let c = ui.canvas();
+        icon::draw(c, icon_name, IconSize::Small, x, y + (line - s) / 2, ink);
+        let words = Rect::new(x + s + gap, y, w - s - gap, line);
+        widgets::text_in(c, t.f.small, words, word, ink);
+        ui.hit(Rect::new(x0, y, rw, line), target);
     }
 
-    fn draw_rails(&self, c: &mut Canvas, t: &Theme) {
+    fn draw_rails(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let t = &t;
         let rw = rail_w(&t.m);
-        let h = finder_h(&t.m);
+        let h = t.m.height;
         let x0 = t.m.width - rw;
+        let c = ui.canvas();
         c.fill(Rect::new(0, 0, rw, h), t.c.bg);
         c.fill(Rect::new(x0, 0, rw, h), t.c.bg);
         let line = t.m.line_h;
         let s = IconSize::Small as i32;
+        let top = t.m.margin_v + t.m.rail_top;
         // Left: zoom, the look, and the last shot over its button on 4.
-        let y = t.m.margin_v + 2;
+        let zoom = ZOOMS[self.zoom].1;
         let y = Self::rail_control(
-            c,
-            t,
+            ui,
             0,
-            y,
+            top,
             "zoom-in",
-            ZOOMS[self.zoom].1,
+            zoom,
             self.zoom != 0,
             "z c",
-        ) + 6;
-        Self::rail_control(c, t, 0, y, "film", LOOKS[self.look].1, self.look != 0, "l");
+            Target::Command(ZOOM),
+        );
+        let look = LOOKS[self.look].1;
+        let y = y + t.m.rail_gap;
+        let set = self.look != 0;
+        Self::rail_control(ui, 0, y, "film", look, set, "l", Target::Command(LOOK));
         let (tw, th) = thumb_size(&t.m);
         let box_ = Rect::new(
             (rw - tw as i32) / 2,
@@ -1089,6 +1123,7 @@ impl Camera {
             tw as i32,
             th as i32,
         );
+        let c = ui.canvas();
         if self.last_pic.w > 0 {
             self.last_pic.draw(c, box_);
         } else {
@@ -1098,101 +1133,75 @@ impl Camera {
             plate(c, box_);
             widgets::text_centre(c, t.f.small_bold, box_, "\u{2026}", ON_PICTURE);
         }
+        ui.hit(box_, Target::Command(GALLERY));
         // Right: the mode and the photos left, the light over its button
         // on 7, then the timer and grid when on.
-        let mut y = t.m.margin_v + 2;
-        icon::draw(
-            c,
-            "camera",
-            IconSize::Small,
-            x0 + (rw - s) / 2,
-            y,
-            t.c.accent,
-        );
-        y += s + 1;
+        let mut y = top;
+        let c = ui.canvas();
+        let x = x0 + (rw - s) / 2;
+        icon::draw(c, "camera", IconSize::Small, x, y, t.c.accent);
+        y += s + t.m.rail_icon_gap;
         if let Some(f) = self.free {
             let ink = if f < files::MIN_FREE_MB + 4 * files::PHOTO_MB {
                 t.c.warning
             } else {
                 t.c.muted
             };
-            widgets::text_centre(
-                c,
-                t.f.small,
-                Rect::new(x0, y, rw, line),
-                &files::left(f, Kind::Photo),
-                ink,
-            );
+            let words = Rect::new(x0, y, rw, line);
+            widgets::text_centre(c, t.f.small, words, &files::left(f, Kind::Photo), ink);
         }
-        y += line + 6;
-        let mut y = Self::rail_control(
-            c,
-            t,
-            x0,
-            y,
-            "sun",
-            EVS[self.ev].1,
-            self.ev != EV_ZERO,
-            "x f",
-        ) + 4;
+        y += line + t.m.rail_gap;
+        let ev = EVS[self.ev].1;
+        let set = self.ev != EV_ZERO;
+        let light = Target::Command(LIGHT);
+        let y = Self::rail_control(ui, x0, y, "sun", ev, set, "x f", light);
+        let mut y = y + t.m.rail_marks_gap;
         if TIMERS[self.timer] > 0 {
-            Self::rail_mark(
-                c,
-                t,
-                x0,
-                y,
-                "timer",
-                &format!("{}s", TIMERS[self.timer]),
-                t.c.accent,
-            );
+            let word = format!("{}s", TIMERS[self.timer]);
+            let mark = ("timer", word.as_str(), t.c.accent);
+            Self::rail_mark(ui, x0, y, mark, Target::Command(TIMER));
             y += line;
         }
         if self.grid {
-            Self::rail_mark(c, t, x0, y, "layout-grid", "", t.c.muted);
+            let mark = ("layout-grid", "", t.c.muted);
+            Self::rail_mark(ui, x0, y, mark, Target::Command(GRID));
         }
     }
 
     /// The light control over the foot of the picture: − and + are on the
     /// chips below it, Esc closes it.
-    fn draw_light(&self, c: &mut Canvas, t: &Theme, p: Rect) {
+    fn draw_light(&self, ui: &mut Ui, p: Rect) {
+        let t = *ui.theme();
         let m = t.m.margin;
+        let (pad, gap) = (t.m.plate_pad, t.m.slider_gap);
         let s = IconSize::Small as i32;
-        let h = t.m.pill_h + 8;
+        let h = t.m.slider_h;
         let r = Rect::new(p.x + m, foot(&t.m) - m - h, p.w - 2 * m, h);
-        c.fill_alpha(r, PICTURE_PLATE, 190);
+        let c = ui.canvas();
+        c.fill_alpha(r, PICTURE_PLATE, CONTROL_PLATE);
         let cy = r.y + h / 2;
-        icon::draw(c, "sun", IconSize::Small, r.x + 5, cy - s / 2, ON_PICTURE);
+        icon::draw(c, "sun", IconSize::Small, r.x + pad, cy - s / 2, ON_PICTURE);
         let value = EVS[self.ev].1;
-        let vw = t.f.small_bold.measure("\u{2212}1.7") + 8;
-        let ew = widgets::pills_w(t, "Esc");
-        widgets::pills(
-            c,
-            t,
-            r.right() - 5 - ew,
-            cy - t.m.pill_h / 2,
-            "Esc",
-            widgets::Pill::Normal,
-        );
-        let vx = r.right() - 5 - ew - 6 - vw;
-        widgets::text_centre(
-            c,
-            t.f.small_bold,
-            Rect::new(vx, r.y, vw, h),
-            value,
-            ON_PICTURE,
-        );
-        // The track: −2 to +2, a tick at 0, the knob at the value.
-        let x1 = r.x + 5 + s + 8;
-        let x2 = vx - 8;
-        c.fill_alpha(Rect::new(x1, cy, x2 - x1, 2), ON_PICTURE, 110);
-        let mid = (x1 + x2) / 2;
-        c.fill(Rect::new(mid, cy - 3, 1, 8), ON_PICTURE);
-        let kx = x1 + (x2 - x1) * self.ev as i32 / (EVS.len() as i32 - 1);
-        c.circle(kx as f32, cy as f32 + 1.0, 5.0, t.c.accent);
+        let vw = t.f.small_bold.measure("\u{2212}1.7") + gap;
+        let ew = widgets::pills_w(&t, "Esc");
+        let esc_x = r.right() - pad - ew;
+        ui.pills(esc_x, cy - t.m.pill_h / 2, "Esc");
+        let vx = esc_x - t.m.block_gap - vw;
+        let words = Rect::new(vx, r.y, vw, h);
+        widgets::text_centre(ui.canvas(), t.f.small_bold, words, value, ON_PICTURE);
+        // −2 to +2, a tick at 0.
+        let x1 = r.x + pad + s + gap;
+        let track = Rect::new(x1, r.y, vx - gap - x1, h);
+        ui.slider(track, &self.ev_slider(), ON_PICTURE, EV_SLIDER);
+    }
+
+    /// The light as a slider: −2 to +2, its tick at 0.
+    fn ev_slider(&self) -> Slider {
+        Slider::new(EVS.len(), self.ev).tick(EV_ZERO)
     }
 
     fn draw_video_marks(&self, c: &mut Canvas, t: &Theme, p: Rect) {
-        let h = finder_h(&t.m);
+        let h = t.m.height;
         c.fill(Rect::new(0, 0, p.x, h), t.c.bg);
         c.fill(Rect::new(p.right(), 0, t.m.width - p.right(), h), t.c.bg);
         let m = t.m.margin;
@@ -1202,38 +1211,31 @@ impl Camera {
             VideoSize::Wide720 => "720p",
         };
         let r = plate_text(c, t, p.x + m, y, size, ON_PICTURE);
+        let pad = t.m.plate_pad;
         if !self.mic {
             let s = IconSize::Small as i32;
-            let mr = Rect::new(r.right() + 4, r.y, s + 10, r.h);
+            let mr = Rect::new(r.right() + t.m.gap, r.y, s + 2 * pad, r.h);
             plate(c, mr);
-            icon::draw(
-                c,
-                "volume-x",
-                IconSize::Small,
-                mr.x + 5,
-                mr.y + (mr.h - s) / 2,
-                ON_PICTURE,
-            );
+            let iy = mr.y + (mr.h - s) / 2;
+            icon::draw(c, "volume-x", IconSize::Small, mr.x + pad, iy, ON_PICTURE);
         }
         if let Some(rec) = &self.rec {
+            // A dot, then the time: as a plate of words, the dot first.
             let s = clock(rec.ms);
             let f = t.f.small_bold;
-            let w = 12 + f.measure(&s) + 10;
-            let r = Rect::new(p.x + (p.w - w) / 2, y, w, t.m.pill_h + 4);
+            let d = 2 * t.m.rec_dot_r;
+            let w = 2 * pad + d + t.m.plate_gap + f.measure(&s);
+            let r = Rect::new(p.x + (p.w - w) / 2, y, w, t.m.plate_h);
             plate(c, r);
             let cy = r.y as f32 + r.h as f32 / 2.0;
-            c.circle(r.x as f32 + 8.0, cy, 4.0, t.c.critical);
-            widgets::text_in(
-                c,
-                f,
-                Rect::new(r.x + 15, r.y, r.w - 18, r.h),
-                &s,
-                ON_PICTURE,
-            );
+            let dot = (r.x + pad + t.m.rec_dot_r) as f32;
+            c.circle(dot, cy, t.m.rec_dot_r as f32, t.c.critical);
+            let tx = r.x + pad + d + t.m.plate_gap;
+            let words = Rect::new(tx, r.y, r.right() - pad - tx, r.h);
+            widgets::text_in(c, f, words, &s, ON_PICTURE);
         } else if let Some(f) = self.free {
             let s = files::left(f, Kind::Video);
-            let w = t.f.small_bold.measure(&s) + 10;
-            plate_text(c, t, p.right() - m - w, y, &s, ON_PICTURE);
+            plate_text_right(c, t, p.right() - m, y, &s, ON_PICTURE);
         }
         if self.light {
             return;
@@ -1246,67 +1248,44 @@ impl Camera {
             words.push(format!("{} EV", EVS[self.ev].1));
         }
         if !words.is_empty() {
-            let foot = foot(&t.m) - t.m.margin_v - t.m.pill_h - 4;
+            let foot = foot(&t.m) - t.m.margin_v - t.m.plate_h;
             plate_text(c, t, p.x + m, foot, &words.join("  "), ON_PICTURE);
         }
     }
 
     fn draw_gallery(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        let area = ui.area();
-        let c = ui.canvas();
-        let (tw, th) = tile_size(&t.m);
-        let gap = t.m.tile_gap;
-        let inner = Rect::new(area.x, area.y + 3, area.w, area.h - 3);
-        let mut last = Rect::new(0, 0, 0, 0);
-        for (i, r) in self.tiles.layout(inner, (tw, th), gap) {
-            let Some(s) = self.shots.get(i) else {
-                continue;
+        ui.pictures(&self.tiles, |i| {
+            let s = &self.shots[i];
+            let thumb = match self.tiles_pic.get(&s.path) {
+                Some(p) if p.w > 0 => Thumb::picture(p),
+                Some(_) => Thumb::failed(),
+                None => Thumb::waiting(),
             };
-            c.fill(r, t.c.surface);
-            match self.tiles_pic.get(&s.path) {
-                Some(p) if p.w > 0 => p.draw(c, r),
-                Some(_) => {
-                    let sz = IconSize::Small as i32;
-                    icon::draw(
-                        c,
-                        "triangle-alert",
-                        IconSize::Small,
-                        r.x + (r.w - sz) / 2,
-                        r.y + (r.h - sz) / 2,
-                        t.c.muted,
-                    );
-                }
-                None => {}
-            }
             if s.kind == Kind::Video {
-                let sz = IconSize::Small as i32;
-                let b = Rect::new(r.x + 2, r.bottom() - sz - 4, sz + 4, sz + 2);
-                plate(c, b);
-                icon::draw(c, "video", IconSize::Small, b.x + 2, b.y + 1, ON_PICTURE);
+                thumb.badge("video")
+            } else {
+                thumb
             }
-            if i == self.tiles.at() {
-                widgets::tile_focus(c, &t, r);
-            }
-            last = last.union(&r);
-        }
-        let (first, n) = self.tiles.window();
-        widgets::scrollbar(c, &t, last, first, n, self.tiles.len());
+        });
     }
 
-    fn draw_full(&self, c: &mut Canvas, t: &Theme) {
-        let screen = Rect::new(0, 0, t.m.width, t.m.height);
-        c.fill(screen, PANEL_OFF);
-        self.full_pic.draw(c, screen);
+    fn draw_full(&self, ui: &mut Ui) {
         let Some(s) = self.shots.get(self.tiles.at()) else {
+            ui.viewer(&Viewer::new(&self.full_pic));
             return;
         };
-        if self.full_pic.is_empty() {
-            widgets::text_centre(c, t.f.small, screen, "\u{2026}", ON_PICTURE);
+        let mut lines = Vec::new();
+        if self.info {
+            lines = vec![media::date(s.when), files::size(s.bytes)];
+            if let Some((w, h)) = self.full.size() {
+                lines.push(format!("{w}\u{d7}{h}"));
+            }
         }
-        let m = t.m.margin;
-        let y = t.m.margin_v;
-        let r = plate_text(c, t, m, y, &self.context, ON_PICTURE);
+        let mut v = Viewer::new(&self.full_pic)
+            .place(&self.context)
+            .details(&lines)
+            .zoom(&self.full)
+            .halves(Target::Command(PREV), Target::Command(NEXT));
         if s.kind == Kind::Video {
             let mark = match self.play.as_ref().map(|p| p.state) {
                 Some(Playing::Playing) => None,
@@ -1315,48 +1294,18 @@ impl Camera {
                 None => Some("play"),
             };
             if let Some(name) = mark {
-                let sz = IconSize::Large as i32;
-                let cr = Rect::new(
-                    (t.m.width - sz) / 2 - 6,
-                    (t.m.height - sz) / 2 - 6,
-                    sz + 12,
-                    sz + 12,
-                );
-                plate(c, cr);
-                icon::draw(c, name, IconSize::Large, cr.x + 6, cr.y + 6, ON_PICTURE);
+                v = v.mark(name, Target::Command(PLAY));
             }
             if let Some(p) = &self.play {
-                SeekBar {
-                    pos_ms: p.pos_ms,
+                let bar = SeekBar {
+                    pos_ms: p.drag_ms.unwrap_or(p.pos_ms),
                     dur_ms: p.dur_ms,
                     repeat: None,
-                }
-                .draw_over(c, t);
+                };
+                v = v.seek(bar, SEEK);
             }
         }
-        self.full.draw_marks(c, t, y);
-        if self.info {
-            let l = gh0st_app::rt::local_at(s.when);
-            let mut lines = vec![
-                format!(
-                    "{} {} {}, {:02}:{:02}",
-                    l.day,
-                    gh0st_app::rt::month_short(l.month),
-                    l.year,
-                    l.hour,
-                    l.minute
-                ),
-                files::size(s.bytes),
-            ];
-            if let Some((w, h)) = self.full.size() {
-                lines.push(format!("{w}\u{d7}{h}"));
-            }
-            let mut y = r.bottom() + 4;
-            for line in lines {
-                let pr = plate_text(c, t, m, y, &line, ON_PICTURE);
-                y = pr.bottom() + 2;
-            }
-        }
+        ui.viewer(&v);
     }
 }
 
@@ -1384,6 +1333,18 @@ impl Page for Camera {
     // video mode a key's blip would end up in the film.
     fn quiet(&self) -> bool {
         self.view == View::Finder
+    }
+
+    /// Where the screen has room, under the gallery: the selected shot's
+    /// date and size.
+    fn detail(&self) -> Vec<(&str, String)> {
+        match (self.view, self.shots.get(self.tiles.at())) {
+            (View::Gallery, Some(s)) => vec![
+                ("Date", media::date(s.when)),
+                ("Size", files::size(s.bytes)),
+            ],
+            _ => Vec::new(),
+        }
     }
 
     fn bars(&self) -> Bars {
@@ -1465,6 +1426,8 @@ impl Page for Camera {
     }
 
     fn start(&mut self, cx: &mut Cx) {
+        self.m = cx.theme().m;
+        self.full = PictureView::new(self.m.width, self.m.height);
         // Framing a shot takes as long as it takes: the screen stays on
         // while the camera is in front. Home, a lock or the power key end it.
         cx.keep_awake(true);
@@ -1558,6 +1521,10 @@ impl Page for Camera {
         }
     }
 
+    fn can_back(&self) -> bool {
+        self.view != View::Finder
+    }
+
     fn back(&mut self, cx: &mut Cx) -> bool {
         match self.view {
             View::Full => {
@@ -1589,29 +1556,54 @@ impl Page for Camera {
         }
     }
 
+    /// The light's slider follows a drag, and the helper hears each new
+    /// stop. The seek bar follows one too, and the helper seeks once, on
+    /// the release: one seek a drag, not one a mouse report.
+    fn pointer(&mut self, e: &Pointer, _: &mut Cx) -> bool {
+        let held = matches!(e.kind, PointerKind::Press | PointerKind::Move);
+        // A drag whose release went elsewhere, under the menu, ends here.
+        if let Some(p) = self.play.as_mut().filter(|_| e.kind == PointerKind::Press) {
+            p.drag_ms = None;
+        }
+        match (e.kind, e.target) {
+            (_, Some(Target::Raw(EV_SLIDER))) if held => {
+                let mut ev = self.ev_slider();
+                let moved = ev.point(e);
+                if moved {
+                    self.set_ev(ev.at());
+                }
+                e.kind == PointerKind::Press || moved
+            }
+            (_, Some(Target::Raw(SEEK))) if held => {
+                let Some(p) = self.play.as_mut().filter(|p| p.dur_ms > 0) else {
+                    return false;
+                };
+                p.drag_ms = Some((p.dur_ms as f32 * e.fraction()) as u64);
+                true
+            }
+            // The release lands wherever the pointer is: it ends the drag
+            // on or off the bar.
+            (PointerKind::Release, _) => match self.play.as_mut().and_then(|p| p.drag_ms.take()) {
+                Some(at) => {
+                    self.seek_to(at);
+                    true
+                }
+                None => false,
+            },
+            // The mouse went mid-drag: the bar goes back, with no seek.
+            (PointerKind::Cancel, _) => self
+                .play
+                .as_mut()
+                .is_some_and(|p| p.drag_ms.take().is_some()),
+            _ => false,
+        }
+    }
+
     fn commands(&self, c: &mut Commands) {
         let rec = self.rec.is_some();
         let live = self.phase == Phase::Live;
         if self.view == View::Gallery {
-            c.add(
-                Command::action(PREV, "Left")
-                    .keys("z")
-                    .keys_only()
-                    .repeats(),
-            );
-            c.add(
-                Command::action(NEXT, "Right")
-                    .keys("c")
-                    .keys_only()
-                    .repeats(),
-            );
-            c.add(Command::action(UP, "Up").keys("f").keys_only().repeats());
-            c.add(
-                Command::action(DOWN, "Down")
-                    .keys("x")
-                    .keys_only()
-                    .repeats(),
-            );
+            c.arrows([PREV, NEXT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
             c.add(Command::action(FULL, "Open").keys("Enter").keys_only());
             return;
         }
@@ -1636,24 +1628,21 @@ impl Page for Camera {
             return;
         }
         if self.view == View::Full {
-            let zoomed = self.full.zoomed();
-            let (l, r) = if zoomed {
-                ("Look left", "Look right")
+            if self.full.zoomed() {
+                c.arrows(
+                    [PREV, NEXT, UP, DOWN],
+                    ["Look left", "Look right", "Look up", "Look down"],
+                );
             } else {
-                ("Newer", "Older")
-            };
-            c.add(Command::action(PREV, l).keys("z").keys_only().repeats());
-            c.add(Command::action(NEXT, r).keys("c").keys_only().repeats());
-            if zoomed {
                 c.add(
-                    Command::action(UP, "Look up")
-                        .keys("f")
+                    Command::action(PREV, "Newer")
+                        .keys("z")
                         .keys_only()
                         .repeats(),
                 );
                 c.add(
-                    Command::action(DOWN, "Look down")
-                        .keys("x")
+                    Command::action(NEXT, "Older")
+                        .keys("c")
                         .keys_only()
                         .repeats(),
                 );
@@ -1761,14 +1750,11 @@ impl Page for Camera {
                     MORE => true,
                     _ => fwd,
                 };
-                self.ev = if up {
-                    (self.ev + 1).min(EVS.len() - 1)
-                } else {
-                    self.ev.saturating_sub(1)
-                };
+                let mut ev = self.ev_slider();
+                ev.step(up);
                 // The arrows show the control too, so you see what moved.
                 self.light = true;
-                self.send(Cmd::Set("ev".into(), EVS[self.ev].0.to_string()));
+                self.set_ev(ev.at());
             }
             LIGHT => self.light = true,
             GALLERY => self.open_review(cx),
@@ -1886,17 +1872,16 @@ impl Page for Camera {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let t = *ui.theme();
-        if let Phase::Failed(why) = self.phase {
-            if self.view == View::Finder {
-                ui.message("camera", why);
-                return;
-            }
+        if let Phase::Failed(why) = self.phase
+            && self.view == View::Finder
+        {
+            ui.message("camera", why);
+            return;
         }
         match self.view {
-            View::Finder => self.draw_finder(ui.canvas(), &t),
+            View::Finder => self.draw_finder(ui),
             View::Gallery => self.draw_gallery(ui),
-            View::Full => self.draw_full(ui.canvas(), &t),
+            View::Full => self.draw_full(ui),
         }
     }
 }
@@ -1904,6 +1889,18 @@ impl Page for Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_4_3_screen_keeps_its_rails_and_video_stays_on_screen() {
+        use gh0st_ui::theme::CARDPUTER;
+        assert_eq!(preview_size(&CARDPUTER, false), (226, 170));
+        assert_eq!(preview_size(&CARDPUTER, true), (302, 170));
+        let m = Metrics::for_display(320, 240);
+        assert_eq!(rail_w(&m), CARDPUTER.rail_w);
+        assert_eq!(preview_size(&m, false), (226, 170));
+        assert_eq!(preview_size(&m, true), (320, 180));
+        assert_eq!(rail_w(&Metrics::for_display(480, 270)), 60);
+    }
 
     #[test]
     fn the_menu_offers_only_what_the_helper_does() {

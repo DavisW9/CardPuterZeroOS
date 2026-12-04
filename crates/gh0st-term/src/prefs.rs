@@ -86,6 +86,7 @@ impl Page for Prefs {
         let (i, d) = match action {
             Action::Change(i, d) => (i, d),
             Action::Open(i) => (i, 1),
+            _ => return,
         };
         let s = cx.settings();
         let cur = Settings::from(s);

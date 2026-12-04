@@ -6,12 +6,15 @@
 use gh0st_app::secret::Keyring;
 use gh0st_app::testing::Driver;
 use gh0st_files::app::{Files, Options, Picker};
+use gh0st_files::drives::{DriveRow, Drives};
 use gh0st_files::engine::Ask;
 use gh0st_files::fake::{CopyScript, Fake, arc_dir, arc_file, at};
 use gh0st_files::model::Entry;
 use gh0st_files::pick::{Filter, Mode, Pattern, Spec};
 use gh0st_files::servers::{self, Proto, Server};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const T: i64 = 1_795_000_000;
 
@@ -138,6 +141,9 @@ struct Scene {
     copy: CopyScript,
     keys: &'static str,
     pick: Option<Picker>,
+    /// A USB drive in Places, and the stand-in for the helper's Eject;
+    /// true waits for it to answer before the last frame.
+    drive: Option<(&'static str, bool)>,
 }
 
 fn scene(name: &'static str, keys: &'static str) -> Scene {
@@ -146,6 +152,15 @@ fn scene(name: &'static str, keys: &'static str) -> Scene {
         copy: CopyScript::default(),
         keys,
         pick: None,
+        drive: None,
+    }
+}
+
+/// A scene with a drive called KINGSTON in Places.
+fn with_drive(name: &'static str, keys: &'static str, eject: &'static str, settle: bool) -> Scene {
+    Scene {
+        drive: Some((eject, settle)),
+        ..scene(name, keys)
     }
 }
 
@@ -296,18 +311,21 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
             copy: copying.clone(),
             keys: "x\nx\nenter\nx\nx\nx\nspace\nspace\n5\nesc\nesc\nx\nx\nx\nx\nenter\n6",
             pick: None,
+            drive: None,
         },
         Scene {
             name: "09-transfers",
             copy: copying,
             keys: "x\nx\nenter\nx\nx\nx\nspace\nspace\n5\nesc\nesc\nx\nx\nx\nx\nenter\n6\nt",
             pick: None,
+            drive: None,
         },
         Scene {
             name: "09-conflict",
             copy: conflict,
             keys: "x\nx\nenter\nx\nx\nx\nspace\nspace\n5\nesc\nesc\nx\nx\nx\nx\nenter\n6",
             pick: None,
+            drive: None,
         },
         scene("09-cut", "x\nx\nenter\nx\nx\n7"),
         scene("10-delete-trash", "x\nx\nenter\nx\nx\nx\ndelete"),
@@ -336,7 +354,7 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         scene("21-empty", "x\nx\nx\nx\nenter"),
         scene("22-error", "tab\nx\nx\nx\nx\nx\nenter"),
         scene("23-plain-ftp", "tab\nx\nx\nx\nx\nx\nx\nenter"),
-        scene("24-forget", "tab\nx\nx\nx\nx\n7"),
+        scene("24-forget", "tab\nx\nx\nx\nx\nx\nx\n7"),
         scene("25-menu", "8"),
         scene("26-mark-all", "x\nx\nenter\na"),
         scene("27-rename", "x\nx\nenter\nx\nx\nr"),
@@ -358,6 +376,16 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         picking("43-pick-places", "esc", text_spec(Mode::Open)),
         // Root mode: the top bar says so, in critical.
         scene("44-root", "ctrl+enter"),
+        // A USB drive: its row in Places, inside it, ejecting, in use.
+        with_drive("45-drive", "tab\nx\nx", "true", false),
+        with_drive("46-drive-open", "tab\nx\nx\nenter", "true", false),
+        with_drive("47-ejecting", "tab\nx\nx\n6", "exec sleep 5", false),
+        with_drive(
+            "48-drive-in-use",
+            "tab\nx\nx\n6",
+            "echo busy gh0st-media >&2; exit 14",
+            true,
+        ),
     ];
     apps(&base.join("apps"));
     for s in scenes {
@@ -375,12 +403,39 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
             .map(|(v, _)| v)
             .unwrap_or_default();
         let at = h.to_string_lossy().into_owned();
+        let drives = match s.drive {
+            Some((eject, _)) => {
+                let point = dir.join("media/KINGSTON");
+                for f in ["DCIM", "Music"] {
+                    std::fs::create_dir_all(point.join(f)).unwrap();
+                }
+                std::fs::write(point.join("notes.txt"), "from the stick\n").unwrap();
+                let rows = vec![DriveRow {
+                    name: "KINGSTON".into(),
+                    point,
+                    disk: "sda".into(),
+                    read_only: false,
+                    free: Some(14_200_000_000),
+                }];
+                let mut fds = [0; 2];
+                // SAFETY: pipe(2) fills a two-int array; the ends live as
+                // long as the scene.
+                unsafe { libc::pipe(fds.as_mut_ptr()) };
+                Drives::fake(
+                    Rc::new(RefCell::new(rows)),
+                    fds[0],
+                    vec!["sh".into(), "-c".into(), eject.into(), "sh".into()],
+                )
+            }
+            None => Drives::none(),
+        };
         let page = Files::with(Options {
             home: h,
             data: Some(data),
             engine: Box::new(fake(s.copy)),
             keyring: Keyring::over(None),
             pick: s.pick,
+            drives,
         })
         .root_with(move || {
             let f = gh0st_files::fake::Fake::new().folder("", &at, listed.clone());
@@ -392,6 +447,10 @@ fn each_scene(mut each: impl FnMut(&str, &mut Driver)) {
         // when drawn.
         for line in s.keys.lines() {
             d.keys(line);
+            d.frame();
+        }
+        if s.drive.is_some_and(|(_, settle)| settle) {
+            d.jobs(3000);
             d.frame();
         }
         each(s.name, &mut d);

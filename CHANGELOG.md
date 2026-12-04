@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.6.0 beta
+
+- 🖱️ **Mouse.** Plug in a USB mouse. Click, drag and scroll anywhere.
+  The right button opens the menu, and the arrow in the top bar goes
+  back.
+- 💾 **USB drives.** Plug in a stick and it shows in Files. Eject it
+  there before you pull it out. Settings > USB turns auto-mount off.
+- 📺 **A desktop on your TV.** Plug in HDMI and open Desktop. Windows
+  tile, and your device apps run on the TV too. It uses no memory until
+  you open it. It is a work in progress, so expect rough edges.
+- 📶 **Share Wi-Fi with a QR code.** Settings shows one for a saved
+  network, after your password. Thanks to
+  [@DavisW9](https://github.com/DavisW9).
+- 👻 **A new boot screen**, and home is ready about 5 seconds sooner.
+  Thanks to [@DavisW9](https://github.com/DavisW9), who built the boot
+  animation.
+- 📂 Put an app in a folder from home's menu (O).
+- 🛍️ The Store lists every app in M5's catalog, read straight from M5, so
+  new versions show at once.
+- 🔐 **No app gets root.** Apps that ask for it, which v0.5.1 let run,
+  now fail. Turning an app's Isolation off takes your password. Apps are
+  kept apart more strictly. Thanks to
+  [@Zhaolin-Yu](https://github.com/Zhaolin-Yu) for the security report.
+- 🔋 Updates install only with 30% battery or the charger.
+- 🧑‍💻 For developers: SDK v1, for apps in Rust, C, C++ and Python, and
+  a guide to building one ([skills/gh0st-app](skills/gh0st-app)).
+- 🐛 Fixes: the screen is fully dark when it turns off, and the LoRa Cap
+  works in its apps.
+
 ## v0.5.2 beta
 
 - 📂 **Folders on home.** Put apps in a folder in Settings > Apps >

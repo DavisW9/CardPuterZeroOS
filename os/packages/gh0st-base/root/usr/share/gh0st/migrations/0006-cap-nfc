@@ -1,0 +1,3 @@
+# dtoverlay, which Cap apps run to load the Cap CC1101's NFC SPI overlay
+# (docs/image-build.md).
+install raspi-utils-dt

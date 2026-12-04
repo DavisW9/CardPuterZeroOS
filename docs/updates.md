@@ -17,8 +17,8 @@ cargo run -p gh0st-ui --example updates   # writes mockups/updates
   mode that installs on its own.
 - Two channels: stable, from version tags, and edge, from every push to dev,
   the test builds.
-- The kernel set updates like any other package, but only with the battery
-  above 50%.
+- The kernel set updates like any other package. Any install needs 30% or
+  the charger.
 - Install and the update settings ask for the password, once per 5 minutes.
   Checking does not.
 
@@ -85,9 +85,9 @@ Only systemd runs them, as root.
 1. Takes the lock.
 2. Lists older than an hour are refreshed first, since Debian removes
    superseded debs. A 404 or a hash mismatch refreshes once and retries.
-3. Battery: at least 30% or charging. With the kernel set in the list,
-   **above 50%**, charging or not: it rewrites `/boot/firmware`, and a power
-   cut there can stop the device booting.
+3. Battery: at least 30% or charging. With the kernel set in the list the
+   screen says why: it rewrites `/boot/firmware`, and a power cut there can
+   stop the device booting.
 4. Space: the download, plus what grows on disk, plus 100 MB.
 5. An interrupted dpkg (`/var/lib/dpkg/updates` not empty) is finished first
    with `dpkg --configure -a`, keeping changed config files as the user left
@@ -135,9 +135,12 @@ never does. `gh0st update autoremove` does it, in its own unit.
 - The check lists them, with what each frees. They are not updates: they
   count in no notice and in no "ready".
 - Never unused: `gh0st*`, `linux-image-*` and `raspi-firmware`, since
-  removing a kernel rewrites `/boot/firmware`, and the extras of the Store
-  apps installed (docs/store.md, Extras). apt's `NeverAutoRemove` keeps
-  them, and so everything they need.
+  removing a kernel rewrites `/boot/firmware`. apt's `NeverAutoRemove`
+  keeps them, and so everything they need.
+- Tools and Python modules the Store once installed beside an app,
+  marked automatic, are marked manual once while a Store app is installed
+  (`/var/lib/gh0st/update/store-extras-kept`). They stay until the user
+  removes them.
 - The removal takes only the ones the last check showed that are still
   unused, and only when apt's simulation takes nothing else; otherwise
   nothing goes and the app says why. One that became unused since waits
@@ -210,8 +213,8 @@ watches always have a target.
 
 - Install asks for the password, then shows a card with the count and the
   size. It says when the device restarts at the end.
-- With the kernel set in the list and the battery at 50% or below, Install is
-  not offered. The screen says why and how much charge there is.
+- With the kernel set in the list, the battery under 30% and no charger,
+  Install is not offered. The screen says why and how much charge there is.
 - Restart reboots the device when the kernel set, libc, systemd, udev or
   D-Bus changed. When only Gh0st changed it restarts Gh0st, which closes
   open apps and locks the screen; the screen says so first.

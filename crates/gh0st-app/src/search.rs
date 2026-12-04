@@ -57,6 +57,21 @@ impl Search {
         Some(e)
     }
 
+    /// A raw key, for a page that takes them (`Page::raw_keys`): Backspace
+    /// deletes, a character types, Enter submits. Other keys are `None`,
+    /// as is any key while not active.
+    pub fn raw(&mut self, k: &gh0st_core::keys::Key) -> Option<Edit> {
+        use gh0st_core::keys::{State, code};
+        if k.state == State::Release {
+            return None;
+        }
+        match k.code {
+            code::BACKSPACE => self.key(Key::Backspace),
+            code::ENTER => self.key(Key::Enter),
+            _ => self.key(Key::Char(k.ch.filter(|c| !c.is_control())?)),
+        }
+    }
+
     /// How well an item matches, lower is better, `None` for no match.
     /// `fields` go best first: a match in a later one ranks one step lower.
     /// An empty query matches everything equally.

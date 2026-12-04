@@ -156,36 +156,22 @@ pub struct AppRow {
     /// An input method is installed and this app can take its bridge: not
     /// ours, not exempt.
     pub input_methods: bool,
-    /// For an app that runs as root: whether it may without the password.
-    /// None for others, and for one run in a terminal, which can't be.
-    pub root: Option<bool>,
+    /// One of ours: it takes keys from the shell, so it has no switch for
+    /// the device's keyboard.
+    pub ours: bool,
 }
 
 /// An app's sandbox rows: the switch, and what it may reach inside.
 fn isolation_rows(a: &AppRow) -> Vec<Item> {
     use gh0st_core::apps::Exempt;
     let f = || a.file.clone();
-    let why = match a.exempt {
-        Some(Exempt::BuiltIn) => Some("Built in"),
-        Some(Exempt::Root) => Some("Runs as root"),
-        None => None,
-    };
-    if let Some(why) = why {
-        let mut rows = vec![Item::new(
+    if a.exempt == Some(Exempt::BuiltIn) {
+        return vec![Item::new(
             "shield",
             "Isolation",
-            Value::Text(why.into()),
+            Value::Text("Built in".into()),
             Act::None,
         )];
-        if let Some(granted) = a.root {
-            rows.push(Item::new(
-                "lock-open",
-                "Root, no password",
-                Value::Toggle(granted),
-                Act::Set(Setting::AppRoot(f())),
-            ));
-        }
-        return rows;
     }
     let iso = a.isolation;
     let mut rows = vec![Item::new(
@@ -215,6 +201,14 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
                 Act::Set(Setting::AppMic(f())),
             ),
         ]);
+        if !a.ours {
+            rows.push(Item::new(
+                "eye",
+                "Direct keyboard",
+                Value::Toggle(iso.grants.keyboard),
+                Act::Set(Setting::AppKeyboard(f())),
+            ));
+        }
     }
     // In a sandbox or not: the bridge loads either way.
     if a.input_methods {
@@ -338,6 +332,8 @@ pub struct State {
     pub conns: Vec<(String, String)>,
     /// The profile open on a connection page.
     pub conn: Option<Conn>,
+    /// QR payload or an explanation while sharing a saved network.
+    pub wifi_qr: Option<Result<(String, String, String), String>>,
     pub ifaces: Vec<Iface>,
     pub hotspot: Hotspot,
     pub bt_on: bool,
@@ -361,6 +357,8 @@ pub struct State {
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
     pub usb_power: Option<bool>,
+    /// `gh0st.drives.automount`: the shell mounts drives as they plug in.
+    pub drive_automount: bool,
     /// The local date and time, "2026-11-21 14:32", when System opened.
     pub now: String,
     /// `gpu_mem` in config.txt, and what the firmware runs with now.
@@ -496,11 +494,11 @@ pub fn wallpaper_label(v: &str) -> &'static str {
 /// The wallpapers a step goes through: the built-ins, the user's own once
 /// one is kept, then none.
 pub fn wallpapers(own: bool) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = gh0st_app::gfx::wallpaper::BUILTINS.to_vec();
+    let mut v: Vec<&'static str> = gh0st_ui::wallpaper::BUILTINS.to_vec();
     if own {
-        v.push(gh0st_app::gfx::wallpaper::OWN);
+        v.push(gh0st_ui::wallpaper::OWN);
     }
-    v.push(gh0st_app::gfx::wallpaper::OFF);
+    v.push(gh0st_ui::wallpaper::OFF);
     v
 }
 
@@ -714,7 +712,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
                             } else {
                                 a.folder.clone()
                             }),
-                            Act::Run(Command::AppFolder(f())),
+                            Act::Open(PageId::AppFolder(f())),
                         ),
                     ]
                     .into_iter()
@@ -730,16 +728,19 @@ pub fn build(id: &PageId, s: &State) -> Page {
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::Network => ("Network", Body::List(network(s)), vec![]),
+        PageId::SavedWifi => ("Saved Wi-Fi", Body::List(saved_wifi(s)), vec![]),
         PageId::NetInfo => ("Network details", Body::Info(net_info(s)), vec![]),
         PageId::Hotspot => ("Hotspot", Body::List(hotspot(s)), vec![("U", "reload")]),
         PageId::HotspotQr => ("Join the hotspot", hotspot_qr(s), vec![]),
         PageId::Conn(name) => ("Connection", Body::List(conn(s, name)), vec![]),
+        PageId::WifiQr(_) => ("Share Wi-Fi", wifi_qr(s), vec![]),
         PageId::Bluetooth => (
             "Bluetooth",
             Body::List(bluetooth(s)),
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
+        PageId::Usb => ("USB", Body::List(usb(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -806,6 +807,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
                 vec![],
             )
         }
+        PageId::AppFolder(file) => ("Folder", Body::List(app_folders(s, file)), vec![]),
         PageId::Choose(c) => (
             match c {
                 Choice::GpuMem => "GPU memory",
@@ -878,6 +880,7 @@ fn root(s: &State) -> Vec<Item> {
         link("bluetooth", "Bluetooth", on_off(s.bt_on), PageId::Bluetooth),
         link("sun", "Display", pct(s.brightness), PageId::Display),
         link("volume-2", "Sound", sound, PageId::Sound),
+        link("usb", "USB", String::new(), PageId::Usb),
         link(
             "palette",
             "Appearance",
@@ -1021,6 +1024,27 @@ fn hotspot_qr(s: &State) -> Body {
     }
 }
 
+fn wifi_qr(s: &State) -> Body {
+    match &s.wifi_qr {
+        Some(Ok((name, password, text))) => Body::Qr {
+            text: text.clone(),
+            lines: vec![
+                ("Network".into(), name.clone()),
+                (
+                    "Password".into(),
+                    if password.is_empty() {
+                        "None".into()
+                    } else {
+                        password.clone()
+                    },
+                ),
+            ],
+        },
+        Some(Err(message)) => Body::Info(vec![Line::Wide(message.clone())]),
+        None => Body::Info(vec![Line::Wide("Reading network...".into())]),
+    }
+}
+
 /// The servers as the page shows them, or "Automatic".
 pub fn dns_label(dns: &str) -> String {
     if dns.is_empty() {
@@ -1099,10 +1123,33 @@ fn network(s: &State) -> Vec<Item> {
         Value::Chevron,
         Act::Open(PageId::NetInfo),
     );
+    let saved = Item::new(
+        "wifi",
+        "Saved Wi-Fi",
+        Value::Chevron,
+        Act::Open(PageId::SavedWifi),
+    );
     [dns, servers]
         .into_iter()
         .chain(devices)
-        .chain([details])
+        .chain([details, saved])
+        .collect()
+}
+
+fn saved_wifi(s: &State) -> Vec<Item> {
+    if s.profiles.is_empty() {
+        return vec![Item::new("", "No saved networks", Value::None, Act::None)];
+    }
+    s.profiles
+        .iter()
+        .map(|name| {
+            Item::new(
+                "wifi",
+                name,
+                Value::Chevron,
+                Act::Open(PageId::Conn(name.clone())),
+            )
+        })
         .collect()
 }
 
@@ -1226,7 +1273,7 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
         },
         Item::new(
             "shield",
-            "MAC address",
+            "MAC",
             Value::Choice(super::net::mac_label(&c.mac)),
             Act::Set(Setting::ConnMac),
         ),
@@ -1240,6 +1287,12 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
     // NetworkManager makes the cable's profile itself, and once that one is
     // deleted it never makes it again: the cable would stay off for good.
     if c.wifi {
+        items.push(Item::new(
+            "qr-code",
+            "Share Wi-Fi",
+            Value::None,
+            Act::Open(PageId::WifiQr(name.to_string())),
+        ));
         items.push(Item {
             danger: true,
             ..Item::new(
@@ -1319,7 +1372,7 @@ pub fn privacy(s: &State) -> Vec<Item> {
         ),
         set(
             "copy",
-            "Keep copied text when locked",
+            "Keep copied text on lock",
             s.clipboard_keep,
             Setting::ClipboardKeep,
         ),
@@ -1490,7 +1543,8 @@ fn system(s: &State) -> Vec<Item> {
         ),
         Item::new(
             "clock",
-            "Date and time",
+            // Not "Clock": that is Appearance's 12 or 24 h.
+            "Date",
             Value::TextChevron(s.now.clone()),
             Act::Run(Command::SetTime),
         ),
@@ -1532,6 +1586,24 @@ fn system(s: &State) -> Vec<Item> {
         // from here would only halt with the power still on.
         Item::new("power", "Restart", Value::None, Act::Run(Command::Restart)),
     ]
+}
+
+fn usb(s: &State) -> Vec<Item> {
+    let mut out = vec![Item::new(
+        "hard-drive",
+        "Auto-mount drives",
+        Value::Toggle(s.drive_automount),
+        Act::Set(Setting::DriveAutomount),
+    )];
+    if let Some(on) = s.usb_power {
+        out.push(Item::new(
+            "usb",
+            "USB power saving",
+            Value::Toggle(on),
+            Act::Set(Setting::UsbPower),
+        ));
+    }
+    out
 }
 
 fn advanced(s: &State) -> Vec<Item> {
@@ -1592,14 +1664,6 @@ fn advanced(s: &State) -> Vec<Item> {
             Act::Run(Command::DeviceName),
         ),
     ];
-    if let Some(on) = s.usb_power {
-        out.push(Item::new(
-            "usb",
-            "USB power saving",
-            Value::Toggle(on),
-            Act::Set(Setting::UsbPower),
-        ));
-    }
     // Last, so the rows above keep their places when it comes and goes.
     if s.restart_needed() {
         out.push(Item::new(
@@ -1692,6 +1756,41 @@ fn cpu_note(m: CpuMode) -> &'static str {
         CpuMode::PowerSaver => "Holds 600 MHz",
         CpuMode::Performance => "Holds 1 GHz",
     }
+}
+
+/// An app's folder choices: none, each folder home has, the current one
+/// checked, and a new one.
+fn app_folders(s: &State, file: &str) -> Vec<Item> {
+    let now = s
+        .apps
+        .iter()
+        .find(|a| a.file == file)
+        .map_or("", |a| a.folder.as_str());
+    let mut names: Vec<&str> = s
+        .apps
+        .iter()
+        .map(|a| a.folder.as_str())
+        .filter(|f| !f.is_empty())
+        .collect();
+    names.sort_by_cached_key(|n| n.to_lowercase());
+    names.dedup();
+    let row = |label: &str, name: &str| Item {
+        icon: Some(if name == now { "check" } else { "" }),
+        label: label.into(),
+        value: Value::None,
+        act: Act::Run(Command::SetAppFolder(file.into(), name.into())),
+        danger: false,
+    };
+    std::iter::once(row("No folder", ""))
+        .chain(names.into_iter().map(|n| row(n, n)))
+        .chain(std::iter::once(Item {
+            icon: Some("plus"),
+            label: "New folder\u{2026}".into(),
+            value: Value::None,
+            act: Act::Run(Command::AppFolder(file.into())),
+            danger: false,
+        }))
+        .collect()
 }
 
 /// A choice's options, the current one checked.
@@ -1794,19 +1893,19 @@ fn countries(s: &State) -> Vec<Item> {
         named.into_iter().chain(other).min()
     };
     let mut rows: Vec<(u16, usize, Item)> = Vec::new();
-    if s.country_skip {
-        if let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world")) {
-            rows.push((
-                r,
-                0,
-                Item::new(
-                    "",
-                    "Skip for now",
-                    Value::Text("world".into()),
-                    Act::Run(Command::SkipCountry),
-                ),
-            ));
-        }
+    if s.country_skip
+        && let Some(r) = rank("", "Skip for now").or_else(|| rank("", "world"))
+    {
+        rows.push((
+            r,
+            0,
+            Item::new(
+                "",
+                "Skip for now",
+                Value::Text("world".into()),
+                Act::Run(Command::SkipCountry),
+            ),
+        ));
     }
     for (i, (cc, name)) in s.countries.iter().enumerate() {
         if let Some(r) = rank(cc, name) {
@@ -1924,11 +2023,25 @@ mod tests {
     #[test]
     fn root_links_every_page_and_shows_the_network() {
         let p = build(&PageId::Root, &state());
-        assert_eq!(p.len(), 12);
+        assert_eq!(p.len(), 13);
         assert_eq!(
             p.item(0).unwrap().value,
             Value::TextChevron("HomeNet".into())
         );
+    }
+
+    #[test]
+    fn usb_has_mounting_and_the_ethernet_chips_power() {
+        let mut s = state();
+        s.drive_automount = true;
+        let p = build(&PageId::Usb, &s);
+        assert_eq!(p.len(), 1);
+        let row = p.item(0).unwrap();
+        assert_eq!(row.value, Value::Toggle(true));
+        assert_eq!(row.act, Act::Set(Setting::DriveAutomount));
+        s.usb_power = Some(false);
+        let p = build(&PageId::Usb, &s);
+        assert_eq!(p.item(1).unwrap().act, Act::Set(Setting::UsbPower));
     }
 
     #[test]
@@ -2331,7 +2444,7 @@ mod tests {
             [
                 "Send device name",
                 "IPv6 privacy address",
-                "Keep copied text when locked",
+                "Keep copied text on lock",
                 "Remember recent files",
                 "Keep logs"
             ]
@@ -2351,6 +2464,15 @@ mod tests {
             ..AppRow::default()
         }];
         let id = PageId::App("zsynth.desktop".into());
+        let p = build(&id, &s);
+        let folder = (0..p.len())
+            .filter_map(|i| p.item(i))
+            .find(|it| it.label == "Folder")
+            .unwrap();
+        assert_eq!(
+            folder.act,
+            Act::Open(PageId::AppFolder("zsynth.desktop".into()))
+        );
         let labels = |s: &State| {
             let p = build(&id, s);
             (0..p.len())
@@ -2358,31 +2480,46 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all = labels(&s);
-        assert!(all.ends_with(&["Isolation", "Network", "Camera", "Microphone"].map(String::from)));
+        assert!(
+            all.ends_with(
+                &[
+                    "Isolation",
+                    "Network",
+                    "Camera",
+                    "Microphone",
+                    "Direct keyboard"
+                ]
+                .map(String::from)
+            )
+        );
         s.apps[0].isolation.sandbox = false;
         assert!(labels(&s).ends_with(&["Isolation".to_string()]));
         // With an input method installed, its row shows in a sandbox or not.
         s.apps[0].input_methods = true;
         assert!(labels(&s).ends_with(&["Isolation", "Input methods"].map(String::from)));
         s.apps[0].isolation.sandbox = true;
+        assert!(labels(&s).ends_with(&["Direct keyboard", "Input methods"].map(String::from)));
+        // Ours take keys from the shell: no switch.
+        s.apps[0].ours = true;
         assert!(labels(&s).ends_with(&["Microphone", "Input methods"].map(String::from)));
+        s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
-        s.apps[0].exempt = Some(Exempt::Root);
+        // Taken out by the user: the switch puts it back.
+        s.apps[0].exempt = Some(Exempt::User);
         let p = build(&id, &s);
         let last = p.item(p.len() - 1).unwrap();
-        assert_eq!(last.value, Value::Text("Runs as root".into()));
-        assert_eq!(last.act, Act::None);
-        // One that may take a grant shows its switch under it.
-        s.apps[0].root = Some(true);
-        let p = build(&id, &s);
-        let last = p.item(p.len() - 1).unwrap();
-        assert_eq!(last.label, "Root, no password");
-        assert_eq!(last.value, Value::Toggle(true));
+        assert_eq!(last.value, Value::Toggle(false));
         assert_eq!(
             last.act,
-            Act::Set(Setting::AppRoot("zsynth.desktop".into()))
+            Act::Set(Setting::AppIsolate("zsynth.desktop".into()))
         );
+        // Built in: no switch, only why.
+        s.apps[0].exempt = Some(Exempt::BuiltIn);
+        let p = build(&id, &s);
+        let last = p.item(p.len() - 1).unwrap();
+        assert_eq!(last.value, Value::Text("Built in".into()));
+        assert_eq!(last.act, Act::None);
     }
 
     /// Each setting has one home, so no row's action shows up on two pages.
@@ -2397,6 +2534,7 @@ mod tests {
             PageId::Sound,
             PageId::Appearance,
             PageId::Advanced,
+            PageId::Usb,
         ];
         let mut seen: Vec<(Act, &PageId)> = Vec::new();
         for id in &pages {
@@ -2446,6 +2584,43 @@ mod tests {
         );
     }
 
+    /// Not a letter of a row is cut on the panel: drawn in the list's
+    /// width it has the ink it has with room to spare. The widest values:
+    /// a typed MAC, a full date, a switch.
+    #[test]
+    fn the_longest_rows_fit_the_panel() {
+        use gh0st_ui::widgets::{self, Row, Trailing};
+        use gh0st_ui::{Canvas, Rect, theme::Theme};
+        let t = Theme::default();
+        let ink = |w: i32, row: &Row| {
+            let mut c = Canvas::new(w, t.m.row_h);
+            c.fill(c.bounds(), t.c.bg);
+            widgets::list_row(&mut c, &t, Rect::new(0, 0, w, t.m.row_h), row, false);
+            let mut n = 0;
+            for y in 0..t.m.row_h {
+                for x in 0..w {
+                    n += (c.get(x, y) != t.c.bg) as u32;
+                }
+            }
+            n
+        };
+        let (area, _) = widgets::rows_area(&t, t.m.row_h);
+        let w = area.w - t.m.scrollbar_w;
+        for (label, trailing) in [
+            ("MAC", Trailing::Choice("AA:BB:CC:DD:EE:FF")),
+            ("Date", Trailing::ValueChevron("2026-11-21 14:32")),
+            ("Keep copied text on lock", Trailing::Toggle(true)),
+        ] {
+            let row = Row {
+                icon: Some("shield"),
+                tint: t.c.accent,
+                label,
+                trailing,
+            };
+            assert_eq!(ink(w, &row), ink(2 * w, &row), "{label} is cut");
+        }
+    }
+
     #[test]
     fn system_has_the_clock_and_the_lock() {
         let mut s = state();
@@ -2454,7 +2629,7 @@ mod tests {
         let p = build(&PageId::System, &s);
         let find = |l: &str| (0..p.len()).find_map(|i| p.item(i).filter(|it| it.label == l));
         assert_eq!(
-            find("Date and time").unwrap().value,
+            find("Date").unwrap().value,
             Value::TextChevron("2026-11-21 14:32".into())
         );
         assert_eq!(
@@ -2519,5 +2694,44 @@ mod tests {
         assert_eq!(p.item(0).unwrap().label, "London");
         assert_eq!(p.item(0).unwrap().icon, Some("check"));
         assert_eq!(p.item(1).unwrap().act, Act::Open(PageId::TimeZone(None)));
+    }
+
+    #[test]
+    fn the_folder_page_offers_none_home_s_folders_and_a_new_one() {
+        let mut s = State::default();
+        let app = |file: &str, folder: &str| AppRow {
+            file: file.into(),
+            name: file.into(),
+            folder: folder.into(),
+            ..AppRow::default()
+        };
+        s.apps = vec![
+            app("a.desktop", "tools"),
+            app("b.desktop", "Media"),
+            app("c.desktop", "Media"),
+            app("d.desktop", ""),
+        ];
+        let p = build(&PageId::AppFolder("b.desktop".into()), &s);
+        let rows: Vec<(&str, Option<&str>)> = (0..p.len())
+            .filter_map(|i| p.item(i))
+            .map(|it| (it.label.as_str(), it.icon))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("No folder", Some("")),
+                ("Media", Some("check")),
+                ("tools", Some("")),
+                ("New folder\u{2026}", Some("plus")),
+            ]
+        );
+        assert_eq!(
+            p.item(2).unwrap().act,
+            Act::Run(Command::SetAppFolder("b.desktop".into(), "tools".into()))
+        );
+        assert_eq!(
+            p.item(3).unwrap().act,
+            Act::Run(Command::AppFolder("b.desktop".into()))
+        );
     }
 }
