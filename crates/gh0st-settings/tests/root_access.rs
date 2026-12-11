@@ -53,8 +53,9 @@ fn root_access_is_on_and_off_blocks_at_once() {
     }));
     d.wait(5_000);
     let ran = || std::fs::read_to_string(&log).unwrap_or_default();
-    // Root access is the page's last row.
+    // Root access is above the page's last row, Ask at launch.
     d.keys(&"down\n".repeat(30));
+    d.keys("up");
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     d.keys("enter").jobs(2_000);
     assert_eq!(d.dialog(), None, "no warning: blocking is safe");

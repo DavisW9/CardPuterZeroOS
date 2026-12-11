@@ -122,10 +122,11 @@ when it removes the app.
 ## Root
 
 An app's sudo asks for the user's password, on the shell's screen, and
-runs the command as root once it is typed. No app runs as root without
-it: there is no passwordless sudo. Ours never do, and the user can block
-any other app. In a sandbox setuid raises nothing, so pkexec and doas
-fail, and `/usr/bin/sudo` is ours.
+runs the command as root once it is typed. One yes holds until the app
+closes. No app runs as root unasked, except a command its own package
+lets it run, in its sandbox (Package rules). Ours never do, and the user
+can block any other app. In a sandbox setuid raises nothing, so pkexec and
+doas fail, and `/usr/bin/sudo` is ours.
 
 ### Root access
 
@@ -136,10 +137,21 @@ shows a warning ("It could get you hacked. You wouldn't notice
 anyway."), then takes the password, as Isolation off does. Our apps have
 no switch.
 
+Under it, **Ask at launch** asks for the password as the app opens, not
+at its first sudo. It suits an app that runs sudo in the middle of its
+work and gives up while the prompt waits. An app whose `Exec` starts with
+sudo asks at launch anyway: its first act is its sudo.
+
 - The block list is `/etc/gh0st/root-blocked`, root's like the
   unsandboxed list. Only `gh0st-helper root STEM on|off` changes it, on
   behind the password. The Store's engine drops an app's line when it
   removes the app.
+- Ask at launch is the app's `root-launch` key in
+  `~/.config/gh0st/settings.json`, which a sandbox only reads. The shell
+  then starts `gh0st root-launch -- EXEC` in place of the app's command,
+  in its sandbox too. It asks root's helper to allow the run, as `sudo -v`
+  does, then becomes the app, whatever the answer. The helper ties the
+  answer to the run it sees, never to the shell's word.
 - In every sandbox `/usr/bin/sudo` is the gh0st binary (`gh0st sudo`). It
   reads sudo's options (`-n`, `-E`, `-u root`, `-D`, `-v`, `-l`, `-k`,
   `-s`, `VAR=value`); one for another user, or a shell with no command,
@@ -158,20 +170,21 @@ no switch.
 - The helper asks the shell for the password over
   `$XDG_RUNTIME_DIR/gh0st-root-ask`, where the shell takes root alone.
   The shell asks only while the asking app is in front and the screen is
-  lit and unlocked; else the sudo fails at once, unasked. A question
-  waiting when the screen locks or goes dark goes the same way. It parks
-  the app and asks on its own screen, naming the app and the command.
-  The password goes from the shell to the helper and never through the
-  app. The helper checks it with the waits
-  every verb has; three wrong ones refuse the command.
-- A right password holds for one run of the app (its PID namespace, that
-  namespace's first process and the cgroup) until 5 minutes pass with no
-  command. A new run asks again. Commands the app starts together wait
-  for one answer.
-- Three noes in one run (Esc, three wrong passwords, or no answer) and
-  the rest of the run's sudos fail unasked. A sudo refused for the lock
-  or another app in front doesn't count. One no also answers the sudos
-  that waited behind it.
+  lit and unlocked; else the sudo fails at once, unasked, and the next one
+  asks again. A question waiting when the screen locks or goes dark goes
+  the same way. It parks the app and asks on its own screen, naming the
+  app and the command. The password goes from the shell to the helper and
+  never through the app. The helper checks it with the waits every verb
+  has; three wrong ones are a no.
+- A right password holds for the whole run of the app (its PID
+  namespace, that namespace's first process and the cgroup), until it
+  closes. Its sudo then runs unasked in the background, under the lock
+  and in the dark. A new run asks again. Commands the app starts together
+  wait for one answer.
+- One no in a run (Esc, three wrong passwords, or no answer) and the rest
+  of the run's sudos fail unasked. A sudo refused for the lock or another
+  app in front doesn't count. The no also answers the sudos that waited
+  behind it.
 - The command runs as root in the app's mount, PID, network, IPC and UTS
   namespaces, and in its cgroup. It sees the app's files and keyboard, is
   frozen when the app is paused, and goes when the app goes. A hang-up of
@@ -182,6 +195,47 @@ no switch.
   and `SUDO_GID` name the user.
 - The top bar shows a skull while a command runs as root, and the
   switcher shows "root" beside the app.
+
+### Package rules
+
+Some packages expect stock's passwordless sudo. The Cap apps ship a rule
+such as `%gpio ALL=(root) NOPASSWD: /usr/share/APPLaunch/bin/ITS-BINARY`
+and start with `sudo -n -- ITS-BINARY`. Zero Net Mon and aptool write one
+for their own helper when the user runs their `--allow` step. Others run
+`sudo -n` on a system tool such as `rfkill`.
+
+A command runs unasked when all of these hold:
+
+- the app runs in its sandbox;
+- the last rule in `/etc/sudoers.d` that matches it, as sudo reads them,
+  says NOPASSWD for the device user, for root, on any host or this one;
+- the rule's file is a plain file, root's, that no one else can write;
+- the command, found on `secure_path` in the app's own mount namespace,
+  is a file of the package that installed the app (its dpkg list), root's,
+  in folders only root can write. The run checks it is still that file
+  before it starts.
+
+The rule counts by its command, not by who wrote its file. A file from the
+app's package alone would leave out Zero Net Mon's rule, which root wrote
+at the user's word. A rule that is merely root's could hand any app any
+command. A command of the app's own package is what such a rule means:
+this app's binary needs root. `ALL`, a shell, an interpreter, another
+package's tool, or anything the reader doesn't know (aliases, `!`,
+wildcards, digests, other tags, includes) asks as any sudo does. With
+Isolation off the rule doesn't count either: the command would have the
+whole system in reach.
+
+So a Cap app opens without a prompt in its sandbox and runs as root there,
+as stock gives it, and asks once as it opens with Isolation off.
+
+The real sudo asks too. `/etc/sudoers.d/zzzz-gh0st` comes last and says
+`%sudo ALL=(ALL:ALL) PASSWD: ALL`: sudo takes the last match, so the
+Terminal and any other program of the user get no NOPASSWD rule. It grants
+nothing new, since only members of `sudo` match and they may run
+everything already. The package copies it in after `visudo -c` passes. A
+root-written file that sorts after it still wins for its own commands.
+
+### Network tools
 
 An app the user grants Network tools may run a tool on the Network tools
 list, in the Kali rootfs, with `CAP_NET_RAW` and `CAP_NET_ADMIN` and
@@ -354,20 +408,22 @@ needs the `gh0st-base` of its own build.
   firewall, any interface. A granted tool can cut Wi-Fi or reroute
   traffic. The helper puts back only what it changed itself: routes,
   addresses or firewall rules a tool sets can last until a restart.
-- An app is root once the password is typed for it. The prompt names the
-  command, but the app can run anything as root: replace the system, read
-  every file, hide what it does.
-- An app can ask in a loop. The prompt only shows while it is in front,
-  and three noes end its asking for the run; Root access off ends it for
+- An app is root once the password is typed for it, until it closes. The
+  prompt names the first command, but the app can run anything as root,
+  then and later: replace the system, read every file, hide what it does.
+- A package rule is root from install on, with no prompt: its app's own
+  binary runs as root in its sandbox whenever the app runs it.
+- An app can't ask in a loop: the prompt only shows while it is in front,
+  and one no ends its asking for the run; Root access off ends it for
   good.
-- Within a grace, a program that joins an app's cgroup and PID namespace
-  passes as it. Outside a sandbox only the cgroup tells apps apart, and
-  the user's programs can join it.
+- While a run is allowed, a program that joins the app's cgroup and PID
+  namespace passes as it. Outside a sandbox only the cgroup tells apps
+  apart, and the user's programs can join it.
 - An app outside a sandbox whose child runs `/usr/bin/sudo` by its path
-  gets the real sudo, which has no terminal and fails, unless a sudoers
-  rule lets it skip the password. Gh0st OS ships none, but a Store app
-  may: the Cap apps let the `gpio` group run their programs so. pkexec and doas
-  fail everywhere.
+  gets the real sudo, which has no terminal and asks for the password
+  (`zzzz-gh0st`), so it fails. A root-written sudoers file that sorts
+  after ours could still let it skip the password. pkexec and doas fail
+  everywhere.
 
 ## Tests
 
@@ -376,8 +432,12 @@ needs the `gh0st-base` of its own build.
   hidden for a blocked app, our sudo in every sandbox, and each app's
   `net-tools` folder shown to it alone.
 - `gh0st_core::root`: sudo's options, the request and the answers, and
-  a leading `sudo` made ours. `gh0st::root`: the grace, one no for the
-  sudos that waited, and three noes ending the asking. `gh0st-shell::rootask`: root
+  a leading `sudo` made ours, the ask at launch's command.
+  `gh0st_core::sudoers`: the rules read, the last match, and everything
+  unknown asking. `gh0st::root`: a yes holding for the run, one no ending
+  the asking and answering the sudos that waited, an orphan as a run of
+  its own. `gh0st::root_rules`: a rule counts only for its own package's
+  file. Settings: Ask at launch shows only while root is allowed. `gh0st-shell::rootask`: root
   alone asks; the shell's guard refuses under the lock, in the dark, and
   for an app not in front.
 - `gh0st_core::unsandboxed`: a list anyone but root can write counts for

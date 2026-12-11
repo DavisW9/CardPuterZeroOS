@@ -161,6 +161,8 @@ pub struct AppRow {
     /// It asks for Network tools (`X-Gh0st-Permissions=nettools`), so it
     /// has their switch.
     pub nettools: bool,
+    /// Root's password is asked as it opens (`apps::root_at_launch`).
+    pub root_launch: bool,
 }
 
 /// An app's sandbox rows: the switch, and what it may reach inside.
@@ -229,6 +231,15 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
             Value::Toggle(iso.grants.root),
             Act::Set(Setting::AppRoot(f())),
         ));
+        // For an app that runs sudo mid-run and gives up while asked.
+        if iso.grants.root {
+            rows.push(Item::new(
+                "play",
+                "Ask at launch",
+                Value::Toggle(a.root_launch),
+                Act::Set(Setting::AppRootLaunch(f())),
+            ));
+        }
     }
     // In a sandbox or not: the bridge loads either way.
     if a.input_methods {
@@ -2579,12 +2590,28 @@ mod tests {
         // which is on unless the user blocked the app.
         s.apps[0].isolation.grants.root = true;
         let p = build(&id, &s);
+        let root = p.item(p.len() - 2).unwrap();
+        assert_eq!(
+            root.act,
+            Act::Set(Setting::AppRoot("zsynth.desktop".into()))
+        );
+        assert_eq!(root.value, Value::Toggle(true));
+        // While root is allowed: whether it asks as it opens.
         let last = p.item(p.len() - 1).unwrap();
         assert_eq!(
             last.act,
-            Act::Set(Setting::AppRoot("zsynth.desktop".into()))
+            Act::Set(Setting::AppRootLaunch("zsynth.desktop".into()))
         );
-        assert_eq!(last.value, Value::Toggle(true));
+        assert_eq!(last.value, Value::Toggle(false));
+        s.apps[0].root_launch = true;
+        let p = build(&id, &s);
+        assert_eq!(p.item(p.len() - 1).unwrap().value, Value::Toggle(true));
+        s.apps[0].isolation.grants.root = false;
+        assert!(
+            labels(&s).ends_with(&["Isolation", "Root access"].map(String::from)),
+            "blocked: no row"
+        );
+        s.apps[0].isolation.grants.root = true;
         // Taken out by the user: the switch puts it back.
         s.apps[0].exempt = Some(Exempt::User);
         let p = build(&id, &s);

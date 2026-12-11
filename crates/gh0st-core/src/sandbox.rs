@@ -791,6 +791,38 @@ mod tests {
     }
 
     #[test]
+    fn the_ask_at_launch_runs_inside_the_sandbox_with_our_sudo() {
+        let notify = Path::new("/home/u/.local/share/gh0st/notices");
+        let inner = crate::root::launch_argv(&[OsString::from("/usr/bin/app")]);
+        let g = Grants {
+            root: true,
+            ..Grants::default()
+        };
+        let a: Vec<String> = argv(&host(), g, "zsynth", notify, &inner)
+            .unwrap()
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        assert!(has(
+            &a,
+            &["--ro-bind", crate::root::SHIM, crate::root::SUDO]
+        ));
+        assert!(
+            a.ends_with(&[
+                crate::root::LAUNCH.to_string(),
+                "root-launch".into(),
+                "--".into(),
+                "/usr/bin/app".into()
+            ]),
+            "the app's command comes last, behind the ask"
+        );
+        assert!(!has(
+            &a,
+            &["--ro-bind-try", "/dev/null", crate::root::SOCKET]
+        ));
+    }
+
+    #[test]
     fn a_bridge_loads_only_into_an_app_granted_input() {
         let notify = Path::new("/home/u/.local/share/gh0st/notices");
         let inner = [OsString::from("/usr/bin/app")];

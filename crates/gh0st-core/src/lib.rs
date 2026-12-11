@@ -50,6 +50,7 @@ pub mod search;
 pub mod sound;
 pub mod status;
 pub mod store;
+pub mod sudoers;
 pub mod sysconf;
 pub mod trash;
 pub mod uinput;

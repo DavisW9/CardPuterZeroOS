@@ -10,8 +10,9 @@
 //! the password over [`ASK`]: the password never enters the sandbox. The
 //! command then runs as root in the app's own namespaces and cgroup.
 //!
-//! The wire to the helper is netstrings (`LEN:BYTES,`): the magic, `1` to
-//! keep the app's environment, the folder to run in, the argument count,
+//! The wire to the helper is netstrings (`LEN:BYTES,`): the magic, `r` to
+//! run the command or `v` only to be allowed (`sudo -v`, and the shell's
+//! ask at launch), `1` to keep the app's environment, the folder to run in, the argument count,
 //! the arguments, the variable count and the app's variables as
 //! `NAME=VALUE`, then the count and the variables set on sudo's command
 //! line.
@@ -47,7 +48,7 @@ pub const JOBS: &str = "/run/gh0st-root";
 /// app's PATH.
 pub const SECURE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-const MAGIC: &str = "gh0st-root/1";
+const MAGIC: &str = "gh0st-root/2";
 const MAX_ARGS: usize = 4096;
 const MAX_VARS: usize = 512;
 const MAX_FIELD: usize = 128 << 10;
@@ -60,36 +61,69 @@ pub fn blocked(stem: &str) -> bool {
         .any(|s| s == stem)
 }
 
+const SUDOS: [&str; 3] = ["sudo", "/usr/bin/sudo", "/bin/sudo"];
+
+/// Where the leading `sudo` of an app's command is: the first word, or
+/// the first word of the line a third-party app's `sh -c` runs.
+enum Lead {
+    First,
+    Line { at: usize, word: usize },
+}
+
+fn lead(argv: &[std::ffi::OsString]) -> Option<Lead> {
+    use std::os::unix::ffi::OsStrExt;
+    if argv
+        .first()
+        .is_some_and(|f| SUDOS.iter().any(|s| s.as_bytes() == f.as_bytes()))
+    {
+        return Some(Lead::First);
+    }
+    let at = argv.iter().position(|a| a == "-c")? + 1;
+    let line = argv.get(at)?.to_str()?;
+    let body = line.trim_start();
+    let word = body.split_whitespace().next().unwrap_or_default();
+    SUDOS.contains(&word).then_some(Lead::Line {
+        at,
+        word: line.len() - body.len(),
+    })
+}
+
+/// Whether an app's command starts with `sudo`: its first act is to ask,
+/// so it asks at launch already.
+pub fn leads_with_sudo(argv: &[std::ffi::OsString]) -> bool {
+    lead(argv).is_some()
+}
+
 /// An app's command outside a sandbox, with a leading `sudo` made ours:
 /// the real one, given a passwordless rule, would skip the password and
 /// the block list. A third-party app's `Exec` comes as `sh -c LINE`, so the
 /// line's first word counts too. A child that names `/usr/bin/sudo` itself
-/// still finds the real one.
+/// still finds the real one, which asks for the password too
+/// (`/etc/sudoers.d/zzzz-gh0st`).
 pub fn own_sudo(argv: &mut [std::ffi::OsString]) {
-    use std::os::unix::ffi::OsStrExt;
-    const SUDOS: [&str; 3] = ["sudo", "/usr/bin/sudo", "/bin/sudo"];
     let ours = format!("{SHIM_DIR}/sudo");
-    if let Some(first) = argv.first_mut()
-        && SUDOS.iter().any(|s| s.as_bytes() == first.as_bytes())
-    {
-        *first = ours.clone().into();
-        return;
+    match lead(argv) {
+        Some(Lead::First) => argv[0] = ours.into(),
+        Some(Lead::Line { at, word }) => {
+            let line = argv[at].to_string_lossy().into_owned();
+            let body = &line[word..];
+            let w = body.split_whitespace().next().unwrap_or_default();
+            argv[at] = format!("{}{ours}{}", &line[..word], &body[w.len()..]).into();
+        }
+        None => {}
     }
-    let Some(at) = argv.iter().position(|a| a == "-c") else {
-        return;
-    };
-    let Some(line) = argv
-        .get_mut(at + 1)
-        .and_then(|l| l.to_str().map(String::from))
-    else {
-        return;
-    };
-    let body = line.trim_start();
-    let lead = &line[..line.len() - body.len()];
-    let word = body.split_whitespace().next().unwrap_or_default();
-    if SUDOS.contains(&word) {
-        argv[at + 1] = format!("{lead}{ours}{}", &body[word.len()..]).into();
-    }
+}
+
+/// What runs the shell's ask at launch: our binary, which asks root's
+/// helper to allow the run, then becomes the app.
+pub const LAUNCH: &str = "/usr/bin/gh0st";
+
+/// `argv` behind the ask at launch, for an app the user marked. Root's
+/// helper ties the answer to the run itself, never to the shell's word.
+pub fn launch_argv(argv: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
+    let mut out: Vec<std::ffi::OsString> = vec![LAUNCH.into(), "root-launch".into(), "--".into()];
+    out.extend(argv.iter().cloned());
+    out
 }
 
 /// Whether `stem` is one of the OS's own apps, which never run as root.
@@ -303,6 +337,8 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Sudo, String> {
 /// What the shim sends the helper.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
+    /// Only ask: the command is a stand-in and never runs.
+    pub validate: bool,
     pub keep_env: bool,
     /// Where to run: the app's folder, or `-D`'s.
     pub cwd: Vec<u8>,
@@ -317,6 +353,7 @@ impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put(&mut out, MAGIC.as_bytes());
+        put(&mut out, if self.validate { b"v" } else { b"r" });
         put(&mut out, if self.keep_env { b"1" } else { b"0" });
         put(&mut out, &self.cwd);
         put(&mut out, self.argv.len().to_string().as_bytes());
@@ -383,6 +420,11 @@ impl Request {
         if field!() != MAGIC.as_bytes() {
             return Err(Broken);
         }
+        let validate = match field!() {
+            b"r" => false,
+            b"v" => true,
+            _ => return Err(Broken),
+        };
         let keep_env = match field!() {
             b"0" => false,
             b"1" => true,
@@ -417,6 +459,7 @@ impl Request {
             return Err(Broken);
         }
         Ok(Some(Request {
+            validate,
             keep_env,
             cwd,
             argv,
@@ -748,6 +791,7 @@ mod tests {
     #[test]
     fn a_request_round_trips_and_refuses_junk() {
         let r = Request {
+            validate: false,
             keep_env: true,
             cwd: b"/usr/share/APPLaunch".to_vec(),
             argv: run("zero-net-mon-wifiscan list"),
@@ -771,9 +815,12 @@ mod tests {
         bad.argv = vec![b"a\0b".to_vec()];
         assert!(bad.check().is_err());
         assert_eq!(Request::decode(&bad.encode()), Err(Broken));
-        bad = r;
+        bad = r.clone();
         bad.argv.clear();
         assert!(bad.check().is_err());
+        let mut v = r;
+        v.validate = true;
+        assert_eq!(Request::decode(&v.encode()), Ok(Some(v)), "a validate");
     }
 
     #[test]
@@ -840,6 +887,7 @@ mod tests {
     #[test]
     fn root_starts_with_sudos_environment() {
         let mut r = Request {
+            validate: false,
             keep_env: false,
             cwd: b"/".to_vec(),
             argv: run("x"),
@@ -904,6 +952,29 @@ mod tests {
             .into();
         own_sudo(&mut e);
         assert_eq!(e[2], "/opt/sudo-ish sudo", "only the line's first word");
+        let mut f: Vec<std::ffi::OsString> =
+            ["/bin/sh", "-c", "  sudo -n x"].map(Into::into).into();
+        own_sudo(&mut f);
+        assert_eq!(f[2], format!("  {SHIM_DIR}/sudo -n x").as_str());
+    }
+
+    #[test]
+    fn a_command_that_starts_with_sudo_asks_at_launch_already() {
+        let v = |a: &[&str]| {
+            a.iter()
+                .map(Into::into)
+                .collect::<Vec<std::ffi::OsString>>()
+        };
+        assert!(leads_with_sudo(&v(&["/usr/bin/sudo", "-n", "--", "/x"])));
+        assert!(leads_with_sudo(&v(&["/bin/sh", "-c", "sudo /x"])));
+        assert!(!leads_with_sudo(&v(&[
+            "/usr/share/APPLaunch/bin/zero-net-mon"
+        ])));
+        assert!(!leads_with_sudo(&v(&["/bin/sh", "-c", "/x sudo"])));
+        assert_eq!(
+            launch_argv(&v(&["/x", "a b"])),
+            v(&[LAUNCH, "root-launch", "--", "/x", "a b"])
+        );
     }
 
     #[test]

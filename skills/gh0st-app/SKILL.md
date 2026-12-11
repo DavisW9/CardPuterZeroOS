@@ -81,12 +81,13 @@ device.
    keeps your app "open", so stop your children too.
 8. **Need root as little as you can.** On Gh0st an app's `sudo` works
    only after the user types their password on the OS's own prompt,
-   which names your command. Never expect `sudo` without a password: no
-   sudoers file, no `NOPASSWD` (rule 15). `sudo -n` asks all the same.
-   The user can say no, or block your app's `sudo` in Settings; then it
-   exits 1, so show why and carry on. Run `sudo` only while your app is
-   in front: from behind, or under the lock, it fails unasked. Better
-   still, skip root. For raw sockets, capture or monitor mode, run Kali's
+   which names your command. One yes lasts until your app closes, so ask
+   early: the first `sudo` should come while your app is in front, since
+   from behind, or under the lock, it fails unasked. Never expect `sudo`
+   without a password: no sudoers file, no `NOPASSWD` (rule 15). `sudo
+   -n` asks all the same. The user can say no, or block your app's
+   `sudo` in Settings; then it exits 1 for the rest of the run, so show
+   why and carry on. Better still, skip root. For raw sockets, capture or monitor mode, run Kali's
    tools through Network tools: ask with `nettools` (rule 11), and the
    SDK's `net_tool` runs a listed tool with only `CAP_NET_RAW` and
    `CAP_NET_ADMIN`, after the user's grant and password. For another
@@ -129,8 +130,10 @@ device.
 15. **No passwordless root, ever, stock included.** No file in
     `/etc/sudoers.d`, no `NOPASSWD`, no setuid file, no polkit rule that
     skips the password, no `pkexec` or `doas`. On stock each one gives
-    root to every program of the user. Plain `sudo` that asks is fine
-    (rule 8).
+    root to every program of the user. Gh0st honours a package's own
+    `NOPASSWD` rule only for its own file, in its app's sandbox; that is
+    for stock apps already shipped, not a way in for new ones. Plain
+    `sudo` that asks is fine (rule 8).
 16. **Services start on demand.** A helper starts from its socket, runs
     as a dynamic user and exits when idle. Work that only matters while
     the app is open runs as the app's child. No unit enabled at boot, no

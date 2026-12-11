@@ -102,6 +102,8 @@ pub enum Setting {
     AppNetTools(String),
     /// Its sudo runs as root, after the password (docs/isolation.md).
     AppRoot(String),
+    /// The password is asked as it opens, not at its first sudo.
+    AppRootLaunch(String),
     WifiRadio,
     Bluetooth,
     NetworkTime,

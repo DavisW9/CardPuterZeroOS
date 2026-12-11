@@ -59,6 +59,9 @@ install -D -m 644 -t "$dest/usr/lib/systemd/system" \
 install -D -m 644 "$pk/systemd/root/gh0st-root.tmpfiles" "$dest/usr/lib/tmpfiles.d/gh0st-root.conf"
 install -d "$dest/usr/lib/gh0st/root"
 ln -s ../../../bin/gh0st "$dest/usr/lib/gh0st/root/sudo"
+# The sudoers file that makes the real sudo ask too: postinst checks it
+# with visudo before it goes into /etc/sudoers.d.
+install -D -m 644 "$pk/sudoers/zzzz-gh0st" "$dest/usr/share/gh0st/sudoers/zzzz-gh0st"
 # The keyring's vault folder (docs/keyring.md).
 install -D -m 644 "$pk/systemd/keyring/gh0st-keyring.tmpfiles" \
     "$dest/usr/lib/tmpfiles.d/gh0st-keyring.conf"

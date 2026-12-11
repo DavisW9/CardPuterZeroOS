@@ -31,11 +31,16 @@ pub fn main(args: impl Iterator<Item = OsString>) -> i32 {
             return 0;
         }
         Action::Forget => return 0,
+        // A stand-in the helper never runs.
         Action::Validate | Action::List => vec![b"true".to_vec()],
         Action::Run(ref argv) => argv.clone(),
     };
+    let validate = matches!(s.action, Action::Validate | Action::List);
     // SAFETY: geteuid has no failure mode.
     if unsafe { libc::geteuid() } == 0 {
+        if validate {
+            return 0;
+        }
         // Root already: a command run as root that calls sudo itself.
         return as_root(&argv, &set_env(&s), s.cwd.as_deref());
     }
@@ -49,6 +54,7 @@ pub fn main(args: impl Iterator<Item = OsString>) -> i32 {
         })
         .unwrap_or_else(|| b"/".to_vec());
     let req = Request {
+        validate,
         keep_env: s.keep_env,
         cwd,
         argv,
@@ -86,6 +92,44 @@ pub fn main(args: impl Iterator<Item = OsString>) -> i32 {
         println!("    (root) ALL");
     }
     code
+}
+
+/// `gh0st root-launch -- ARGV`: the shell's ask at launch, for an app the
+/// user marked. Asks root's helper to allow this run, then becomes the
+/// app whatever the answer: a no only means its sudo fails unasked.
+pub fn launch(args: impl Iterator<Item = OsString>) -> i32 {
+    use std::os::unix::process::CommandExt;
+    let mut args: Vec<OsString> = args.collect();
+    if args.first().is_some_and(|a| a == "--") {
+        args.remove(0);
+    }
+    if args.is_empty() {
+        eprintln!("usage: gh0st root-launch -- COMMAND [ARG ...]");
+        return 2;
+    }
+    let req = Request {
+        validate: true,
+        keep_env: false,
+        cwd: b"/".to_vec(),
+        argv: vec![b"true".to_vec()],
+        env: Vec::new(),
+        set: Vec::new(),
+    };
+    // SAFETY: geteuid has no failure mode.
+    if unsafe { libc::geteuid() } != 0 {
+        match ask(&req) {
+            Ok(_) => {}
+            Err(Refused::Blocked) => {}
+            Err(Refused::Said(e)) => eprintln!("gh0st root-launch: {e}"),
+        }
+    }
+    let e = std::process::Command::new(&args[0]).args(&args[1..]).exec();
+    eprintln!("gh0st root-launch: {}: {e}", args[0].to_string_lossy());
+    if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
 }
 
 /// `NAME=VALUE` from the command line, split.

@@ -462,6 +462,7 @@ impl Settings {
                         && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
                     ours: a.ours,
                     nettools: a.entry.permissions.contains(&"nettools"),
+                    root_launch: apps::root_at_launch(&config, &a),
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -827,6 +828,16 @@ impl Settings {
                         Ask::RootAccess(file.clone()),
                     );
                 }
+            }
+            Setting::AppRootLaunch(file) => {
+                let on = !self.app(file).is_some_and(|a| a.root_launch);
+                cx.settings()
+                    .set_bool(&apps::app_key(file, apps::ROOT_LAUNCH), on);
+                cx.toast(if on {
+                    "Asks as it opens, from its next open"
+                } else {
+                    "Asks at its first sudo"
+                });
             }
             Setting::AppPinned(file) => {
                 let name = self.app(file).map(|a| a.name.clone()).unwrap_or_default();

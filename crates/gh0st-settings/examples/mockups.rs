@@ -113,6 +113,7 @@ fn sample_state() -> State {
             "files.desktop" | "camera.desktop" | "terminal.desktop"
         ),
         nettools: file == "raspyjack.desktop",
+        root_launch: file == "raspyjack.desktop",
     };
     State {
         brightness: Some(80),

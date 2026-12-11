@@ -4,10 +4,12 @@
 //!
 //! The caller is named by its cgroup, through a pidfd so a reused pid can't
 //! stand in. It must be the device user, in an app not ours that the user
-//! hasn't blocked. The shell asks for the password on its own screen and
-//! sends it here, so no app sees it; a right one holds for 5 minutes of
-//! quiet for that run of that app. Three noes in a run and its sudo is
-//! refused unasked until the app opens again. The command then runs as root in the app's own mount, PID,
+//! hasn't blocked. A rule of the app's own package may let a command of
+//! that package run unasked in its sandbox (`rules`). Otherwise the shell
+//! asks for the password on its own screen and sends it here, so no app
+//! sees it; a right one holds for that run of that app until it closes.
+//! One no and the run's sudo is refused unasked until the app opens
+//! again. The command then runs as root in the app's own mount, PID,
 //! network, IPC and UTS namespaces, and its cgroup: it sees what the app
 //! sees, its keyboard included, and goes when the app goes.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
@@ -28,13 +30,11 @@ const ANSWER_MS: u64 = 5 * 60_000;
 const TRIES: u32 = 3;
 /// A command asked to stop gets this long, then dies.
 const STOP_MS: u64 = 2_000;
-/// A right password holds this long after the last command it ran.
-const GRACE_SECS: u64 = 300;
 /// One line per run that asked, while it lives.
 const RUNS: &str = "/run/gh0st-helper/root-runs";
 const MAX_RUNS: usize = 64;
 /// After this many noes in one run, its sudo is refused unasked.
-const MAX_NOES: u32 = 3;
+const MAX_NOES: u32 = 1;
 /// The caller shut its end: Linux says so apart from a hang-up.
 #[cfg(target_os = "linux")]
 const RDHUP: libc::c_short = libc::POLLRDHUP;
@@ -68,13 +68,13 @@ struct Run {
     cgroup: String,
 }
 
-/// What the helper keeps of one run: the last time a right password or
-/// the command it allowed was seen, and how often the user said no.
+/// What the helper keeps of one run: whether a right password allowed it,
+/// and how often the user said no.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Record {
     run: Run,
-    /// A right password holds until this plus [`GRACE_SECS`].
-    ok_at: Option<u64>,
+    /// A right password holds until the run ends.
+    allowed: bool,
     noes: u32,
 }
 
@@ -85,9 +85,9 @@ fn parse_runs(text: &str) -> Vec<Record> {
             let stem = f.next()?.to_string();
             let pidns = f.next()?.parse().ok()?;
             let init = f.next()?.to_string();
-            let ok_at = match f.next()? {
-                "-" => None,
-                t => Some(t.parse().ok()?),
+            let allowed = match f.next()? {
+                "-" => false,
+                t => t.parse::<u64>().map(|_| true).ok()?,
             };
             let noes = f.next()?.parse().ok()?;
             let cgroup = f.next()?.to_string();
@@ -98,7 +98,7 @@ fn parse_runs(text: &str) -> Vec<Record> {
                     init,
                     cgroup,
                 },
-                ok_at,
+                allowed,
                 noes,
             })
         })
@@ -109,7 +109,7 @@ fn format_runs(rs: &[Record]) -> String {
     rs.iter()
         .map(|g| {
             let r = &g.run;
-            let at = g.ok_at.map_or("-".to_string(), |t| t.to_string());
+            let at = if g.allowed { "1" } else { "-" };
             format!(
                 "{} {} {} {at} {} {}\n",
                 r.stem, r.pidns, r.init, g.noes, r.cgroup
@@ -118,28 +118,17 @@ fn format_runs(rs: &[Record]) -> String {
         .collect()
 }
 
-/// Drops the runs that ended and the graces that ran out.
-fn prune(rs: &mut Vec<Record>, alive: &dyn Fn(&Run) -> bool, now: u64) {
+/// Drops the runs that ended.
+fn prune(rs: &mut Vec<Record>, alive: &dyn Fn(&Run) -> bool) {
     rs.retain(|g| alive(&g.run));
-    for g in rs.iter_mut() {
-        if g.ok_at.is_some_and(|t| now < t || now - t >= GRACE_SECS) {
-            g.ok_at = None;
-        }
-    }
     // A bound, should runs pile up: the oldest go first.
     let over = rs.len().saturating_sub(MAX_RUNS);
     rs.drain(..over);
 }
 
-/// Whether `run` holds a grace at `now`, which then starts again.
-fn take_grace(rs: &mut [Record], run: &Run, now: u64) -> bool {
-    match rs.iter_mut().find(|g| &g.run == run && g.ok_at.is_some()) {
-        Some(g) => {
-            g.ok_at = Some(now);
-            true
-        }
-        None => false,
-    }
+/// Whether the user allowed `run`.
+fn allowed(rs: &[Record], run: &Run) -> bool {
+    rs.iter().any(|g| &g.run == run && g.allowed)
 }
 
 /// The noes `run` has had so far: a sudo notes them as it arrives.
@@ -151,15 +140,13 @@ fn noes_of(rs: &[Record], run: &Run) -> u32 {
 /// no while this sudo waited behind another (`seen` noes when it came).
 fn before_ask(rs: &mut Vec<Record>, run: &Run, seen: u32) -> Result<(), String> {
     match rs.iter().find(|g| &g.run == run) {
-        Some(g) if g.noes >= MAX_NOES => Err(format!(
-            "you said no {MAX_NOES} times: open the app again to be asked"
-        )),
+        Some(g) if g.noes >= MAX_NOES => Err("you said no: open the app again to be asked".into()),
         Some(g) if g.noes > seen => Err("the user said no".into()),
         Some(_) => Ok(()),
         None => {
             rs.push(Record {
                 run: run.clone(),
-                ok_at: None,
+                allowed: false,
                 noes: 0,
             });
             Ok(())
@@ -178,12 +165,12 @@ enum Asked {
     Busy(String),
 }
 
-fn after_ask(rs: &mut [Record], run: &Run, a: &Asked, now: u64) {
+fn after_ask(rs: &mut [Record], run: &Run, a: &Asked) {
     let Some(g) = rs.iter_mut().find(|g| &g.run == run) else {
         return;
     };
     match a {
-        Asked::Yes => g.ok_at = Some(now),
+        Asked::Yes => g.allowed = true,
         Asked::No(_) => g.noes += 1,
         Asked::Busy(_) => {}
     }
@@ -221,7 +208,7 @@ fn with_runs<T>(f: impl FnOnce(&mut Vec<Record>) -> T) -> std::io::Result<T> {
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     let mut rs = parse_runs(&text);
-    prune(&mut rs, &run_alive, gh0st_core::password::boottime());
+    prune(&mut rs, &run_alive);
     let out = f(&mut rs);
     file.set_len(0)?;
     std::io::Seek::rewind(&mut file)?;
@@ -525,36 +512,58 @@ pub fn serve() -> i32 {
     let Some(run) = run_of(&stem, pid) else {
         return refuse("the caller is gone");
     };
-    let command = root::command_text(&req.argv);
+    let command = if req.validate {
+        String::new()
+    } else {
+        root::command_text(&req.argv)
+    };
+    // A rule of the app's own package, in its sandbox only: outside one the
+    // command would run with the whole system in reach, so it asks.
+    let rule = (!req.validate && sandboxed(&run))
+        .then(|| crate::root_rules::unasked(&stem, &req, pidfd.as_raw_fd(), USER_UID))
+        .flatten();
     let seen = with_runs(|rs| noes_of(rs, &run)).unwrap_or(0);
     // One ask at a time: sudos an app starts together wait here, then find
-    // the grace the first one's password made, or the no.
+    // the run allowed by the first one's password, or the no.
     let lock = ask_lock();
     if caller_gone(pidfd.as_raw_fd()) {
         return refuse("the caller is gone");
     }
-    let now = gh0st_core::password::boottime();
-    let held = with_runs(|rs| take_grace(rs, &run, now)).unwrap_or(false);
+    let held = rule.is_some() || with_runs(|rs| allowed(rs, &run)).unwrap_or(false);
     if !held {
         if let Ok(Err(e)) = with_runs(|rs| before_ask(rs, &run, seen)) {
             return refuse(e);
         }
         let a = ask_shell(&stem, &command, pidfd.as_raw_fd());
-        let now = gh0st_core::password::boottime();
-        let _ = with_runs(|rs| after_ask(rs, &run, &a, now));
+        let _ = with_runs(|rs| after_ask(rs, &run, &a));
         match a {
             Asked::Yes => {}
             Asked::No(e) | Asked::Busy(e) => return refuse(e),
         }
     }
     drop(lock);
-    let code = run_job(&stem, &command, &req, &run, fds, pidfd.as_raw_fd());
-    let now = gh0st_core::password::boottime();
-    let _ = with_runs(|rs| take_grace(rs, &run, now));
+    if req.validate {
+        return reply(&Reply::Exit(0));
+    }
+    let code = run_job(
+        &stem,
+        &command,
+        &req,
+        &run,
+        fds,
+        pidfd.as_raw_fd(),
+        rule.as_ref(),
+    );
     match code {
         Ok(c) => reply(&Reply::Exit(c)),
         Err(e) => refuse(e),
     }
+}
+
+/// Whether `run` is in a sandbox: a PID namespace of its own.
+fn sandboxed(run: &Run) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self/ns/pid").is_ok_and(|m| m.ino() != run.pidns)
 }
 
 /// Drops the marks of helpers that died.
@@ -581,19 +590,26 @@ fn run_job(
     run: &Run,
     fds: Vec<OwnedFd>,
     caller: RawFd,
+    rule: Option<&crate::root_rules::Unasked>,
 ) -> Result<i32, String> {
     let _ = std::fs::create_dir_all(root::JOBS);
     // SAFETY: getpid has no failure mode.
     let job = Path::new(root::JOBS).join(unsafe { libc::getpid() }.to_string());
     let mark = format!("app {stem}\ncommand {command}\n");
     let _ = gh0st_core::config::write_atomic(&job, mark.as_bytes());
-    let r = spawn_and_wait(req, run, fds, caller);
+    let r = spawn_and_wait(req, run, fds, caller, rule);
     let _ = std::fs::remove_file(&job);
     r
 }
 
 #[cfg(not(target_os = "linux"))]
-fn spawn_and_wait(_: &Request, _: &Run, _: Vec<OwnedFd>, _: RawFd) -> Result<i32, String> {
+fn spawn_and_wait(
+    _: &Request,
+    _: &Run,
+    _: Vec<OwnedFd>,
+    _: RawFd,
+    _: Option<&crate::root_rules::Unasked>,
+) -> Result<i32, String> {
     Err("Root access needs Linux".into())
 }
 
@@ -606,6 +622,7 @@ fn spawn_and_wait(
     run: &Run,
     fds: Vec<OwnedFd>,
     caller: RawFd,
+    rule: Option<&crate::root_rules::Unasked>,
 ) -> Result<i32, String> {
     let mut p = [0; 2];
     // SAFETY: a two-int array for pipe2.
@@ -622,7 +639,7 @@ fn spawn_and_wait(
     }
     if child == 0 {
         drop(rd);
-        std::process::exit(enter_and_spawn(req, run, fds, caller, wr, &user));
+        std::process::exit(enter_and_spawn(req, run, fds, caller, wr, &user, rule));
     }
     drop(wr);
     drop(fds);
@@ -715,6 +732,7 @@ fn enter_and_spawn(
     caller: RawFd,
     wr: OwnedFd,
     user: &str,
+    rule: Option<&crate::root_rules::Unasked>,
 ) -> i32 {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -742,7 +760,19 @@ fn enter_and_spawn(
         return 1;
     }
     let argv0 = OsStr::from_bytes(&req.argv[0]);
-    let mut c = std::process::Command::new(argv0);
+    // Run by a rule: the very file the probe saw, by its full path.
+    let mut c = match rule {
+        Some(u) if crate::root_rules::still(u) => {
+            let mut c = std::process::Command::new(&u.path);
+            c.arg0(argv0);
+            c
+        }
+        Some(_) => {
+            let _ = writeln!(err, "sudo: the command changed as it started");
+            return 1;
+        }
+        None => std::process::Command::new(argv0),
+    };
     c.args(req.argv[1..].iter().map(|a| OsStr::from_bytes(a)));
     c.env_clear();
     let shown = req
@@ -822,20 +852,20 @@ mod tests {
         }
     }
 
-    fn ok(r: Run, at: u64) -> Record {
+    fn ok(r: Run) -> Record {
         Record {
             run: r,
-            ok_at: Some(at),
+            allowed: true,
             noes: 0,
         }
     }
 
     #[test]
     fn a_reused_namespace_inode_is_still_a_new_run() {
-        let mut gs = vec![ok(run("zero-net-mon", 7), 100)];
+        let mut gs = vec![ok(run("zero-net-mon", 7))];
         let mut again = run("zero-net-mon", 7);
         again.init = "6510:9930".into();
-        assert!(!take_grace(&mut gs, &again, 101));
+        assert!(!allowed(&gs, &again));
         assert_eq!(before_ask(&mut gs, &again, 0), Ok(()), "asked again");
     }
 
@@ -880,6 +910,32 @@ mod tests {
     }
 
     #[test]
+    fn an_orphan_outside_a_sandbox_is_a_run_of_its_own_and_not_allowed() {
+        // The app (10) was allowed; a child of a child it left behind has
+        // lost its parents, so it heads a run nobody allowed.
+        let app = "/u/gh0st.service/app-x";
+        let p = |ppid, start| {
+            Some(Proc {
+                ppid,
+                ns_init: false,
+                cgroup: app.into(),
+                start,
+            })
+        };
+        let orphan = |pid| match pid {
+            40 => p(1, 400),
+            _ => None,
+        };
+        let head = run_head(40, &orphan).unwrap();
+        let mut r = run("x", 3);
+        r.init = "10:100".into();
+        let gs = vec![ok(r.clone())];
+        let mut o = r;
+        o.init = head;
+        assert!(!allowed(&gs, &o));
+    }
+
+    #[test]
     fn the_start_time_is_read_past_a_command_with_brackets() {
         let stat =
             "6297 (bw (x) y) S 6296 6296 5369 0 -1 4194560 120 0 0 0 1 2 0 0 20 0 1 0 4211 1 2";
@@ -887,56 +943,39 @@ mod tests {
     }
 
     #[test]
-    fn a_grace_holds_for_one_run_of_one_app() {
+    fn a_yes_holds_for_the_whole_run_of_one_app() {
         let live = |_: &Run| true;
-        let mut gs = vec![ok(run("zero-net-mon", 7), 100)];
-        assert!(take_grace(&mut gs, &run("zero-net-mon", 7), 200));
-        assert_eq!(gs[0].ok_at, Some(200), "each command starts it again");
-        assert!(
-            !take_grace(&mut gs, &run("zero-net-mon", 8), 200),
-            "a new run"
-        );
-        assert!(!take_grace(&mut gs, &run("other", 7), 200), "another app");
-        let t = 200 + GRACE_SECS - 1;
-        prune(&mut gs, &live, t);
-        assert!(take_grace(&mut gs, &run("zero-net-mon", 7), t));
-        prune(&mut gs, &live, t + GRACE_SECS);
-        assert!(!take_grace(
-            &mut gs,
-            &run("zero-net-mon", 7),
-            t + GRACE_SECS
-        ));
-        assert_eq!(gs.len(), 1, "the run stays, its grace gone");
-        prune(&mut gs, &|_| false, t + GRACE_SECS);
+        let mut gs = vec![ok(run("zero-net-mon", 7))];
+        assert!(allowed(&gs, &run("zero-net-mon", 7)));
+        assert!(!allowed(&gs, &run("zero-net-mon", 8)), "a new run");
+        assert!(!allowed(&gs, &run("other", 7)), "another app");
+        // However long it runs.
+        prune(&mut gs, &live);
+        assert!(allowed(&gs, &run("zero-net-mon", 7)));
+        prune(&mut gs, &|_| false);
         assert!(gs.is_empty(), "an ended run goes");
     }
 
     #[test]
-    fn three_noes_end_the_asking_for_the_run() {
+    fn one_no_ends_the_asking_for_the_run() {
         let r = run("zero-net-mon", 7);
         let mut gs = Vec::new();
         assert_eq!(before_ask(&mut gs, &r, 0), Ok(()));
-        after_ask(&mut gs, &r, &Asked::No("no".into()), 10);
         // The lock screen is not the user's no.
-        after_ask(&mut gs, &r, &Asked::Busy("locked".into()), 11);
-        assert_eq!(gs[0].noes, 1);
-        after_ask(&mut gs, &r, &Asked::No("no".into()), 12);
-        assert!(before_ask(&mut gs, &r, 2).is_ok());
-        after_ask(&mut gs, &r, &Asked::No("no".into()), 13);
-        assert!(
-            before_ask(&mut gs, &r, 3).is_err(),
-            "three noes: no more asks"
-        );
+        after_ask(&mut gs, &r, &Asked::Busy("locked".into()));
+        assert_eq!(gs[0].noes, 0);
+        assert_eq!(before_ask(&mut gs, &r, 0), Ok(()));
+        after_ask(&mut gs, &r, &Asked::No("no".into()));
+        assert!(before_ask(&mut gs, &r, 1).is_err(), "no more asks");
         assert_eq!(
             before_ask(&mut gs, &run("zero-net-mon", 8), 0),
             Ok(()),
             "a new run asks again"
         );
-        // A yes holds the grace.
         let y = run("other", 1);
         before_ask(&mut gs, &y, 0).unwrap();
-        after_ask(&mut gs, &y, &Asked::Yes, 20);
-        assert!(take_grace(&mut gs, &y, 21));
+        after_ask(&mut gs, &y, &Asked::Yes);
+        assert!(allowed(&gs, &y));
     }
 
     #[test]
@@ -946,22 +985,18 @@ mod tests {
         // Three sudos arrive together, each seeing no noes.
         let seen = noes_of(&gs, &r);
         before_ask(&mut gs, &r, seen).unwrap();
-        after_ask(&mut gs, &r, &Asked::No("no".into()), 10);
-        // The two that waited are refused unasked, and don't count.
+        after_ask(&mut gs, &r, &Asked::No("no".into()));
         assert!(before_ask(&mut gs, &r, seen).is_err());
         assert!(before_ask(&mut gs, &r, seen).is_err());
         assert_eq!(gs[0].noes, 1);
-        // A sudo that comes after the no is asked.
-        let later = noes_of(&gs, &r);
-        assert_eq!(before_ask(&mut gs, &r, later), Ok(()));
     }
 
     #[test]
     fn the_runs_file_round_trips_and_drops_junk() {
-        let mut gs = vec![ok(run("zero-net-mon", 4026532000), 55)];
+        let mut gs = vec![ok(run("zero-net-mon", 4026532000))];
         gs.push(Record {
             run: run("other", 3),
-            ok_at: None,
+            allowed: false,
             noes: 2,
         });
         assert_eq!(parse_runs(&format_runs(&gs)), gs);
@@ -970,10 +1005,8 @@ mod tests {
 
     #[test]
     fn runs_are_bounded() {
-        let mut gs: Vec<Record> = (0..MAX_RUNS as u64 + 5)
-            .map(|i| ok(run("x", i), 1))
-            .collect();
-        prune(&mut gs, &|_| true, 2);
+        let mut gs: Vec<Record> = (0..MAX_RUNS as u64 + 5).map(|i| ok(run("x", i))).collect();
+        prune(&mut gs, &|_| true);
         assert_eq!(gs.len(), MAX_RUNS);
         assert_eq!(gs[0].run.pidns, 5, "the oldest went");
     }
