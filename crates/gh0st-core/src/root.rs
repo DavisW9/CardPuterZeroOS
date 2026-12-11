@@ -54,11 +54,79 @@ const MAX_VARS: usize = 512;
 const MAX_FIELD: usize = 128 << 10;
 pub const MAX_REQUEST: usize = 512 << 10;
 
+/// The apps the user lets run sudo with no password, for their own run.
+/// Root's, like [`BLOCKED`], and taking an app onto it takes the password.
+pub const ALWAYS: &str = "/etc/gh0st/root-always";
+
 /// Whether the user blocked app `stem`.
 pub fn blocked(stem: &str) -> bool {
     crate::unsandboxed::load(Path::new(BLOCKED))
         .iter()
         .any(|s| s == stem)
+}
+
+/// Whether app `stem`'s sudo runs with no password.
+pub fn always(stem: &str) -> bool {
+    !blocked(stem)
+        && crate::unsandboxed::load(Path::new(ALWAYS))
+            .iter()
+            .any(|s| s == stem)
+}
+
+/// Settings > Apps > Root access: what an app's sudo does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Blocked: it fails, unasked.
+    Never,
+    /// The password, once per run of the app.
+    #[default]
+    Ask,
+    /// No password: the app's own run is root whenever it asks.
+    Always,
+}
+
+impl Mode {
+    /// The helper's word for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Never => "never",
+            Mode::Ask => "ask",
+            Mode::Always => "always",
+        }
+    }
+
+    pub fn parse(w: &str) -> Option<Mode> {
+        [Mode::Never, Mode::Ask, Mode::Always]
+            .into_iter()
+            .find(|m| m.word() == w)
+    }
+
+    /// As Settings shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Never => "Never",
+            Mode::Ask => "Ask once",
+            Mode::Always => "Always",
+        }
+    }
+}
+
+fn mode_of(blocked: bool, always: bool) -> Mode {
+    match (blocked, always) {
+        (true, _) => Mode::Never,
+        (false, true) => Mode::Always,
+        (false, false) => Mode::Ask,
+    }
+}
+
+/// App `stem`'s Root access, from root's two lists. A block wins.
+pub fn mode(stem: &str) -> Mode {
+    let has = |p: &str| {
+        crate::unsandboxed::load(Path::new(p))
+            .iter()
+            .any(|s| s == stem)
+    };
+    mode_of(has(BLOCKED), has(ALWAYS))
 }
 
 const SUDOS: [&str; 3] = ["sudo", "/usr/bin/sudo", "/bin/sudo"];
@@ -88,12 +156,6 @@ fn lead(argv: &[std::ffi::OsString]) -> Option<Lead> {
     })
 }
 
-/// Whether an app's command starts with `sudo`: its first act is to ask,
-/// so it asks at launch already.
-pub fn leads_with_sudo(argv: &[std::ffi::OsString]) -> bool {
-    lead(argv).is_some()
-}
-
 /// An app's command outside a sandbox, with a leading `sudo` made ours:
 /// the real one, given a passwordless rule, would skip the password and
 /// the block list. A third-party app's `Exec` comes as `sh -c LINE`, so the
@@ -114,18 +176,6 @@ pub fn own_sudo(argv: &mut [std::ffi::OsString]) {
     }
 }
 
-/// What runs the shell's ask at launch: our binary, which asks root's
-/// helper to allow the run, then becomes the app.
-pub const LAUNCH: &str = "/usr/bin/gh0st";
-
-/// `argv` behind the ask at launch, for an app the user marked. Root's
-/// helper ties the answer to the run itself, never to the shell's word.
-pub fn launch_argv(argv: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
-    let mut out: Vec<std::ffi::OsString> = vec![LAUNCH.into(), "root-launch".into(), "--".into()];
-    out.extend(argv.iter().cloned());
-    out
-}
-
 /// Whether `stem` is one of the OS's own apps, which never run as root.
 /// Root's helper asks this: the installed folder, never the caller's
 /// environment.
@@ -137,9 +187,24 @@ pub fn ours(stem: &str) -> bool {
             .exists()
 }
 
-/// The list's text, for the helper to write.
+/// The block list's text, for the helper to write.
 pub fn blocked_text(stems: &[String]) -> String {
-    let mut s = String::from("# Apps whose sudo is blocked: Settings > Apps > Root access.\n");
+    list_text(
+        "# Apps whose sudo is blocked: Settings > Apps > Root access.\n",
+        stems,
+    )
+}
+
+/// The no-password list's text, for the helper to write.
+pub fn always_text(stems: &[String]) -> String {
+    list_text(
+        "# Apps whose sudo needs no password: Settings > Apps > Root access.\n",
+        stems,
+    )
+}
+
+fn list_text(head: &str, stems: &[String]) -> String {
+    let mut s = String::from(head);
     for st in stems.iter().filter(|s| crate::unsandboxed::is_stem(s)) {
         s.push_str(st);
         s.push('\n');
@@ -959,22 +1024,14 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_starts_with_sudo_asks_at_launch_already() {
-        let v = |a: &[&str]| {
-            a.iter()
-                .map(Into::into)
-                .collect::<Vec<std::ffi::OsString>>()
-        };
-        assert!(leads_with_sudo(&v(&["/usr/bin/sudo", "-n", "--", "/x"])));
-        assert!(leads_with_sudo(&v(&["/bin/sh", "-c", "sudo /x"])));
-        assert!(!leads_with_sudo(&v(&[
-            "/usr/share/APPLaunch/bin/zero-net-mon"
-        ])));
-        assert!(!leads_with_sudo(&v(&["/bin/sh", "-c", "/x sudo"])));
-        assert_eq!(
-            launch_argv(&v(&["/x", "a b"])),
-            v(&[LAUNCH, "root-launch", "--", "/x", "a b"])
-        );
+    fn a_block_wins_over_always() {
+        assert_eq!(mode_of(true, true), Mode::Never);
+        assert_eq!(mode_of(false, true), Mode::Always);
+        assert_eq!(mode_of(false, false), Mode::Ask);
+        for m in [Mode::Never, Mode::Ask, Mode::Always] {
+            assert_eq!(Mode::parse(m.word()), Some(m));
+        }
+        assert_eq!(Mode::parse("on"), None);
     }
 
     #[test]

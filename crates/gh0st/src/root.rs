@@ -4,7 +4,8 @@
 //!
 //! The caller is named by its cgroup, through a pidfd so a reused pid can't
 //! stand in. It must be the device user, in an app not ours that the user
-//! hasn't blocked. A rule of the app's own package may let a command of
+//! hasn't blocked. An app the user set to Always runs unasked. A rule of
+//! the app's own package may let a command of
 //! that package run unasked in its sandbox (`rules`). Otherwise the shell
 //! asks for the password on its own screen and sends it here, so no app
 //! sees it; a right one holds for that run of that app until it closes.
@@ -529,7 +530,9 @@ pub fn serve() -> i32 {
     if caller_gone(pidfd.as_raw_fd()) {
         return refuse("the caller is gone");
     }
-    let held = rule.is_some() || with_runs(|rs| allowed(rs, &run)).unwrap_or(false);
+    // Always in Settings: the user gave this app root with no password.
+    let held =
+        rule.is_some() || root::always(&stem) || with_runs(|rs| allowed(rs, &run)).unwrap_or(false);
     if !held {
         if let Ok(Err(e)) = with_runs(|rs| before_ask(rs, &run, seen)) {
             return refuse(e);

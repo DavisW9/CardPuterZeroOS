@@ -117,9 +117,8 @@ mouse, hold its middle button: over their apps, any button.
 Apps that run `sudo` work as they do on stock. Stock lets them use `sudo`
 with no password. Gh0st OS shows the command and asks for your password
 once. It lasts until the app closes, in the background and under the lock
-too. An app that gives up while asked can ask as it opens: Settings >
-Apps > the app > **Ask at launch**. To block an app, turn off **Root
-access** there.
+too. Settings > Apps > the app > **Root access** picks one: **Ask once**,
+**Never** or **Always** (no password, for that app only).
 
 A package's own passwordless rule (the Cap apps ship one) still counts,
 for its own program, in its app's sandbox only. Everywhere else `sudo`

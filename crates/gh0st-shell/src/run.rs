@@ -135,16 +135,6 @@ enum Screen {
 /// Why an app's sudo can't be asked about now: the lock, the dark, or
 /// another app in front. `front` is the stem of the app in front, or of
 /// the one a question parked.
-/// An app's command, behind the ask at launch when the user marked it.
-/// A command that starts with sudo asks at launch already.
-fn gated(marked: bool, argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    if marked && !root::leads_with_sudo(&argv) {
-        root::launch_argv(&argv)
-    } else {
-        argv
-    }
-}
-
 /// What the password prompt says of an app's sudo: one yes holds until
 /// the app closes. No command: the ask at launch, or `sudo -v`.
 fn root_reason(name: &str, command: &str) -> String {
@@ -6161,7 +6151,6 @@ impl Shell {
         // Read now, not from the copy the shell keeps: a grant changed by
         // hand or by another program counts from this launch.
         let fresh = Config::load(&config::default_path());
-        let argv = gated(self.on_device && apps::root_at_launch(&fresh, app), argv);
         let mut iso = apps::isolation(&fresh, app, apps::taken_out(app));
         // What it declares and the user hasn't answered: ask, and open it
         // after. Outside a sandbox there is nothing to give.
@@ -7114,7 +7103,9 @@ fn sandbox_hint(id: &str, name: &str) {
         tag: format!("sandbox-{tag}"),
         title: format!("{name} closed as it opened"),
         body: if gh0st_core::root::blocked(stem) {
-            format!("Its Root access is off, or its sandbox may be why: Settings > Apps > {name}.")
+            format!(
+                "Its Root access is Never, or its sandbox may be why: Settings > Apps > {name}."
+            )
         } else {
             format!(
                 "Its sandbox may be why. Settings > Apps > {name} turns Isolation off, with your password."
@@ -7539,24 +7530,6 @@ fn parse_volume(s: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_marked_app_asks_as_it_opens() {
-        let v = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
-        let znm = v(&["/usr/share/APPLaunch/bin/zero-net-mon"]);
-        assert_eq!(
-            gated(true, znm.clone()),
-            v(&[
-                root::LAUNCH,
-                "root-launch",
-                "--",
-                "/usr/share/APPLaunch/bin/zero-net-mon"
-            ])
-        );
-        assert_eq!(gated(false, znm.clone()), znm, "not marked");
-        let nfc = v(&["/bin/sh", "-c", "/usr/bin/sudo -n -- /x"]);
-        assert_eq!(gated(true, nfc.clone()), nfc, "its sudo asks at launch");
-    }
 
     #[test]
     fn root_is_asked_for_the_run() {

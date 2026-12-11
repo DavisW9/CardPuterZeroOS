@@ -435,19 +435,6 @@ pub fn isolation(c: &crate::config::Config, app: &App, out: bool) -> Isolation {
     }
 }
 
-/// Whether the shell asks for root's password as `app` opens: the user
-/// marked it in Settings > Apps > Root access, and its sudo isn't blocked.
-/// Ours never get root.
-pub fn root_at_launch(c: &crate::config::Config, app: &App) -> bool {
-    !app.ours
-        && c.get_bool(&app_key(&app.file, ROOT_LAUNCH))
-            .unwrap_or(false)
-        && !crate::root::blocked(app.id())
-}
-
-/// The key's leaf for [`root_at_launch`].
-pub const ROOT_LAUNCH: &str = "root-launch";
-
 /// What `app` declares that is off until the user says, and the user has
 /// not said yet: the shell asks before it opens. Ours ask nothing.
 pub fn to_ask(c: &crate::config::Config, app: &App) -> Vec<&'static str> {

@@ -123,35 +123,35 @@ when it removes the app.
 
 An app's sudo asks for the user's password, on the shell's screen, and
 runs the command as root once it is typed. One yes holds until the app
-closes. No app runs as root unasked, except a command its own package
-lets it run, in its sandbox (Package rules). Ours never do, and the user
-can block any other app. In a sandbox setuid raises nothing, so pkexec and
-doas fail, and `/usr/bin/sudo` is ours.
+closes. No app runs as root unasked, unless the user set it to Always, or
+the command is its own package's under that package's rule, in its
+sandbox (Package rules). Ours never do, and the user can block any other
+app. In a sandbox setuid raises nothing, so pkexec and doas fail, and
+`/usr/bin/sudo` is ours.
 
 ### Root access
 
-Settings > Apps > the app > Root access. It is on for every app but
-ours, sandboxed or not: the app's sudo asks for the password. Turning it
-off blocks the app's sudo at once, with no password. Turning it on again
-shows a warning ("It could get you hacked. You wouldn't notice
-anyway."), then takes the password, as Isolation off does. Our apps have
-no switch.
+Settings > Apps > the app > Root access, one choice for every app but
+ours, sandboxed or not:
 
-Under it, **Ask at launch** asks for the password as the app opens, not
-at its first sudo. It suits an app that runs sudo in the middle of its
-work and gives up while the prompt waits. An app whose `Exec` starts with
-sudo asks at launch anyway: its first act is its sudo.
+- **Ask once**, the default: the first sudo of a run asks for the
+  password, and a yes holds until the app closes. An app whose `Exec`
+  starts with sudo asks as it opens: its first act is its sudo.
+- **Never**: the app's sudo fails at once, unasked. Choosing it takes no
+  password.
+- **Always**: the app's sudo runs as root with no password, for that app
+  only. Choosing it shows a warning ("It gets root whenever it likes, and
+  never asks you."), then takes the password.
 
-- The block list is `/etc/gh0st/root-blocked`, root's like the
-  unsandboxed list. Only `gh0st-helper root STEM on|off` changes it, on
-  behind the password. The Store's engine drops an app's line when it
-  removes the app.
-- Ask at launch is the app's `root-launch` key in
-  `~/.config/gh0st/settings.json`, which a sandbox only reads. The shell
-  then starts `gh0st root-launch -- EXEC` in place of the app's command,
-  in its sandbox too. It asks root's helper to allow the run, as `sudo -v`
-  does, then becomes the app, whatever the answer. The helper ties the
-  answer to the run it sees, never to the shell's word.
+Back to Ask once from Never shows the old warning ("It could get you
+hacked. You wouldn't notice anyway.") and takes the password; from Always
+it takes neither. Our apps have no choice.
+
+- The choices live in two lists, `/etc/gh0st/root-blocked` and
+  `/etc/gh0st/root-always`, root's like the unsandboxed list; a block
+  wins. Only `gh0st-helper root STEM never|ask|always` changes them, behind
+  the password for more. The Store's engine drops an app from both when
+  it removes the app, so a later app under the name asks.
 - In every sandbox `/usr/bin/sudo` is the gh0st binary (`gh0st sudo`). It
   reads sudo's options (`-n`, `-E`, `-u root`, `-D`, `-v`, `-l`, `-k`,
   `-s`, `VAR=value`); one for another user, or a shell with no command,
@@ -176,6 +176,7 @@ sudo asks at launch anyway: its first act is its sudo.
   app and the command. The password goes from the shell to the helper and
   never through the app. The helper checks it with the waits every verb
   has; three wrong ones are a no.
+- An app set to Always skips the rest: the helper runs its command.
 - A right password holds for the whole run of the app (its PID
   namespace, that namespace's first process and the cgroup), until it
   closes. Its sudo then runs unasked in the background, under the lock
@@ -414,8 +415,10 @@ needs the `gh0st-base` of its own build.
 - A package rule is root from install on, with no prompt: its app's own
   binary runs as root in its sandbox whenever the app runs it.
 - An app can't ask in a loop: the prompt only shows while it is in front,
-  and one no ends its asking for the run; Root access off ends it for
-  good.
+  and one no ends its asking for the run; Never ends it for good.
+- Always is root with no password for as long as the app is installed.
+  It still never leaves the app's own run: other programs of the user
+  get nothing from it.
 - While a run is allowed, a program that joins the app's cgroup and PID
   namespace passes as it. Outside a sandbox only the cgroup tells apps
   apart, and the user's programs can join it.
@@ -437,7 +440,9 @@ needs the `gh0st-base` of its own build.
   unknown asking. `gh0st::root`: a yes holding for the run, one no ending
   the asking and answering the sudos that waited, an orphan as a run of
   its own. `gh0st::root_rules`: a rule counts only for its own package's
-  file. Settings: Ask at launch shows only while root is allowed. `gh0st-shell::rootask`: root
+  file. `gh0st::helper`: Root access moves an app between root's two
+  lists. Settings: one Root access choice; Never runs at once, Always
+  warns first. `gh0st-shell::rootask`: root
   alone asks; the shell's guard refuses under the lock, in the dark, and
   for an app not in front.
 - `gh0st_core::unsandboxed`: a list anyone but root can write counts for

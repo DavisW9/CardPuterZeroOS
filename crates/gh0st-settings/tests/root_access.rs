@@ -1,6 +1,6 @@
-//! Settings > Apps > an app > Root access: on by default, and off blocks
-//! the app's sudo at once, with no dialog. A logging pkexec stands in for
-//! the helper, which here writes no list, so the switch reads on again.
+//! Settings > Apps > an app > Root access: Ask once by default. Never
+//! blocks the app's sudo at once, with no dialog; Always warns first. A
+//! logging pkexec stands in for the helper, which here writes no list.
 
 use std::os::unix::fs::PermissionsExt;
 
@@ -12,7 +12,7 @@ mod common;
 use common::stub_tools;
 
 #[test]
-fn root_access_is_on_and_off_blocks_at_once() {
+fn root_access_asks_by_default_and_never_blocks_at_once() {
     stub_tools();
     let dir = std::env::temp_dir().join(format!("gh0st-settings-root-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -53,17 +53,21 @@ fn root_access_is_on_and_off_blocks_at_once() {
     }));
     d.wait(5_000);
     let ran = || std::fs::read_to_string(&log).unwrap_or_default();
-    // Root access is above the page's last row, Ask at launch.
+    // Root access is the page's last row: one step left of Ask once is
+    // Never.
     d.keys(&"down\n".repeat(30));
-    d.keys("up");
     assert!(d.lint().is_empty(), "{:?}", d.lint());
-    d.keys("enter").jobs(2_000);
+    d.keys("left").jobs(2_000);
     assert_eq!(d.dialog(), None, "no warning: blocking is safe");
     assert!(
-        ran().contains("gh0st-helper root zero-net-mon off"),
+        ran().contains("gh0st-helper root zero-net-mon never"),
         "{}",
         ran()
     );
-    assert!(!ran().contains(" on"), "{}", ran());
+    // The helper wrote no list, so it reads Ask once again. One step right
+    // is Always: a warning first, and nothing run yet.
+    d.keys("right").jobs(500);
+    assert!(d.dialog().is_some(), "Always warns first");
+    assert!(!ran().contains(" always"), "{}", ran());
     let _ = std::fs::remove_dir_all(&dir);
 }

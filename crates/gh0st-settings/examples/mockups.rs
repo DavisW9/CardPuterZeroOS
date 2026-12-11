@@ -113,7 +113,11 @@ fn sample_state() -> State {
             "files.desktop" | "camera.desktop" | "terminal.desktop"
         ),
         nettools: file == "raspyjack.desktop",
-        root_launch: file == "raspyjack.desktop",
+        root: if file == "raspyjack.desktop" {
+            gh0st_core::root::Mode::Always
+        } else {
+            gh0st_core::root::Mode::Ask
+        },
     };
     State {
         brightness: Some(80),

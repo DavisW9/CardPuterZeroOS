@@ -100,10 +100,9 @@ pub enum Setting {
     AppKeyboard(String),
     /// It may run Kali's network tools with two caps (docs/kali.md).
     AppNetTools(String),
-    /// Its sudo runs as root, after the password (docs/isolation.md).
+    /// What its sudo does: never, ask once per run, always
+    /// (`gh0st_core::root::Mode`, docs/isolation.md).
     AppRoot(String),
-    /// The password is asked as it opens, not at its first sudo.
-    AppRootLaunch(String),
     WifiRadio,
     Bluetooth,
     NetworkTime,

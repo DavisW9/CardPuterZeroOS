@@ -38,6 +38,8 @@ const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 /// honest about who reads it.
 pub const ROOT_TITLE: &str = "Give it root?";
 pub const ROOT_WARNING: &str = "It could get you hacked. You wouldn't notice anyway.";
+pub const ROOT_ALWAYS_TITLE: &str = "Root, no password?";
+pub const ROOT_ALWAYS_WARNING: &str = "It gets root whenever it likes, and never asks you.";
 
 /// What a dialog's answer is for.
 enum Ask {
@@ -59,8 +61,8 @@ enum Ask {
     BtPasskey,
     /// Switch to the edge channel, after reading what it means.
     EdgeChannel,
-    /// Let app `.0`'s sudo ask again, after reading what it means.
-    RootAccess(String),
+    /// Set app `.0`'s Root access to more, after reading what it means.
+    RootAccess(String, gh0st_core::root::Mode),
     DeviceName,
     Swap,
     DateTime,
@@ -462,7 +464,11 @@ impl Settings {
                         && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
                     ours: a.ours,
                     nettools: a.entry.permissions.contains(&"nettools"),
-                    root_launch: apps::root_at_launch(&config, &a),
+                    root: if a.ours {
+                        gh0st_core::root::Mode::Never
+                    } else {
+                        gh0st_core::root::mode(a.id())
+                    },
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -805,39 +811,44 @@ impl Settings {
                     done,
                 );
             }
-            // Root's block list. On by default: the app's sudo asks for
-            // the password. Off blocks it at once; on again takes a
-            // warning and the password.
+            // Root's two lists. Ask by default: the password once per run.
+            // Never blocks at once; ask from never, and always, take a
+            // warning and the password. Down from always needs neither.
             Setting::AppRoot(file) => {
-                let on = self.app(file).is_some_and(|a| a.isolation.grants.root);
-                if on {
-                    let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
-                    self.helper(
+                use gh0st_core::root::Mode;
+                const ALL: [Mode; 3] = [Mode::Never, Mode::Ask, Mode::Always];
+                let now = self.app(file).map_or(Mode::Ask, |a| a.root);
+                let i = ALL.iter().position(|&m| m == now).unwrap_or(1);
+                let next = ALL[cycle(i, if d == 0 { 1 } else { d }, ALL.len())];
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                match (now, next) {
+                    (_, Mode::Never) => self.helper(
                         cx,
-                        &["root", &stem, "off"],
-                        "Root access off: sudo is blocked",
-                    );
-                } else {
-                    self.ask(
-                        Dialog::Confirm {
-                            title: ROOT_TITLE.into(),
-                            line: ROOT_WARNING.into(),
-                            yes: "allow",
-                            no: "cancel",
-                        },
-                        Ask::RootAccess(file.clone()),
-                    );
+                        &["root", &stem, "never"],
+                        "Root access: never. Its sudo fails",
+                    ),
+                    (Mode::Always, Mode::Ask) => self.helper(
+                        cx,
+                        &["root", &stem, "ask"],
+                        "Root access: asks once each run",
+                    ),
+                    (_, m) => {
+                        let (title, line) = if m == Mode::Always {
+                            (ROOT_ALWAYS_TITLE, ROOT_ALWAYS_WARNING)
+                        } else {
+                            (ROOT_TITLE, ROOT_WARNING)
+                        };
+                        self.ask(
+                            Dialog::Confirm {
+                                title: title.into(),
+                                line: line.into(),
+                                yes: "allow",
+                                no: "cancel",
+                            },
+                            Ask::RootAccess(file.clone(), m),
+                        );
+                    }
                 }
-            }
-            Setting::AppRootLaunch(file) => {
-                let on = !self.app(file).is_some_and(|a| a.root_launch);
-                cx.settings()
-                    .set_bool(&apps::app_key(file, apps::ROOT_LAUNCH), on);
-                cx.toast(if on {
-                    "Asks as it opens, from its next open"
-                } else {
-                    "Asks at its first sudo"
-                });
             }
             Setting::AppPinned(file) => {
                 let name = self.app(file).map(|a| a.name.clone()).unwrap_or_default();
@@ -1484,13 +1495,14 @@ impl Settings {
             },
             Ask::Confirm(_) => {}
             Ask::EdgeChannel => self.helper(cx, &["update-channel", "edge"], "Edge: every build"),
-            Ask::RootAccess(file) => {
+            Ask::RootAccess(file, m) => {
                 let stem = file.strip_suffix(".desktop").unwrap_or(&file).to_string();
-                self.helper(
-                    cx,
-                    &["root", &stem, "on"],
-                    "Root access on: sudo asks each time",
-                );
+                let done = if m == gh0st_core::root::Mode::Always {
+                    "Root access: always, no password"
+                } else {
+                    "Root access: asks once each run"
+                };
+                self.helper(cx, &["root", &stem, m.word()], done);
             }
             Ask::SharePassword(name) => {
                 let mut input = format!("{text}\n");

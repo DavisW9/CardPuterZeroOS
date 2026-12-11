@@ -56,8 +56,6 @@ fn main() {
         "kali" => std::process::exit(kali::main(&text(args))),
         // Root access's stand-in, bound over sudo in every app's sandbox.
         "sudo" => std::process::exit(sudo::main(args)),
-        // The shell's ask at launch, before an app the user marked.
-        "root-launch" => std::process::exit(sudo::launch(args)),
         // Paths: any bytes.
         "open" | "xdg-open" => std::process::exit(open::main(&args.collect::<Vec<_>>())),
         "screenshot" => std::process::exit(open::screenshot(&args.collect::<Vec<_>>())),

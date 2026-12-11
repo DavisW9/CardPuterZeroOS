@@ -186,9 +186,10 @@ pub enum Verb {
     Isolation(String, bool),
     /// An app granted Network tools (docs/kali.md), or not.
     NetTools(String, bool),
-    /// Root access for an app (`gh0st_core::root`): on lets its sudo ask
-    /// again and takes the password; off blocks it and doesn't.
-    Root(String, bool),
+    /// Root access for an app (`gh0st_core::root::Mode`): never blocks its
+    /// sudo, with no password; ask takes the password if it was blocked;
+    /// always takes it.
+    Root(String, gh0st_core::root::Mode),
     /// One sudo of an app, on a socket systemd holds.
     RootRun,
     /// One Network tool, for the app on the socket on stdin. Its password
@@ -210,6 +211,8 @@ impl Verb {
     /// doesn't build until someone decides.
     pub fn gated(&self) -> bool {
         match self {
+            // Back from blocked is more; down from always is less.
+            Verb::Root(s, gh0st_core::root::Mode::Ask) => gh0st_core::root::blocked(s),
             Verb::Logs(_)
             | Verb::Ssh(_)
             | Verb::GpuMem(_)
@@ -228,7 +231,7 @@ impl Verb {
             | Verb::UpdateAutoremove
             | Verb::Isolation(..)
             | Verb::NetTools(..)
-            | Verb::Root(_, true)
+            | Verb::Root(_, gh0st_core::root::Mode::Always)
             // They set the key that reaches the device's SSH.
             | Verb::HotspotName(_)
             | Verb::HotspotPassword
@@ -265,7 +268,7 @@ impl Verb {
             // Puts back only what a dead helper changed.
             | Verb::NetTidy
             // Less for an app is never a risk.
-            | Verb::Root(_, false)
+            | Verb::Root(_, gh0st_core::root::Mode::Never)
             // Its password comes from the shell's own prompt (`root`).
             | Verb::RootRun
             | Verb::Power(_)
@@ -322,20 +325,44 @@ pub(crate) fn set_nettools(path: &Path, stem: &str, on: bool) -> Result<(), Stri
 
 /// Adds (`blocked`) or drops `stem` in root's list of apps whose sudo is
 /// blocked.
-pub(crate) fn set_root_blocked(path: &Path, stem: &str, blocked: bool) -> Result<(), String> {
-    let dir = path.parent().ok_or("no folder")?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o755)
-        .create(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut list = unsandboxed::load(path);
-    list.retain(|s| s != stem);
-    if blocked {
-        list.push(stem.to_string());
+/// Puts `stem` on root's block list, its no-password list, or neither.
+pub(crate) fn set_root_mode(
+    blocked: &Path,
+    always: &Path,
+    stem: &str,
+    mode: gh0st_core::root::Mode,
+) -> Result<(), String> {
+    use gh0st_core::root::Mode;
+    let set = |path: &Path, on: bool, text: fn(&[String]) -> String| {
+        let dir = path.parent().ok_or("no folder")?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut list = unsandboxed::load(path);
+        list.retain(|s| s != stem);
+        if on {
+            list.push(stem.to_string());
+        }
+        gh0st_core::config::write_atomic(path, text(&list).as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    // The block first: an app is never on both lists for an instant.
+    match mode {
+        Mode::Never => {
+            set(blocked, true, gh0st_core::root::blocked_text)?;
+            set(always, false, gh0st_core::root::always_text)
+        }
+        Mode::Ask => {
+            set(always, false, gh0st_core::root::always_text)?;
+            set(blocked, false, gh0st_core::root::blocked_text)
+        }
+        Mode::Always => {
+            set(blocked, false, gh0st_core::root::blocked_text)?;
+            set(always, true, gh0st_core::root::always_text)
+        }
     }
-    gh0st_core::config::write_atomic(path, gh0st_core::root::blocked_text(&list).as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn parse(args: &[String]) -> Option<Verb> {
@@ -392,7 +419,9 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["nettools", s, o] if unsandboxed::is_stem(s) => Verb::NetTools(s.to_string(), on(o)?),
         ["net-tool"] => Verb::NetTool,
         ["net-tidy"] => Verb::NetTidy,
-        ["root", s, o] if unsandboxed::is_stem(s) => Verb::Root(s.to_string(), on(o)?),
+        ["root", s, m] if unsandboxed::is_stem(s) => {
+            Verb::Root(s.to_string(), gh0st_core::root::Mode::parse(m)?)
+        }
         ["root-run"] => Verb::RootRun,
         ["update-stop"] => Verb::UpdateStop,
         ["update-auto", s] => Verb::UpdateAuto(on(s)?),
@@ -1330,7 +1359,12 @@ fn act(v: Verb) -> Result<(), String> {
         ]),
         Verb::Isolation(stem, on) => set_unsandboxed(Path::new(unsandboxed::LIST), &stem, !on),
         Verb::NetTools(stem, on) => set_nettools(Path::new(nettools::GRANTED), &stem, on),
-        Verb::Root(stem, on) => set_root_blocked(Path::new(gh0st_core::root::BLOCKED), &stem, !on),
+        Verb::Root(stem, mode) => set_root_mode(
+            Path::new(gh0st_core::root::BLOCKED),
+            Path::new(gh0st_core::root::ALWAYS),
+            &stem,
+            mode,
+        ),
         Verb::RootRun => Ok(()),
         Verb::NetTool => Ok(()),
         Verb::NetTidy => {
@@ -1583,14 +1617,38 @@ mod tests {
     }
 
     #[test]
+    fn root_access_moves_an_app_between_roots_two_lists() {
+        use gh0st_core::root::Mode;
+        let d = std::env::temp_dir().join(format!("gh0st-root-mode-{}", std::process::id()));
+        let (b, a) = (d.join("root-blocked"), d.join("root-always"));
+        let lists = || {
+            // The test's lists aren't root's, so read them as text.
+            let has = |p: &std::path::Path| {
+                unsandboxed::parse(&std::fs::read_to_string(p).unwrap_or_default())
+                    .contains(&"znm".to_string())
+            };
+            (has(&b), has(&a))
+        };
+        set_root_mode(&b, &a, "znm", Mode::Always).unwrap();
+        assert_eq!(lists(), (false, true));
+        set_root_mode(&b, &a, "znm", Mode::Never).unwrap();
+        assert_eq!(lists(), (true, false), "never: off the no-password list");
+        set_root_mode(&b, &a, "znm", Mode::Ask).unwrap();
+        assert_eq!(lists(), (false, false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn root_access_takes_the_password_to_give_not_to_take_back() {
+        use gh0st_core::root::Mode;
         assert_eq!(
-            parse(&args("root zero-net-mon on")),
-            Some(Verb::Root("zero-net-mon".into(), true))
+            parse(&args("root zero-net-mon always")),
+            Some(Verb::Root("zero-net-mon".into(), Mode::Always))
         );
-        assert!(Verb::Root("zero-net-mon".into(), true).gated());
-        assert!(!Verb::Root("zero-net-mon".into(), false).gated());
-        assert_eq!(parse(&args("root ../x on")), None);
+        assert!(Verb::Root("zero-net-mon".into(), Mode::Always).gated());
+        assert!(!Verb::Root("zero-net-mon".into(), Mode::Never).gated());
+        assert_eq!(parse(&args("root ../x ask")), None);
+        assert_eq!(parse(&args("root x on")), None);
         assert_eq!(parse(&args("root x maybe")), None);
         assert_eq!(parse(&args("root-run")), Some(Verb::RootRun));
         assert!(!Verb::RootRun.gated());
