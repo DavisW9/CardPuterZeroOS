@@ -491,8 +491,12 @@ the same.
 - An action closes the menu, then acts. A row that opens a page shows a
   chevron.
 - A toggle flips in place on Enter, Z or C. A choice shows `‹ value ›` and
-  steps in place on Z and C; Enter steps forward. The menu stays open and
-  shows the new value, so a setting can be tried and tried again.
+  steps in place on Z and C. The menu stays open and shows the new value,
+  so a setting can be tried and tried again.
+- Enter on a choice lists every value under its name, the one set
+  checked. Up and Down move, Enter or a digit picks, Esc goes back to the
+  menu with nothing changed. Home's Layout and Sort, and every choice in
+  Settings, work the same way.
 - A row's key shows in a pill on the right. Pressing it while the menu is
   open picks the row.
 - A row that loses work asks first: the first press shows "Press again".

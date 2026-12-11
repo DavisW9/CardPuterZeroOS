@@ -4355,6 +4355,19 @@ impl Shell {
         if let Some(card) = self.home_menu.as_ref().and_then(|m| m.card.as_ref()) {
             card.draw(&mut self.canvas, &t);
         }
+        if let Some(p) = self.home_menu.as_mut().and_then(|m| m.pick.as_mut()) {
+            let list = widgets::PickList {
+                title: p.act.title(),
+                options: &p.options,
+                sel: p.sel,
+                current: Some(p.current),
+                first: p.first,
+            };
+            let body = widgets::body(&t);
+            let (first, rows) = widgets::pick_list(&mut self.canvas, &t, body, &list, None);
+            self.canvas.set_clip(self.canvas.bounds());
+            (p.first, p.rows) = (first, rows);
+        }
     }
 
     /// Where home's menu lies on screen now.
@@ -4377,6 +4390,7 @@ impl Shell {
             target,
             folders: self.home.folders(),
             card: None,
+            pick: None,
         };
         m.select(sel, &self.t, MenuAct::ALL.len());
         self.home_menu = Some(m);
@@ -5343,6 +5357,24 @@ impl Shell {
                 }
                 Press::Nothing
             }
+            Screen::Home if self.menu_pick() && self.power.is_none() => {
+                let p = self.home_menu.as_mut().and_then(|m| m.pick.as_mut());
+                let at = p.and_then(|p| {
+                    let i = p.rows.iter().find(|(_, r)| r.contains(x, y))?.0;
+                    p.sel = i;
+                    Some(i)
+                });
+                match at {
+                    Some(i) => {
+                        self.dirty = true;
+                        Press::PickRow(i)
+                    }
+                    None => {
+                        self.pointer_tap(code::ESC, now);
+                        Press::Nothing
+                    }
+                }
+            }
             Screen::Home if self.home_menu.is_some() && self.power.is_none() => {
                 if let Some(i) = self.menu_place().row_at(x, y) {
                     let t = self.t;
@@ -5456,6 +5488,16 @@ impl Shell {
                 let row = self.home.layout() == Layout::Row;
                 let on = row || self.home.item_at(x, y) == Some(i);
                 if home && on && self.home.index() == i {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
+            Press::PickRow(i) => {
+                let open = self.screen == Screen::Home && !self.app_front() && self.power.is_none();
+                let p = self.home_menu.as_ref().and_then(|m| m.pick.as_ref());
+                let on = p.is_some_and(|p| {
+                    p.sel == i && p.rows.iter().any(|(j, r)| *j == i && r.contains(x, y))
+                });
+                if open && on {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
@@ -5818,6 +5860,10 @@ impl Shell {
             self.folder_card_key(&k);
             return;
         }
+        if self.menu_pick() {
+            self.pick_key(&k);
+            return;
+        }
         if k.state != State::Press && k.state != State::Repeat {
             return;
         }
@@ -5865,6 +5911,10 @@ impl Shell {
                 self.home_menu = None;
                 None
             }
+            None if k.is(code::ENTER) && matches!(here, MenuAct::Layout | MenuAct::Sort) => {
+                self.open_pick(here);
+                None
+            }
             None if k.is(code::ENTER) => Some(here),
             None if k.is(code::TAB) => Some(MenuAct::Lock),
             None => match k.ch {
@@ -5904,6 +5954,92 @@ impl Shell {
             MenuAct::Notices => self.open_notices(Screen::Home),
             MenuAct::Lock => self.lock_now(rt::now_ms()),
             MenuAct::Power => self.power = Some(Power::default()),
+        }
+    }
+
+    fn menu_pick(&self) -> bool {
+        self.home_menu.as_ref().is_some_and(|m| m.pick.is_some())
+    }
+
+    /// Layout's or Sort's full list over the menu, on the value set.
+    fn open_pick(&mut self, act: MenuAct) {
+        let (options, current) = match act {
+            MenuAct::Layout => {
+                let all = [Layout::Grid, Layout::List, Layout::Row];
+                let now = all.iter().position(|&l| l == self.home.layout());
+                (all.map(|l| l.label().to_string()).to_vec(), now)
+            }
+            _ => {
+                let all = [Sort::Default, Sort::Name, Sort::Installed];
+                let now = all.iter().position(|&s| s == self.home.sort());
+                (all.map(|s| s.label().to_string()).to_vec(), now)
+            }
+        };
+        let current = current.unwrap_or(0);
+        if let Some(m) = self.home_menu.as_mut() {
+            m.pick = Some(HomePick {
+                act,
+                options,
+                current,
+                sel: current,
+                first: 0,
+                rows: Vec::new(),
+            });
+        }
+        self.dirty = true;
+    }
+
+    /// Up and Down move, Enter or a digit picks, Esc goes back to the menu.
+    fn pick_key(&mut self, k: &Key) {
+        enum Out {
+            Stay,
+            Back,
+            Picked(usize),
+        }
+        if k.state != State::Press && k.state != State::Repeat {
+            return;
+        }
+        let Some(p) = self.home_menu.as_mut().and_then(|m| m.pick.as_mut()) else {
+            return;
+        };
+        let n = p.options.len();
+        let out = match k.nav(true) {
+            Some(keys::Nav::Up) => {
+                p.sel = (p.sel + n - 1) % n;
+                Out::Stay
+            }
+            Some(keys::Nav::Down) => {
+                p.sel = (p.sel + 1) % n;
+                Out::Stay
+            }
+            Some(_) => Out::Stay,
+            None if k.state == State::Repeat => Out::Stay,
+            None if k.is(code::ESC) || k.ch == Some('8') => Out::Back,
+            None if k.is(code::ENTER) => Out::Picked(p.sel),
+            None => match k.ch.and_then(|c| c.to_digit(10)) {
+                Some(d @ 1..) if (d as usize) <= n => Out::Picked(d as usize - 1),
+                _ => Out::Stay,
+            },
+        };
+        let (act, current) = (p.act, p.current);
+        self.dirty = true;
+        match out {
+            Out::Stay => {}
+            Out::Back => {
+                if let Some(m) = self.home_menu.as_mut() {
+                    m.pick = None;
+                }
+            }
+            // Back on home, the change in sight.
+            Out::Picked(i) => {
+                self.home_menu = None;
+                let d = i as i32 - current as i32;
+                match act {
+                    _ if d == 0 => {}
+                    MenuAct::Layout => self.step_layout(d),
+                    _ => self.step_sort(d),
+                }
+            }
         }
     }
 
@@ -7700,6 +7836,14 @@ impl MenuAct {
     fn row(self) -> usize {
         MenuAct::ALL.iter().position(|&a| a == self).unwrap_or(0)
     }
+
+    /// The heading of its full list.
+    fn title(self) -> &'static str {
+        match self {
+            MenuAct::Layout => "Layout",
+            _ => "Sort",
+        }
+    }
 }
 
 /// Home's menu, open on 8.
@@ -7715,6 +7859,20 @@ struct HomeMenu {
     folders: Vec<String>,
     /// The folder's name, typed on a card over the menu.
     card: Option<FolderCard>,
+    /// Layout's or Sort's full list, over the menu.
+    pick: Option<HomePick>,
+}
+
+/// A choice of home's menu with every value listed, open on Enter.
+struct HomePick {
+    act: MenuAct,
+    options: Vec<String>,
+    /// The value set.
+    current: usize,
+    sel: usize,
+    first: usize,
+    /// Where each shown row was drawn, for a pointer.
+    rows: Vec<(usize, Rect)>,
 }
 
 impl HomeMenu {

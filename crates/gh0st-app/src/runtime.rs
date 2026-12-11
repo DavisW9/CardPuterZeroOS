@@ -8,6 +8,7 @@ use crate::hit::{HitMap, Pointer, PointerKind, Scroller, Target};
 use crate::key::{self, Key};
 use crate::menu::{Menu, Out, Sheet, SheetOut};
 use crate::page::{Cx, Job, JobEvent, Page, Request, Shared, Timer, Watch};
+use crate::picker::{Out as PickOut, Picker};
 use crate::ui::Ui;
 use gh0st_core::keys::code as keys_code;
 use gh0st_core::keys::{Keyboard, State};
@@ -184,6 +185,8 @@ fn is_paste(raw: &gh0st_core::keys::Key) -> bool {
 enum Overlay {
     None,
     Menu(Menu),
+    /// A choice's full list.
+    Pick(Picker),
     Help(Sheet),
     Dialog {
         id: u32,
@@ -573,6 +576,7 @@ impl Runtime {
                     | Request::Adopt(_)
                     | Request::NetTool { .. }
                     | Request::Ask(..)
+                    | Request::Choose(..)
                     | Request::Pick { .. }
                     | Request::ShowKeys
                     | Request::Back
@@ -794,6 +798,13 @@ impl Runtime {
                 Request::ShowKeys => {
                     self.overlay = Overlay::Help(self.help(owner, None));
                     self.dirty = true;
+                }
+                Request::Choose(id, title, options, current) => {
+                    let p = Picker::new(owner, id, &title, options, current, None);
+                    if !p.is_empty() {
+                        self.overlay = Overlay::Pick(p);
+                        self.dirty = true;
+                    }
                 }
             }
         }
@@ -1063,6 +1074,7 @@ impl Runtime {
                 };
                 let room = match (&self.overlay, e.target) {
                     (Overlay::Menu(m), _) => m.room(n > 0),
+                    (Overlay::Pick(p), _) => p.room(n > 0),
                     (_, Some(t @ Target::Row { at, .. })) if !covered => {
                         let at = at.saturating_add_signed(went);
                         match self.hits.scroller(t) {
@@ -1176,7 +1188,7 @@ impl Runtime {
             return;
         }
         match self.overlay {
-            Overlay::Menu(_) => return self.close_overlay(),
+            Overlay::Menu(_) | Overlay::Pick(_) => return self.close_overlay(),
             // Aimed at a frame behind the page, it would pick a row the
             // user never saw: Delete would act on the wrong file.
             Overlay::None if self.hits_key != self.frame_key() || self.stale() => return,
@@ -1235,7 +1247,10 @@ impl Runtime {
     /// for each one the pointer passes: a finger has no wheel. Nothing is
     /// clicked after. A press on a chip or a key stays a held key.
     fn cover_drag(&mut self, x: i32, y: i32, now: u64) {
-        if !matches!(self.overlay, Overlay::Menu(_) | Overlay::Help(_)) {
+        if !matches!(
+            self.overlay,
+            Overlay::Menu(_) | Overlay::Help(_) | Overlay::Pick(_)
+        ) {
             return;
         }
         let pitch = self.s.theme.m.line_h.max(1);
@@ -1979,6 +1994,7 @@ impl Runtime {
         let menu = match overlay {
             Overlay::Menu(m) => Some(m),
             Overlay::Help(s) => s.menu,
+            Overlay::Pick(p) => p.menu,
             Overlay::None | Overlay::Dialog { .. } => None,
         };
         // Back on a setting just changed, to change it again; anywhere else
@@ -2024,6 +2040,32 @@ impl Runtime {
         }
         match &mut self.overlay {
             Overlay::None | Overlay::Dialog { .. } => {}
+            Overlay::Pick(p) => {
+                let moved = raw.state != State::Release && raw.nav(true).is_some();
+                let (owner, id) = (p.owner, p.id);
+                match p.key(raw) {
+                    PickOut::Nothing if moved => self.sound(Sound::Move),
+                    PickOut::Nothing => {}
+                    // Back to the menu it came from, else the page.
+                    PickOut::Back => {
+                        self.sound(Sound::Back);
+                        if let Overlay::Pick(p) =
+                            std::mem::replace(&mut self.overlay, Overlay::None)
+                        {
+                            match p.menu {
+                                Some(m) => self.overlay = Overlay::Menu(m),
+                                None => self.close_overlay(),
+                            }
+                        }
+                        self.dirty = true;
+                    }
+                    PickOut::Picked(n) => {
+                        self.sound(Sound::Select);
+                        self.close_overlay();
+                        self.call(owner, now, |pg, cx| pg.command(id, Step::Nth(n), cx));
+                    }
+                }
+            }
             Overlay::Help(s) => match s.key(raw) {
                 SheetOut::Nothing => {}
                 // One level back: to the menu it came from, else the page.
@@ -2078,6 +2120,25 @@ impl Runtime {
                             let owner = m.owner;
                             self.overlay = Overlay::Help(self.help(owner, Some(m)));
                         }
+                    }
+                    Out::Choose(id) => {
+                        self.sound(Sound::Select);
+                        if let Overlay::Menu(m) =
+                            std::mem::replace(&mut self.overlay, Overlay::None)
+                        {
+                            let list = m.command(id).map(|c| {
+                                let opts = c.options.iter().map(|o| o.to_string()).collect();
+                                (c.label.to_string(), opts, c.current_option())
+                            });
+                            match list {
+                                Some((title, opts, cur)) => {
+                                    let p = Picker::new(m.owner, id, &title, opts, cur, Some(m));
+                                    self.overlay = Overlay::Pick(p);
+                                }
+                                None => self.overlay = Overlay::Menu(m),
+                            }
+                        }
+                        self.dirty = true;
                     }
                     Out::Run { id, step, close } => {
                         self.sound(Sound::Select);
@@ -2441,6 +2502,7 @@ impl Runtime {
             Overlay::None => (0, 0),
             Overlay::Menu(_) => (1, 0),
             Overlay::Help(_) => (2, 0),
+            Overlay::Pick(p) => (5, p.id),
             Overlay::Dialog { id, .. } => (3, *id),
         };
         (self.stack.len(), kind, id)
@@ -2489,6 +2551,7 @@ impl Runtime {
         match &self.overlay {
             Overlay::None => {}
             Overlay::Menu(m) => m.draw(&mut self.canvas, &t, panel, &mut self.hits, slide(true)),
+            Overlay::Pick(p) => p.draw(&mut self.canvas, &t, panel, &mut self.hits, slide(true)),
             Overlay::Help(s) => s.draw(&mut self.canvas, &t, panel),
             Overlay::Dialog { d, .. } => d.draw_marked(&mut self.canvas, &t, area, &mut self.hits),
         }
@@ -2578,7 +2641,7 @@ impl Runtime {
                 widgets::action_bar(&mut self.canvas, &t, &chips);
                 mark_chips(&mut self.hits, &t, &chips);
             }
-            Overlay::Help(_) => {
+            Overlay::Help(_) | Overlay::Pick(_) => {
                 let chips = [none, none, none, none, menu(Look::Normal)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
                 mark_chips(&mut self.hits, &t, &chips);

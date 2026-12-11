@@ -346,6 +346,23 @@ fn the_usb_cable_has_a_system_too() {
     );
 }
 
+#[test]
+fn enter_on_system_lists_every_system() {
+    let cable = FakeCable::new(UsbState::Connected);
+    let log = cable.log.clone();
+    let app = App::with(Box::new(FakeBt::new()), Box::new(cable), dir("usb-pick"));
+    let mut d = Driver::new(app);
+    // The USB row, its settings, System on to Linux, then Enter lists
+    // them: 2 is macOS.
+    d.wait(50)
+        .keys("e")
+        .wait(50)
+        .keys("x\nc\nc\nenter\n2\nf\nenter")
+        .wait(50);
+    d.keys("alt+c");
+    assert_eq!(pressed(&log), [(mods::LGUI, key::C)], "macOS picked");
+}
+
 static SWITCHED: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
 
 fn switch(blocked: bool) -> std::io::Result<()> {

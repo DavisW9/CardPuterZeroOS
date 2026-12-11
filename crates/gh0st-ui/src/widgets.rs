@@ -1508,6 +1508,71 @@ fn menu_selection(c: &mut Canvas, t: &Theme, r: Rect) {
     c.round_rect(r, t.m.radius, mix(t.c.surface, t.c.accent, 70));
 }
 
+/// A choice's full list, where a menu draws: what Enter on a `‹ value ›`
+/// row opens.
+pub struct PickList<'a> {
+    pub title: &'a str,
+    pub options: &'a [String],
+    pub sel: usize,
+    /// The one set, checked.
+    pub current: Option<usize>,
+    /// The first row shown last time, so the list doesn't jump.
+    pub first: usize,
+}
+
+/// Draws `p` over `panel`: the title as a heading, then the options, each
+/// with its digit up to 9. Returns the first row shown, and each shown
+/// row's index and rect for a pointer.
+pub fn pick_list(
+    c: &mut Canvas,
+    t: &Theme,
+    panel: Rect,
+    p: &PickList,
+    slide: Option<&Marquee>,
+) -> (usize, Vec<(usize, Rect)>) {
+    c.set_clip(panel);
+    c.fill(panel, t.c.bg);
+    let x = panel.x + t.m.margin;
+    let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
+    let (top, h) = (panel.y + 2, panel.h - 4);
+    let head = t.m.menu_head_h;
+    section(c, t, Rect::new(x, top + 2, w, head - 2), p.title);
+    let row_h = t.m.menu_row_h.max(1);
+    let fit = ((h - head) / row_h).max(1) as usize;
+    let n = p.options.len();
+    let mut first = p.first.min(p.sel);
+    if p.sel >= first + fit {
+        first = p.sel + 1 - fit;
+    }
+    first = first.min(n.saturating_sub(fit));
+    let keys_w = pills_w(t, "9");
+    let mut rows = Vec::new();
+    let mut y = top + head;
+    for (i, label) in p.options.iter().enumerate().skip(first).take(fit) {
+        let r = Rect::new(x, y, w, row_h);
+        let row = Row {
+            icon: None,
+            tint: t.c.accent,
+            label,
+            trailing: match p.current == Some(i) {
+                true => Trailing::Check,
+                false => Trailing::None,
+            },
+        };
+        let keys = if i < 9 {
+            (i + 1).to_string()
+        } else {
+            String::new()
+        };
+        menu_row(c, t, r, &row, &keys, keys_w, i == p.sel, false, slide);
+        rows.push((i, r));
+        y += row_h;
+    }
+    let track = Rect::new(x, top + head, w, h - head);
+    scrollbar(c, t, track, first, rows.len(), n);
+    (first, rows)
+}
+
 /// A row of an app menu: a list row with its keys in pills on the right,
 /// in a column `keys_w` wide so values line up. A `dim` row can't be used
 /// now.

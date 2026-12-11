@@ -1,5 +1,6 @@
 //! Settings > Apps > an app > Root access: Ask once by default. Never
-//! blocks the app's sudo at once, with no dialog; Always warns first. A
+//! blocks the app's sudo at once, with no dialog; Always warns first.
+//! Enter lists all three. A
 //! logging pkexec stands in for the helper, which here writes no list.
 
 use std::os::unix::fs::PermissionsExt;
@@ -69,5 +70,15 @@ fn root_access_asks_by_default_and_never_blocks_at_once() {
     d.keys("right").jobs(500);
     assert!(d.dialog().is_some(), "Always warns first");
     assert!(!ran().contains(" always"), "{}", ran());
+    d.keys("esc").jobs(500);
+    assert_eq!(d.dialog(), None);
+    // Enter: the full list, on Ask once. Esc changes nothing; 1 is Never.
+    let before = ran();
+    d.keys("enter\nesc").jobs(500);
+    assert_eq!(ran(), before, "Esc picks nothing");
+    d.keys("enter\n3").jobs(500);
+    assert!(d.dialog().is_some(), "Always from the list warns too");
+    d.keys("esc\nenter\n1").jobs(2_000);
+    assert_eq!(ran().matches(" never").count(), 2, "{}", ran());
     let _ = std::fs::remove_dir_all(&dir);
 }
