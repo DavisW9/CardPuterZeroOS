@@ -1521,7 +1521,7 @@ pub struct PickList<'a> {
 }
 
 /// Draws `p` over `panel`: the title as a heading, then the options, each
-/// with its digit up to 9. Returns the first row shown, and each shown
+/// with its digit up to 7, as 8 is the menu's key. Returns the first row shown, and each shown
 /// row's index and rect for a pointer.
 pub fn pick_list(
     c: &mut Canvas,
@@ -1545,7 +1545,7 @@ pub fn pick_list(
         first = p.sel + 1 - fit;
     }
     first = first.min(n.saturating_sub(fit));
-    let keys_w = pills_w(t, "9");
+    let keys_w = pills_w(t, "7");
     let mut rows = Vec::new();
     let mut y = top + head;
     for (i, label) in p.options.iter().enumerate().skip(first).take(fit) {
@@ -1559,7 +1559,7 @@ pub fn pick_list(
                 false => Trailing::None,
             },
         };
-        let keys = if i < 9 {
+        let keys = if i < 7 {
             (i + 1).to_string()
         } else {
             String::new()

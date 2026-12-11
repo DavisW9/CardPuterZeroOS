@@ -404,7 +404,8 @@ on any step.
 `.options(["Small", "Medium", "Large"])` gives a choice all its values, in
 order, named as its value is. Enter on its menu row then opens the full
 list over the menu, the value set checked. Up and Down move, Enter or a
-digit picks, and Esc goes back to the menu with nothing changed. Without
+digit from 1 to 7 picks, and Esc or 8 goes back to the menu with nothing
+changed. Without
 options Enter steps forward.
 
 ```rust

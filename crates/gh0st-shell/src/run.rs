@@ -5565,6 +5565,10 @@ impl Shell {
             .filter(|_| self.screen == Screen::Home)
         {
             Some(m) if m.card.is_some() => 0,
+            Some(HomeMenu { pick: Some(p), .. }) if n > 0 => {
+                p.options.len().saturating_sub(p.sel + 1)
+            }
+            Some(HomeMenu { pick: Some(p), .. }) => p.sel,
             Some(m) if n > 0 => MenuAct::ALL.len().saturating_sub(m.sel + 1),
             Some(m) => m.sel,
             None => usize::MAX,
@@ -6017,7 +6021,7 @@ impl Shell {
             None if k.is(code::ESC) || k.ch == Some('8') => Out::Back,
             None if k.is(code::ENTER) => Out::Picked(p.sel),
             None => match k.ch.and_then(|c| c.to_digit(10)) {
-                Some(d @ 1..) if (d as usize) <= n => Out::Picked(d as usize - 1),
+                Some(d @ 1..=7) if (d as usize) <= n => Out::Picked(d as usize - 1),
                 _ => Out::Stay,
             },
         };

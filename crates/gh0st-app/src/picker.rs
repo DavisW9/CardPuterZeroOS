@@ -1,8 +1,8 @@
 //! The full list of a choice: Enter on a `‹ value ›` row opens it over the
 //! page, the one set checked (docs/design.md, Lists and rows). Up and Down
-//! move, Enter or a digit picks, Esc goes back without a change. The pick
-//! reaches the page as [`Step::Nth`](crate::Step::Nth) on the choice's
-//! command id, as a key from a range would.
+//! move, Enter or a digit from 1 to 7 picks, Esc or 8 goes back without a
+//! change. The pick reaches the page as [`Step::Nth`](crate::Step::Nth) on
+//! the choice's command id, as a key from a range would.
 
 use crate::hit::{HitMap, Target};
 use crate::menu::Menu;
@@ -86,8 +86,10 @@ impl Picker {
             None => match (k.code, k.ch) {
                 (code::ESC, _) => return Out::Back,
                 (code::ENTER, _) => return Out::Picked(self.sel),
-                // 1 to 9 pick by place, as the rows read.
-                (_, Some(c @ '1'..='9')) if !k.ctrl && !k.alt && !k.fn_ => {
+                // 8 is the menu's key: it goes back, as it closes the menu.
+                (_, Some('8')) if !k.ctrl && !k.alt && !k.fn_ => return Out::Back,
+                // 1 to 7 pick by place, as the rows read.
+                (_, Some(c @ '1'..='7')) if !k.ctrl && !k.alt && !k.fn_ => {
                     let i = c as usize - '1' as usize;
                     if i < n {
                         return Out::Picked(i);
@@ -158,7 +160,8 @@ mod tests {
         let mut p = picker();
         assert_eq!(p.key(&key(code::ENTER, None)), Out::Picked(1));
         assert_eq!(p.key(&key(0, Some('3'))), Out::Picked(2));
-        assert_eq!(p.key(&key(0, Some('9'))), Out::Nothing, "no ninth");
+        assert_eq!(p.key(&key(0, Some('7'))), Out::Nothing, "no seventh");
+        assert_eq!(p.key(&key(0, Some('8'))), Out::Back, "8 as the menu's key");
         assert_eq!(p.key(&key(code::ESC, None)), Out::Back);
     }
 

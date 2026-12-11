@@ -494,8 +494,8 @@ the same.
   steps in place on Z and C. The menu stays open and shows the new value,
   so a setting can be tried and tried again.
 - Enter on a choice lists every value under its name, the one set
-  checked. Up and Down move, Enter or a digit picks, Esc goes back to the
-  menu with nothing changed. Home's Layout and Sort, and every choice in
+  checked. Up and Down move, Enter or a digit from 1 to 7 picks, Esc or 8
+  goes back to the menu with nothing changed. Home's Layout and Sort, and every choice in
   Settings, work the same way.
 - A row's key shows in a pill on the right. Pressing it while the menu is
   open picks the row.
