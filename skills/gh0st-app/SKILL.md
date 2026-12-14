@@ -83,7 +83,8 @@ device.
    only after the user types their password on the OS's own prompt,
    which names your command. One yes lasts until your app closes, so ask
    early: the first `sudo` should come while your app is in front, since
-   from behind, or under the lock, it fails unasked. Never expect `sudo`
+   from behind, or under the lock, it fails unasked. Put no short timeout
+   on it: the clock runs while the user types. Never expect `sudo`
    without a password: no sudoers file, no `NOPASSWD` (rule 15). `sudo
    -n` asks all the same. The user can say no, or block your app's
    `sudo` in Settings; then it exits 1 for the rest of the run, so show

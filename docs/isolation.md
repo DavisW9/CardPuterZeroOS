@@ -176,6 +176,9 @@ it takes neither. Our apps have no choice.
   app and the command. The password goes from the shell to the helper and
   never through the app. The helper checks it with the waits every verb
   has; three wrong ones are a no.
+- While the prompt is up the app is parked, so a sudo it gives only a
+  few seconds can't time out under it. If the app gives up on that sudo
+  as it resumes, its next one runs unasked.
 - An app set to Always skips the rest: the helper runs its command.
 - A right password holds for the whole run of the app (its PID
   namespace, that namespace's first process and the cgroup), until it

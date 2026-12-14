@@ -470,7 +470,10 @@ fn the_look_rows_full_list_picks_one_and_keeps_it() {
     let (mut drv, _) = start(Source::Fake { camera: true }, "look-list");
     // Mode, Zoom, Light, Gallery, Timer, Grid, then Look.
     let look = "8\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nenter";
-    drv.keys(look).keys("9").pump(50);
+    // Digits stop at 7: the ninth row is reached with Down.
+    drv.keys(look)
+        .keys("fn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nenter")
+        .pump(50);
     assert!(!drv.menu_open());
     assert_eq!(saved_look(&drv).as_deref(), Some("faded"));
     drv.keys(look).keys("2").pump(50);
