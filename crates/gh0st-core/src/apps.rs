@@ -4,11 +4,8 @@
 
 use crate::config::Config;
 use crate::desktop::{self, DesktopEntry};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// Stock caps the list at 128 desktop apps.
-pub const MAX_APPS: usize = 128;
 
 pub struct Dirs {
     /// Ours, scanned first: Settings, the Store entry.
@@ -529,6 +526,9 @@ pub fn scan_all(
     executable: impl Fn(&Path) -> bool + Copy,
 ) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
+    // Sets, not a pass over the list for each of hundreds of files.
+    let mut files_seen: HashSet<String> = HashSet::new();
+    let mut execs: HashSet<String> = HashSet::new();
     let mut seq = 0;
     for (dir, ours) in [(&dirs.ours, true), (&dirs.stock, false)] {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -544,7 +544,7 @@ pub fn scan_all(
         files.sort();
         for (file, path) in files {
             seq += 1;
-            if apps.iter().any(|a| a.file == file) {
+            if files_seen.contains(&file) {
                 continue;
             }
             let Some(entry) = std::fs::read_to_string(&path)
@@ -559,7 +559,7 @@ pub fn scan_all(
             if !entry.try_exec.is_empty() && !executable(Path::new(&entry.try_exec)) {
                 continue;
             }
-            if apps.iter().any(|a| a.entry.exec == entry.exec) {
+            if !execs.insert(entry.exec.clone()) {
                 continue;
             }
             let shown = match config.get_int(&stock_key(&file)) {
@@ -573,6 +573,7 @@ pub fn scan_all(
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(u64::MAX);
+            files_seen.insert(file.clone());
             apps.push(App {
                 file,
                 entry,
@@ -582,9 +583,6 @@ pub fn scan_all(
                 mtime,
                 seq,
             });
-            if apps.len() == MAX_APPS {
-                break;
-            }
         }
     }
     sort(&mut apps);
@@ -614,7 +612,7 @@ fn resolve_icon(icon: &str, root: &Path) -> IconRef {
 /// The stock order, then the rest oldest install first (the Store rewrites
 /// a `.desktop` on install, so mtime is install time).
 fn sort(apps: &mut [App]) {
-    apps.sort_by_key(|a| {
+    apps.sort_by_cached_key(|a| {
         let known = order_of(&a.entry.name).unwrap_or(usize::MAX);
         (known, a.mtime, a.seq)
     });
@@ -875,6 +873,24 @@ mod tests {
         assert_eq!(names(&scan_with(&t.dirs(), &c, |_| true)), ["ZClaw"]);
         let all = scan_all(&t.dirs(), &c, |_| true);
         assert_eq!(all.iter().filter(|a| !a.shown).count(), 1, "Music, hidden");
+    }
+
+    #[test]
+    fn hundreds_of_apps_all_show() {
+        let t = Tree::new("many");
+        for i in 0..300 {
+            let file = format!("app{i:03}.desktop");
+            t.add(
+                "stock",
+                &file,
+                &format!("App {i}"),
+                &format!("/bin/app{i}"),
+                "",
+            );
+        }
+        let apps = scan_with(&t.dirs(), &Config::default(), |_| true);
+        assert_eq!(apps.len(), 300);
+        assert!(apps.iter().any(|a| a.file == "app299.desktop"));
     }
 
     #[test]

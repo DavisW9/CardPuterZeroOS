@@ -2219,7 +2219,7 @@ impl Shell {
             })
             .collect();
         self.apps = apps;
-        let live: Vec<&PathBuf> = self
+        let live: std::collections::HashSet<&PathBuf> = self
             .apps
             .iter()
             .filter_map(|a| match &a.icon {
@@ -2240,7 +2240,7 @@ impl Shell {
         {
             return Some(p.clone());
         }
-        let Ok(Icon::Picture(p)) = Icon::picture(path, &self.t) else {
+        let Ok(Icon::Picture(p)) = Icon::picture(path) else {
             return None;
         };
         self.pictures.insert(path.to_path_buf(), (mtime, p.clone()));

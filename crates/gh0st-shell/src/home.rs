@@ -27,7 +27,7 @@ use gh0st_ui::image::Image;
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -198,55 +198,98 @@ pub enum Icon {
     System { name: &'static str },
     /// A baked symbol on a badge in theme tint `tint`.
     Symbol { name: &'static str, tint: usize },
-    /// The app's own PNG, scaled once for each badge size. Shared, so a
-    /// rescan reuses it instead of decoding again.
+    /// The app's own PNG. Shared, so a rescan reuses it instead of decoding
+    /// again.
     Picture(Rc<Picture>),
     /// No usable icon: the first letter of the name.
     Letter { tint: usize },
 }
 
 pub struct Picture {
+    /// Empty for a folder's art, which has no file.
+    path: PathBuf,
+    /// Decoded the first time the picture draws, so a list of hundreds costs
+    /// a header read for each app until the user scrolls to it.
+    art: OnceCell<Option<Art>>,
+}
+
+/// A picture scaled once for each badge size.
+pub struct Art {
     pub large: Image,
     pub small: Image,
     /// For a top-bar slot.
     pub tiny: Image,
-    path: PathBuf,
-    /// The row layout's centre and side cards: decoded the first time the
-    /// row draws, so the other layouts never hold them.
-    row: OnceCell<Option<(Image, Image)>>,
+}
+
+/// The large and small badges' picture sizes, an inset inside each, and a
+/// bar slot's.
+#[derive(Clone, Copy)]
+pub struct ArtSizes {
+    large: i32,
+    small: i32,
+    tiny: i32,
+}
+
+impl ArtSizes {
+    pub fn new(t: &Theme) -> ArtSizes {
+        ArtSizes {
+            large: t.m.badge - 6,
+            small: t.m.badge_small - 4,
+            tiny: t.m.slot_icon,
+        }
+    }
 }
 
 impl Picture {
-    /// The picture fills the card, its corners rounded as the card's, so
-    /// an app's square art reads as a card, as in stock's slider.
-    fn row(&self, t: &Theme) -> Option<&(Image, Image)> {
-        self.row
+    pub fn art(&self, s: ArtSizes) -> Option<&Art> {
+        self.art
             .get_or_init(|| {
-                let card = |size: i32| {
-                    let mut img = Image::load_png(&self.path, size as u32).ok()?;
-                    img.round(t.m.row_card_r * size / t.m.row_card);
-                    Some(img)
-                };
-                Some((card(t.m.row_card)?, card(t.m.row_card_side)?))
+                if self.path.as_os_str().is_empty() {
+                    return None;
+                }
+                let sizes = [s.large, s.small, s.tiny].map(|v| v as u32);
+                let [large, small, tiny] = gh0st_ui::image::load_png_sizes(&self.path, &sizes)
+                    .ok()?
+                    .try_into()
+                    .ok()?;
+                Some(Art { large, small, tiny })
             })
             .as_ref()
     }
 }
 
+/// The row layout's centre and side cards for a picture. The picture fills
+/// the card, its corners rounded as the card's, so an app's square art
+/// reads as a card, as in stock's slider.
+pub type Cards = (Image, Image);
+
+/// A picture's cards; None once they failed, so the file isn't read again.
+type CardsFor = (Rc<Picture>, Option<Rc<Cards>>);
+
+/// Cards kept decoded: the row shows five at most, mid-slide.
+const ROW_CARDS: usize = 8;
+
+fn row_cards(path: &std::path::Path, t: &Theme) -> Option<Cards> {
+    let sizes = [t.m.row_card, t.m.row_card_side];
+    let [mut big, mut side] = gh0st_ui::image::load_png_sizes(path, &sizes.map(|v| v as u32))
+        .ok()?
+        .try_into()
+        .ok()?;
+    big.round(t.m.row_card_r);
+    side.round(t.m.row_card_r * t.m.row_card_side / t.m.row_card);
+    Some((big, side))
+}
+
 impl Icon {
-    /// Loads a PNG for both badge sizes, leaving an inset inside each, and
-    /// for a bar slot.
-    pub fn picture(path: &std::path::Path, t: &Theme) -> Result<Icon, String> {
-        let (large, small) = art_sizes(t);
-        let large = Image::load_png(path, large as u32)?;
-        let small = Image::load_png(path, small as u32)?;
-        let tiny = Image::load_png(path, t.m.slot_icon as u32)?;
+    /// An app's own PNG, decoded when it first draws. Only its header is read
+    /// now: a file that isn't a PNG gets a letter instead.
+    pub fn picture(path: &std::path::Path) -> Result<Icon, String> {
+        if !gh0st_ui::image::png_file_ok(path) {
+            return Err(format!("{}: not a usable PNG", path.display()));
+        }
         Ok(Icon::Picture(Rc::new(Picture {
-            large,
-            small,
-            tiny,
             path: path.to_path_buf(),
-            row: OnceCell::new(),
+            art: OnceCell::new(),
         })))
     }
 }
@@ -392,8 +435,11 @@ pub struct Home {
     /// First item of `shown` on screen.
     top: usize,
     geo: Geo,
-    /// The large and small badges' picture sizes, for folder art.
-    art: (i32, i32),
+    /// Picture sizes, for folder art.
+    art: ArtSizes,
+    /// The row's cards, most recent first: decoded as they come into view,
+    /// so a row of hundreds holds a handful.
+    cards: RefCell<Vec<CardsFor>>,
     animations: bool,
     anim: Option<Anim>,
     /// The selected name, sliding once when it is too long.
@@ -409,14 +455,15 @@ impl Home {
             sort: Sort::Default,
             mode: Mode::Nav,
             query: LineEdit::new(),
-            entries: with_folders(entries, art_sizes(t)),
+            entries: with_folders(entries, ArtSizes::new(t)),
             pins: pins.to_vec(),
             open: None,
             shown: Vec::new(),
             selected: 0,
             top: 0,
             geo: Geo::new(t),
-            art: art_sizes(t),
+            art: ArtSizes::new(t),
+            cards: RefCell::new(Vec::new()),
             animations: true,
             marquee: Marquee::default(),
             covered: false,
@@ -519,6 +566,9 @@ impl Home {
     pub fn set_layout(&mut self, layout: Layout) {
         if layout != self.layout {
             self.anim = None;
+        }
+        if layout != Layout::Row {
+            self.cards.get_mut().clear();
         }
         self.layout = layout;
         self.keep_visible();
@@ -1085,6 +1135,28 @@ impl Home {
     /// side, each with its name under it. Mid-slide, each card moves and
     /// grows or shrinks from one place `dir` over, and the ones leaving or
     /// arriving come from off the screen.
+    /// `icon`'s row cards, decoded the first time it comes into view. None:
+    /// not a picture with a file, so the row draws the large art.
+    fn cards(&self, t: &Theme, icon: &Icon) -> Option<Rc<Cards>> {
+        let Icon::Picture(p) = icon else {
+            return None;
+        };
+        if p.path.as_os_str().is_empty() {
+            return None;
+        }
+        let mut cards = self.cards.borrow_mut();
+        if let Some(i) = cards.iter().position(|(q, _)| Rc::ptr_eq(q, p)) {
+            let hit = cards.remove(i);
+            let out = hit.1.clone();
+            cards.insert(0, hit);
+            return out;
+        }
+        let made = row_cards(&p.path, t).map(Rc::new);
+        cards.insert(0, (p.clone(), made.clone()));
+        cards.truncate(ROW_CARDS);
+        made
+    }
+
     fn draw_row(&self, c: &mut Canvas, t: &Theme, now: u64, slide: Option<&Marquee>) {
         let (dir, p) = match self.anim {
             Some(
@@ -1109,12 +1181,12 @@ impl Home {
             let r = Rect::new(r.x + dx, r.y, r.w, r.h);
             let centre = k == 0;
             let e = &self.entries[self.shown[index]];
-            let size = if r.w >= (self.geo.row_card + self.geo.row_card_side) / 2 {
-                Size::Row
-            } else {
-                Size::RowSide
+            let big = r.w >= (self.geo.row_card + self.geo.row_card_side) / 2;
+            let cards = self.cards(t, &e.icon);
+            let v = match &cards {
+                Some(c) => Visual::Image(if big { &c.0 } else { &c.1 }),
+                None => visual(t, &e.icon, &e.name, Size::Large),
             };
-            let v = visual(t, &e.icon, &e.name, size);
             widgets::badge(c, t, r, &v, centre);
             widgets::count_badge(c, t, r, e.count);
             let f = if centre { t.f.small_bold } else { t.f.small };
@@ -1185,12 +1257,6 @@ impl Home {
     }
 }
 
-/// The large and small badges' picture sizes, an inset inside each: an
-/// app's own and a folder's art.
-fn art_sizes(t: &Theme) -> (i32, i32) {
-    (t.m.badge - 6, t.m.badge_small - 4)
-}
-
 /// An item's line in the pins file: an app's file, or `folder:<name>`.
 pub fn pin_key(e: &Entry) -> String {
     if e.is_folder {
@@ -1211,7 +1277,7 @@ fn folder_count(entries: &[Entry], name: &str) -> u32 {
 
 /// Home's apps with a tile for each folder, where the folder's first app
 /// sits in the app order. Pins don't change that order.
-fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
+fn with_folders(apps: Vec<Entry>, art: ArtSizes) -> Vec<Entry> {
     let mut tiles: Vec<Entry> = Vec::new();
     for (i, e) in apps.iter().enumerate() {
         if e.folder.is_empty() || tiles.iter().any(|t| t.id == e.folder) {
@@ -1244,28 +1310,28 @@ fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
 /// A folder's icon: its first four apps' pictures in a 2x2, as a phone
 /// draws one. Symbols and letters don't shrink well, so a folder of those
 /// alone shows the folder symbol in the theme's colours.
-fn folder_icon(apps: &[&Entry], (large, small): (i32, i32)) -> Icon {
-    let pics: Vec<&Picture> = apps
+fn folder_icon(apps: &[&Entry], sizes: ArtSizes) -> Icon {
+    let arts: Vec<&Art> = apps
         .iter()
         .filter_map(|e| match &e.icon {
-            Icon::Picture(p) => Some(p.as_ref()),
+            Icon::Picture(p) => p.art(sizes),
             _ => None,
         })
         .take(4)
         .collect();
-    if pics.is_empty() {
+    if arts.is_empty() {
         return Icon::System { name: "folder" };
     }
-    let big: Vec<&Image> = pics.iter().map(|p| &p.large).collect();
-    let little: Vec<&Image> = pics.iter().map(|p| &p.small).collect();
-    let small_art = quad(&little, small);
+    let big: Vec<&Image> = arts.iter().map(|a| &a.large).collect();
+    let little: Vec<&Image> = arts.iter().map(|a| &a.small).collect();
+    let art = Art {
+        large: quad(&big, sizes.large),
+        small: quad(&little, sizes.small),
+        tiny: quad(&little, sizes.small),
+    };
     Icon::Picture(Rc::new(Picture {
-        large: quad(&big, large),
-        tiny: quad(&little, small),
-        small: small_art,
         path: PathBuf::new(),
-        // No file to load a card from: the row draws the large art.
-        row: OnceCell::from(None),
+        art: OnceCell::from(Some(art)),
     }))
 }
 
@@ -1332,10 +1398,6 @@ fn shrink(img: &Image, q: i32) -> Image {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
-    /// The row layout's centre card.
-    Row,
-    /// The row layout's side cards.
-    RowSide,
     /// A grid tile or switcher card.
     Large,
     /// A list row.
@@ -1353,13 +1415,18 @@ pub fn visual<'a>(t: &Theme, icon: &'a Icon, name: &str, size: Size) -> Visual<'
             icon: name,
             tint: tint(*i),
         },
-        Icon::Picture(p) => Visual::Image(match size {
-            Size::Row => p.row(t).map_or(&p.large, |r| &r.0),
-            Size::RowSide => p.row(t).map_or(&p.large, |r| &r.1),
-            Size::Large => &p.large,
-            Size::Small => &p.small,
-            Size::Tiny => &p.tiny,
-        }),
+        Icon::Picture(p) => match p.art(ArtSizes::new(t)) {
+            Some(a) => Visual::Image(match size {
+                Size::Large => &a.large,
+                Size::Small => &a.small,
+                Size::Tiny => &a.tiny,
+            }),
+            // The file changed or went since the header read.
+            None => Visual::Letter {
+                ch: name.chars().next().unwrap_or('?'),
+                tint: tint(name.len()),
+            },
+        },
         Icon::Letter { tint: i } => Visual::Letter {
             ch: name.chars().next().unwrap_or('?'),
             tint: tint(*i),
@@ -1386,6 +1453,62 @@ mod tests {
             })
             .collect();
         Home::new(entries, &[], layout, &Theme::default())
+    }
+
+    #[test]
+    fn pictures_decode_when_drawn_and_the_row_keeps_a_handful_of_cards() {
+        let dir = std::env::temp_dir().join(format!("gh0st-pics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("art.png");
+        gh0st_ui::snapshot::write_png(&Canvas::new(8, 8), &png, 1).unwrap();
+        let entries: Vec<Entry> = (0..40)
+            .map(|i| {
+                let path = dir.join(format!("{i}.png"));
+                std::fs::copy(&png, &path).unwrap();
+                Entry {
+                    id: format!("app{i}"),
+                    name: format!("App {i}"),
+                    note: String::new(),
+                    icon: Icon::picture(&path).unwrap(),
+                    count: 0,
+                    folder: String::new(),
+                    is_folder: false,
+                    seen: 0,
+                }
+            })
+            .collect();
+        let decoded = |h: &Home| {
+            h.entries
+                .iter()
+                .filter(|e| matches!(&e.icon, Icon::Picture(p) if p.art.get().is_some()))
+                .count()
+        };
+        let mut h = Home::new(entries, &[], Layout::Row, &Theme::default());
+        h.set_animations(false);
+        assert_eq!(decoded(&h), 0, "nothing decodes before a frame");
+        for i in 0..40 {
+            h.select(i);
+            frame(&h, 0);
+        }
+        assert!(h.cards.borrow().len() <= ROW_CARDS);
+        assert_eq!(decoded(&h), 0, "the row draws cards, not badge art");
+        h.set_layout(Layout::Grid);
+        assert!(h.cards.borrow().is_empty());
+        frame(&h, 0);
+        let n = decoded(&h);
+        assert!(n > 0 && n <= h.per_screen(), "{n}: one page of the grid");
+        // A file broken since its header read draws a letter, not a panic.
+        let Icon::Picture(p) = &h.entries[0].icon else {
+            panic!("a picture");
+        };
+        assert!(p.art.get().is_none(), "off the last page");
+        std::fs::write(&p.path, b"\x89PNG\r\n\x1a\nbroken").unwrap();
+        let t = Theme::default();
+        assert!(matches!(
+            visual(&t, &h.entries[0].icon, "App 0", Size::Large),
+            Visual::Letter { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
