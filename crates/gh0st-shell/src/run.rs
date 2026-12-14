@@ -79,6 +79,9 @@ const TOAST_MS: u64 = 1500;
 /// A notice stays a little longer: it has two parts to read.
 const NOTICE_TOAST_MS: u64 = 3000;
 const RESCAN_DEBOUNCE_MS: u64 = 300;
+/// dpkg's database: its status file is rewritten at the end of every run.
+#[cfg(target_os = "linux")]
+const DPKG_DIR: &str = "/var/lib/dpkg";
 /// The switcher's figures: the first CPU reading after this, then one every
 /// `STATS_MS`. Read only while the switcher shows. 250 ms is 100 ticks over
 /// four cores at `CLK_TCK` 100: whole percents, as shown.
@@ -7299,7 +7302,11 @@ fn stale_ask(retry: bool) -> Ask {
 
 #[cfg(target_os = "linux")]
 fn watches(d: &Dirs) -> Vec<(Wake, Watch)> {
-    let apps = Watch::dirs(&[d.ours.as_path(), d.stock.as_path()]).map(|w| (Wake::Apps, w));
+    // dpkg renames a package's files in archive order, so its desktop file
+    // can land before its Exec or icon. dpkg rewrites its status last, once
+    // every file is in place: that wakes a rescan which finds the app whole.
+    let apps = Watch::dirs(&[d.ours.as_path(), d.stock.as_path(), Path::new(DPKG_DIR)])
+        .map(|w| (Wake::Apps, w));
     let power = Watch::uevents().map(|w| (Wake::Status, w));
     let links = Watch::links().map(|w| (Wake::Status, w));
     // The apps' folder is made here, so it is there to watch.
