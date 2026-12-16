@@ -41,7 +41,7 @@
 //!     gh0st-helper update-auto on|off            password
 //!     gh0st-helper update-channel stable|edge    password
 //!     gh0st-helper apt-clean
-//!     gh0st-helper store-refresh
+//!     gh0st-helper store-refresh [--mirror auto|github|china]
 //!     gh0st-helper store-install [--mirror auto|github|china] PKG[=VER]...   password
 //!     gh0st-helper store-remove PKG              password
 //!     gh0st-helper store-upgrade [--mirror auto|github|china]          password
@@ -178,7 +178,7 @@ pub enum Verb {
     AptClean,
     /// The Store's engine (docs/store.md): the helper checks the job
     /// against the engine's catalog, writes it, and starts the unit.
-    StoreRefresh,
+    StoreRefresh(Mirror),
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
     StoreUpgrade(Mirror),
@@ -277,7 +277,7 @@ impl Verb {
             | Verb::UpdateCheck
             | Verb::UpdateStop
             | Verb::AptClean
-            | Verb::StoreRefresh => false,
+            | Verb::StoreRefresh(_) => false,
         }
     }
 
@@ -428,7 +428,8 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["update-channel", "stable"] => Verb::UpdateChannel(false),
         ["update-channel", "edge"] => Verb::UpdateChannel(true),
         ["apt-clean"] => Verb::AptClean,
-        ["store-refresh"] => Verb::StoreRefresh,
+        ["store-refresh"] => Verb::StoreRefresh(Mirror::Auto),
+        ["store-refresh", "--mirror", m] => Verb::StoreRefresh(Mirror::parse(m)?),
         ["store-remove", p] if store::is_package(p) => Verb::StoreRemove(p.to_string()),
         ["store-upgrade"] => Verb::StoreUpgrade(Mirror::Auto),
         ["store-upgrade", "--mirror", m] => Verb::StoreUpgrade(Mirror::parse(m)?),
@@ -1411,7 +1412,7 @@ fn act(v: Verb) -> Result<(), String> {
             ])
         }
         Verb::AptClean => run(&["apt-get", "clean"]),
-        Verb::StoreRefresh => store_job(Job::Refresh, Mirror::Auto),
+        Verb::StoreRefresh(m) => store_job(Job::Refresh, m),
         Verb::StoreInstall(m, pkgs) => {
             listed(&pkgs)?;
             store_job(Job::Install(pkgs), m)
@@ -1510,7 +1511,7 @@ pub fn main(args: &[String]) -> i32 {
              hotspot security wpa3|mixed | power off|reboot | update-check | update-install | update-autoremove | isolation STEM on|off | nettools STEM on|off | net-tool | net-tidy | \
              root STEM on|off | root-run | \
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
-             store-refresh | store-install [--mirror auto|github|china] PKG... | \
+             store-refresh [--mirror auto|github|china] | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
              user-create NAME | setup-finish | files-worker | \
              drive mount NAME | drive eject DISK | drive tidy"
@@ -1700,7 +1701,16 @@ mod tests {
 
     #[test]
     fn store_verbs_take_package_names_only() {
-        assert_eq!(parse(&args("store-refresh")), Some(Verb::StoreRefresh));
+        assert_eq!(
+            parse(&args("store-refresh")),
+            Some(Verb::StoreRefresh(Mirror::Auto))
+        );
+        assert_eq!(
+            parse(&args("store-refresh --mirror china")),
+            Some(Verb::StoreRefresh(Mirror::China))
+        );
+        assert_eq!(parse(&args("store-refresh --mirror mars")), None);
+        assert_eq!(parse(&args("store-refresh china")), None);
         assert_eq!(
             parse(&args(
                 "store-install --mirror china acidzero zsnake acidzero"
@@ -1744,7 +1754,7 @@ mod tests {
             assert_eq!(parse(&args(bad)), None, "{bad}");
         }
         assert!(Verb::StoreInstall(Mirror::Auto, vec![]).gated());
-        assert!(!Verb::StoreRefresh.gated());
+        assert!(!Verb::StoreRefresh(Mirror::Auto).gated());
     }
 
     #[test]

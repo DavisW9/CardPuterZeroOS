@@ -426,7 +426,9 @@ impl Store {
         }
         self.refresh_asked = true;
         self.starting_for(Work::Refresh);
-        self.helper.run(cx, REFRESH, &["store-refresh"]);
+        let m = self.mirror.word();
+        self.helper
+            .run(cx, REFRESH, &["store-refresh", "--mirror", m]);
     }
 
     /// Enter on an app: install, update or open it.

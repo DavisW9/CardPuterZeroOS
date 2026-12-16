@@ -195,5 +195,11 @@ fn install_with_the_password_and_queue_the_next() {
     assert!(!d.menu_open());
     let config = std::fs::read_to_string(d.home().with_file_name("config.json")).unwrap();
     assert!(config.contains("\"mirror\": \"china\""), "{config}");
+
+    // A refresh asks that mirror for the list.
+    d.keys("r");
+    d.jobs(5000);
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("store-refresh --mirror china"), "{calls}");
     let _ = std::fs::remove_dir_all(&dir);
 }
