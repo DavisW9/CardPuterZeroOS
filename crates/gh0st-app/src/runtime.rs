@@ -162,11 +162,9 @@ impl Bar {
     /// may have changed.
     fn links(&mut self) {
         self.bluetooth = status::bluetooth();
-        self.net = match status::network(
-            std::path::Path::new("/sys/class/net"),
-            std::path::Path::new("/proc/net/wireless"),
-        ) {
+        self.net = match status::network() {
             status::Net::None => Net::None,
+            status::Net::Off => Net::Off,
             status::Net::Wifi(b) => Net::Wifi(b),
             status::Net::Ethernet => Net::Ethernet,
             status::Net::Hotspot => Net::Hotspot,

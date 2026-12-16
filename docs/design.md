@@ -207,9 +207,10 @@ the front one underlined, as the shell shows open apps.
 2. The battery and its percent. It fills in `warning` at 20% and `critical`
    at 5%, where the percent turns `critical` too. A bolt shows while it
    charges.
-3. The network: Wi-Fi bars, a cable, or a struck-out Wi-Fi when there is
-   neither. While the hotspot runs, its radio tower, ahead of a cable, so
-   it is never on unseen.
+3. The network: Wi-Fi bars, a cable, or a struck-out Wi-Fi while Wi-Fi is
+   on with no network. With Wi-Fi off and no cable, nothing. While the
+   hotspot runs, its radio tower, ahead of a cable, so it is never on
+   unseen.
 4. A crosshair in `warning` while a Network tool runs (`kali.md`). It
    shows wherever the top bar does, the lock screen too.
 5. Bluetooth, while it is on.

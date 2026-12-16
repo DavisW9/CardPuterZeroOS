@@ -14,7 +14,10 @@ use crate::theme::{self, Theme, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Net {
+    /// Wi-Fi is on, and nothing is connected.
     None,
+    /// Wi-Fi is off and there is no cable: no icon.
+    Off,
     /// Signal 0-4 bars.
     Wifi(u8),
     Ethernet,
@@ -254,6 +257,7 @@ fn draw_status(
             icon::draw(c, "radio-tower", IconSize::Tiny, x, inner.y + 2, t.c.fg);
             x -= 8;
         }
+        Net::Off => {}
     }
     if s.tools {
         x -= 12;
@@ -3053,6 +3057,43 @@ mod tests {
         // Left to right, apart.
         let slots: Vec<Rect> = spots.iter().skip(1).map(|s| s.0).collect();
         assert!(slots.windows(2).all(|w| w[0].right() <= w[1].x));
+    }
+
+    #[test]
+    fn wifi_off_leaves_no_icon_and_no_gap() {
+        let t = Theme::new(PALETTES[0]);
+        let draw = |net: Net, notices: u8| {
+            let s = Status {
+                dock: &[],
+                front: None,
+                icon: "",
+                title: "",
+                context: "",
+                tabs: &[],
+                front_tab: 0,
+                item: None,
+                clock: "12:00",
+                battery: None,
+                net,
+                bluetooth: false,
+                tools: false,
+                root: false,
+                notices,
+            };
+            let mut c = Canvas::new(t.m.width, t.m.bar_h);
+            status_bar(&mut c, &t, &s);
+            (c, status_spots(&t, &s)[0].0)
+        };
+        let bell = |net| draw(net, 1).1;
+        assert_eq!(bell(Net::Off).x, bell(Net::None).x + 12 + 8, "no gap");
+        // With no bell, nothing from mid-bar to the clock.
+        let clock = t.m.width - t.m.pad - t.f.small_bold.measure("12:00");
+        let inked = |net| {
+            let (c, _) = draw(net, 0);
+            (t.m.width / 2..clock - 1).any(|x| (0..t.m.bar_h - 1).any(|y| c.get(x, y) != t.c.bg))
+        };
+        assert!(inked(Net::None), "on, not connected: struck out");
+        assert!(!inked(Net::Off));
     }
 
     #[test]

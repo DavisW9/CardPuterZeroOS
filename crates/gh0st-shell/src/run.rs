@@ -2299,7 +2299,7 @@ impl Shell {
         self.clock = clock;
         self.clock_at = at;
         self.battery = self.battery_dir.as_deref().and_then(battery::sample);
-        self.net = status::network(Path::new("/sys/class/net"), Path::new("/proc/net/wireless"));
+        self.net = status::network();
         self.bluetooth = status::bluetooth();
         let before = self.low.warning();
         let w = self.low.update(self.battery, rt::now_ms());
@@ -7614,6 +7614,7 @@ fn status_of<'a>(
         }),
         net: match net {
             Net::None => widgets::Net::None,
+            Net::Off => widgets::Net::Off,
             Net::Wifi(l) => widgets::Net::Wifi(l),
             Net::Ethernet => widgets::Net::Ethernet,
             Net::Hotspot => widgets::Net::Hotspot,
