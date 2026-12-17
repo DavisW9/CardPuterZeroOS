@@ -2482,14 +2482,20 @@ impl Shell {
                 for sig in self.signals.drain() {
                     match sig {
                         libc::SIGCHLD => self.reap(),
-                        // `pkill -HUP gh0st`: read config.json again (dark time,
-                        // lock, Wi-Fi in the dark) and the apps.
+                        // Another program changed the settings or the apps.
+                        // How to send it: docs/apps.md, Config.
                         libc::SIGHUP => {
+                            let dark = self.dark_ms;
                             self.reload_config();
+                            // The full new timeout from here, not at once.
+                            if self.dark_ms != dark {
+                                self.last_input = now;
+                                self.undim();
+                            }
                             self.rescan();
                         }
-                        // `pkill -USR1 gh0st`: a screenshot without a key,
-                        // for checking the panel over SSH.
+                        // A screenshot without a key, for checking the panel
+                        // over SSH. Sent as SIGHUP is.
                         libc::SIGUSR1 => {
                             let _ = self.screenshot();
                         }

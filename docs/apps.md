@@ -583,3 +583,14 @@ the same.
 The shell and stock apps share `~/.config/cardputerzero/config.json`. The
 shell re-reads it after every app exits, so a change an app made takes effect
 on the home screen then.
+
+A program outside the shell asks for a re-read with SIGHUP, which also scans
+the apps again:
+
+```sh
+systemctl --user kill -s HUP --kill-whom=main gh0st
+```
+
+Not `pkill -HUP gh0st`: that name matches our apps and services too, and the
+signal ends them. The lock's keys are in `~/.config/gh0st/settings.json`
+(`isolation.md`), which the shell reads again too.
