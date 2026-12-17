@@ -151,6 +151,22 @@ fn typing_wakes_nothing_while_idle() {
 }
 
 #[test]
+fn a_host_that_never_asks_for_keys_gets_a_nudge() {
+    let mut bt = FakeBt::new().host(PC, "Host", "computer", true);
+    bt.unheard = true;
+    let log = bt.log.clone();
+    let cable = Box::new(FakeCable::new(UsbState::Off));
+    let mut d = Driver::new(App::with(Box::new(bt), cable, dir("unheard")));
+    d.wait(9_000);
+    assert_eq!(log.borrow().nudges, 0, "a phone takes a few seconds");
+    d.wait(2_000);
+    assert_eq!(log.borrow().nudges, 1);
+    let wakes = d.idle_wakes(120_000);
+    assert_eq!(log.borrow().nudges, 1);
+    assert!(wakes <= 3, "the timer ran once: {wakes}");
+}
+
+#[test]
 fn the_mouse_moves_only_while_held() {
     let (mut d, log) = session("mouse", PC, MOUSE);
     d.keys("down c").wait(200).keys("up c");

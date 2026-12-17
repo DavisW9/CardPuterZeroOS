@@ -6,6 +6,8 @@
   Restart the device once after the update. Thanks to
   [@GiorgioAresu](https://github.com/GiorgioAresu) and
   [@nikeon6](https://github.com/nikeon6).
+- ⌨️ **A phone that connects but gets no keys or mouse** now gets them by
+  itself, most often within 15 seconds. Leave Keyboard open.
 
 ## v0.7.1 beta
 
