@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- ⌨️ **Keyboard pairs and stays connected over Bluetooth** with Wi-Fi on.
+  Restart the device once after the update. Thanks to
+  [@GiorgioAresu](https://github.com/GiorgioAresu) and
+  [@nikeon6](https://github.com/nikeon6).
+
 ## v0.7.1 beta
 
 - 🗂️ **Sort home** by Default, Name or Installed, from home's menu or

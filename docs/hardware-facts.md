@@ -717,6 +717,46 @@ package (Sources, below).
   With the world country the driver still sends nothing. A new country
   applies from the next boot.
 
+## Wi-Fi and Bluetooth together
+
+Read on one board, kernel 6.18.60+rpt-rpi-v8, brcmfmac firmware BCM43439/5
+7.95.75, joined on channel 9 with Wi-Fi power saving on. The host was an
+Android phone, paired in Keyboard.
+
+- The chip has one radio for both. Its firmware shares it between them only
+  with `btc_mode=1`. Raspberry Pi's settings file for this chip
+  (`cypress/cyfmac43439-sdio.txt`) says 0, and theirs for the 43430, 43436
+  and 43436s say 1, with `btc_params8=0x4e20` and `btc_params1=0x7530`.
+- As shipped the chip reads back `btc_mode` 0 and `btc_params` 1 and 8 as
+  15000 and 45000.
+- With those values a paired phone connected and encrypted, dropped after 7 s
+  (Connection Timeout), came back, and dropped after 3 s (Instant Passed). On
+  an earlier try it advertised for about a minute and no connection reached
+  the board.
+- With `btc_mode=1`, 30000 and 20000, set live with no restart between, the
+  same phone connected and stayed for over nine minutes, until the app let it
+  go. That included two minutes of Wi-Fi transfers and Wi-Fi off and on.
+  With the same values from the package's file, after a restart, the link
+  stayed up for 20 minutes, until Keyboard closed.
+- The firmware takes all three from the settings file at boot, and keeps them
+  when Wi-Fi goes off and on and while the access point runs.
+- The driver asks for `brcm/brcmfmac43439-sdio.BOARD.txt` first, BOARD being
+  the device tree's first `compatible` (`raspberrypi,0-compute-module`). The
+  stock package has that name too, so a file under the plain name is never
+  read. `gh0st-wifi` ships ours under `firmware/updates`, which comes first.
+- Wi-Fi over SSH, three 30 MB runs each way, in Mbit/s:
+
+  | | to the board | from the board |
+  |---|---|---|
+  | sharing off, Bluetooth off | 27 to 34 | 20 to 22 |
+  | sharing on, Bluetooth off | 28 to 30 | 20 to 21 |
+  | sharing on, a phone connected | 9 to 22 | 14 to 20 |
+
+  Battery current stayed near 225 mA in all three.
+- With sharing on a phone joined the access point, got an address, and stayed
+  on it while its Bluetooth link to Keyboard was up. No station showed in the
+  two starts before that one. Not compared with sharing off.
+
 ## Camera (`gh0st-camd --probe`)
 
 - IMX219 at `/base/soc/i2c0mux/i2c@1/imx219@10`, libcamera v0.8.0+rpt20261104.
@@ -897,6 +937,10 @@ SSH.
   https://github.com/raspberrypi/linux/tree/rpi-6.18.y/drivers/net/wireless/broadcom/brcm80211/brcmfmac .
   The country an access point announces: `reg.c` and `sme.c` in
   https://github.com/raspberrypi/linux/tree/rpi-6.18.y/net/wireless
+- Wi-Fi and Bluetooth sharing: the settings files in Raspberry Pi's
+  `firmware-brcm80211`, the pinned version, and `firmware.c` and `of.c` in the
+  driver above. The live read and write of the values, and the same fix found
+  on another CardputerZero: https://github.com/nikeon6/airkeys-zero
 - The stock launcher, source and release debs: https://github.com/CardputerZero/launcher
 - A Kali image built the same way (mmdebstrap, the Raspberry Pi kernel, M5's drivers): https://github.com/on-my-machine-works/kali-on-cardputerzero
 - Power: https://github.com/InstantComet/cz-battery-saver ,
