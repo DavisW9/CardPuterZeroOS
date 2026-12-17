@@ -2482,7 +2482,12 @@ impl Shell {
                 for sig in self.signals.drain() {
                     match sig {
                         libc::SIGCHLD => self.reap(),
-                        libc::SIGHUP => self.rescan(),
+                        // `pkill -HUP gh0st`: read config.json again (dark time,
+                        // lock, Wi-Fi in the dark) and the apps.
+                        libc::SIGHUP => {
+                            self.reload_config();
+                            self.rescan();
+                        }
                         // `pkill -USR1 gh0st`: a screenshot without a key,
                         // for checking the panel over SSH.
                         libc::SIGUSR1 => {
