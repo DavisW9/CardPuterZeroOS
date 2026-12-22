@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 🔌 **5 V for modules.** Settings > ExtPort switches it on for the EXT
+  header and the Grove port, as on stock. Both are off after a restart.
 - ⌨️ **Keyboard pairs and stays connected over Bluetooth** with Wi-Fi on.
   Restart the device once after the update. Thanks to
   [@GiorgioAresu](https://github.com/GiorgioAresu) and

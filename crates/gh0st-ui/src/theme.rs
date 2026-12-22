@@ -1418,6 +1418,7 @@ const ICON_TINTS: &[(&str, usize)] = &[
     ("memory-stick", 5),
     ("hard-drive", 2),
     ("usb", 4),
+    ("plug-zap", 2),
     ("square-terminal", 0),
     // Files: a folder looks the same in every list, each kind of file its own.
     ("folder", 1),

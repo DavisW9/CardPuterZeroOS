@@ -5,6 +5,7 @@
 use super::{Act, Body, Choice, Command, ConnField, Item, Line, Page, PageId, Setting, Value};
 use gh0st_core::apps::{Layout, Sort};
 use gh0st_core::hotspot::{self, Security};
+use gh0st_core::ports::State as Ports;
 use gh0st_core::sysconf::{self, CpuMode, GpuMem, NmPrivacy};
 
 /// Screen-off choices, in seconds. 0 is never.
@@ -383,6 +384,8 @@ pub struct State {
     pub usb_power: Option<bool>,
     /// `gh0st.drives.automount`: the shell mounts drives as they plug in.
     pub drive_automount: bool,
+    /// The EXT header's and the Grove port's switches.
+    pub ports: Ports,
     /// The local date and time, "2026-11-21 14:32", when System opened.
     pub now: String,
     /// `gpu_mem` in config.txt, and what the firmware runs with now.
@@ -771,6 +774,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
         PageId::Usb => ("USB", Body::List(usb(s)), vec![]),
+        PageId::ExtPort => ("ExtPort", Body::List(ext_port(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -893,7 +897,7 @@ fn root(s: &State) -> Vec<Item> {
     } else {
         pct(s.volume)
     };
-    vec![
+    let mut out = vec![
         link("wifi", "Wi-Fi", wifi, PageId::Wifi),
         link(
             "radio-tower",
@@ -911,6 +915,11 @@ fn root(s: &State) -> Vec<Item> {
         link("sun", "Display", pct(s.brightness), PageId::Display),
         link("volume-2", "Sound", sound, PageId::Sound),
         link("usb", "USB", String::new(), PageId::Usb),
+    ];
+    if s.ports.any() {
+        out.push(link("plug-zap", "ExtPort", String::new(), PageId::ExtPort));
+    }
+    out.extend([
         link(
             "palette",
             "Appearance",
@@ -927,7 +936,8 @@ fn root(s: &State) -> Vec<Item> {
         link("settings", "System", String::new(), PageId::System),
         link("shield", "Privacy", s.logs.label().into(), PageId::Privacy),
         link("info", "About", String::new(), PageId::About),
-    ]
+    ]);
+    out
 }
 
 fn wifi(s: &State) -> Vec<Item> {
@@ -1642,6 +1652,19 @@ fn usb(s: &State) -> Vec<Item> {
     out
 }
 
+/// Named as on stock, which guides for modules point at.
+fn ext_port(s: &State) -> Vec<Item> {
+    let switch = |label, on, set| Item::new("plug-zap", label, Value::Toggle(on), Act::Set(set));
+    let mut out = Vec::new();
+    if let Some(on) = s.ports.ext_5v {
+        out.push(switch("Ext 5V", on, Setting::Ext5v));
+    }
+    if let Some(on) = s.ports.grove_5v {
+        out.push(switch("Grove 5V", on, Setting::Grove5v));
+    }
+    out
+}
+
 fn advanced(s: &State) -> Vec<Item> {
     let pick = |c| Act::Open(PageId::Choose(c));
     let gpu = match s.gpu_mem {
@@ -2058,8 +2081,11 @@ mod tests {
 
     #[test]
     fn root_links_every_page_and_shows_the_network() {
-        let p = build(&PageId::Root, &state());
-        assert_eq!(p.len(), 13);
+        let mut s = state();
+        assert_eq!(build(&PageId::Root, &s).len(), 13, "no ports, no row");
+        s.ports.ext_5v = Some(false);
+        let p = build(&PageId::Root, &s);
+        assert_eq!(p.len(), 14);
         assert_eq!(
             p.item(0).unwrap().value,
             Value::TextChevron("HomeNet".into())
@@ -2628,6 +2654,7 @@ mod tests {
             PageId::Appearance,
             PageId::Advanced,
             PageId::Usb,
+            PageId::ExtPort,
         ];
         let mut seen: Vec<(Act, &PageId)> = Vec::new();
         for id in &pages {
