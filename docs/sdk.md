@@ -942,7 +942,7 @@ as leave the query room. A page that takes raw keys types the query with
 `score` takes the fields to search, best first: a match in a later field
 ranks one step lower. It ranks a match at the start of a field first, then
 at the start of a word, then anywhere, then the letters in order. Home
-ranks the same way.
+ranks the same way, and settles ties itself (`docs/design.md`).
 
 ### Long text and app lists
 

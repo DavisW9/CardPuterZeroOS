@@ -981,7 +981,13 @@ impl Home {
             })
             .collect();
         let pin = |i: usize| self.pin(&self.entries[i]).unwrap_or(usize::MAX);
-        ranked.sort_by_cached_key(|&(s, i)| (s, pin(i), i));
+        // "Keyboard" goes before "Keyboard Guide": the exact name leads, even
+        // a pin, and of names that match alike, the one with fewer words.
+        ranked.sort_by_cached_key(|&(s, i)| {
+            let name = self.entries[i].name.to_lowercase();
+            let words = name.split_whitespace().count();
+            (s, name != q, pin(i), words, i)
+        });
         self.shown = ranked.into_iter().map(|(_, i)| i).collect();
         self.selected = 0;
         self.top = 0;
@@ -1862,6 +1868,22 @@ mod tests {
         "Notes",
         "Keyboard Guide",
     ];
+
+    #[test]
+    fn search_puts_a_name_before_a_longer_one_that_starts_with_it() {
+        let find = |pins: &[&str], q: &str| {
+            let mut h = home(&["Keyboard Guide", "Keyring", "Keyboard"], Layout::Grid);
+            h.pins = pins.iter().map(|p| p.to_string()).collect();
+            h.start_search();
+            q.chars().for_each(|c| h.type_char(c));
+            names(&h).join(", ")
+        };
+        assert_eq!(find(&[], "key"), "Keyring, Keyboard, Keyboard Guide");
+        assert_eq!(find(&[], "Keyboard"), "Keyboard, Keyboard Guide");
+        let pin = ["keyboard guide"];
+        assert_eq!(find(&pin, "keyb"), "Keyboard Guide, Keyboard");
+        assert_eq!(find(&pin, "keyboard"), "Keyboard, Keyboard Guide");
+    }
 
     #[test]
     fn grid_right_from_the_last_tile_of_a_page_turns_the_page() {

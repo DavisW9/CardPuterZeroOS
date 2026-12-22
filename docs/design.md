@@ -522,7 +522,9 @@ where it went: its folder's tile, or itself. Home shows
 one tile for the folder, where its first app would be, with its first four
 apps' pictures. Enter opens it. Esc or Back on 4 closes it, at once, with
 no power hint. Its count adds up its apps'. Find on home searches every
-app, in a folder or not. Find in a folder searches its apps alone.
+app, in a folder or not. Find in a folder searches its apps alone. Of apps
+that match alike, the exact name comes first, then pins, then names with
+fewer words: Keyboard before Keyboard Guide.
 
 P, or Pin in the menu, pins what is selected, an app or a folder. A pin
 puts it first at its own level, in the order pinned: on home among the
