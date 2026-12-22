@@ -77,3 +77,23 @@ fn a_switch_that_fails_says_so() {
     d.keys("enter");
     assert_eq!(d.toast(), Some("Couldn't switch Ext 5V"));
 }
+
+#[test]
+fn grove_mode_waits_for_power_and_goes_back_to_uart_with_it() {
+    let root = leds("mode");
+    let mut d = open(&root);
+    d.keys("down\ndown\nenter\nright");
+    assert_eq!(now(&root), "000", "no mode without power");
+    d.keys("up\nenter\ndown\nright");
+    assert_eq!(now(&root), "011");
+    d.keys("right");
+    assert_eq!(now(&root), "010");
+    // Enter lists both, on the one in use.
+    d.keys("enter\ndown\nenter");
+    assert_eq!(now(&root), "011");
+    d.keys("up\nenter");
+    assert_eq!(now(&root), "000");
+    d.keys("enter");
+    assert_eq!(now(&root), "010", "power alone never picks I2C");
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -703,6 +703,10 @@ impl Settings {
                 (names.collect(), at(&all, &st.wallpaper.as_str(), 0))
             }
             Setting::Clock => (words(&["12 h", "24 h"]), st.clock_24h as usize),
+            Setting::GroveMode => (
+                words(&pages::GROVE_MODES),
+                (st.ports.grove_i2c == Some(true)) as usize,
+            ),
             Setting::AppIcon(file) => {
                 let now = self.app(file).map(|a| a.icon.clone()).unwrap_or_default();
                 let all = std::iter::once("").chain(APP_ICONS.iter().copied());
@@ -1034,6 +1038,12 @@ impl Settings {
                 let on = self.state.ports.grove_5v == Some(true);
                 if self.ports.set_grove_5v(!on).is_err() {
                     cx.toast_tone(Tone::Critical, "Couldn't switch Grove 5V");
+                }
+            }
+            Setting::GroveMode => {
+                let i2c = self.state.ports.grove_i2c == Some(true);
+                if self.ports.set_grove_i2c(!i2c).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Grove mode");
                 }
             }
             Setting::LockAfter => {

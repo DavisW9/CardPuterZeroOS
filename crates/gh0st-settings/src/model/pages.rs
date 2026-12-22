@@ -1652,6 +1652,9 @@ fn usb(s: &State) -> Vec<Item> {
     out
 }
 
+/// What the Grove port carries: off and on for `grove_i2c`.
+pub const GROVE_MODES: [&str; 2] = ["UART", "I2C"];
+
 /// Named as on stock, which guides for modules point at.
 fn ext_port(s: &State) -> Vec<Item> {
     let switch = |label, on, set| Item::new("plug-zap", label, Value::Toggle(on), Act::Set(set));
@@ -1661,6 +1664,16 @@ fn ext_port(s: &State) -> Vec<Item> {
     }
     if let Some(on) = s.ports.grove_5v {
         out.push(switch("Grove 5V", on, Setting::Grove5v));
+        if let Some(i2c) = s.ports.grove_i2c {
+            // Switching the power puts it back to UART (`gh0st_core::ports`).
+            let (value, act) = if on {
+                let mode = GROVE_MODES[i2c as usize];
+                (Value::Choice(mode.into()), Act::Set(Setting::GroveMode))
+            } else {
+                (Value::Off("turn on Grove 5V"), Act::None)
+            };
+            out.push(Item::new("arrow-left-right", "Grove mode", value, act));
+        }
     }
     out
 }

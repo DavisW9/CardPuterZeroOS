@@ -134,6 +134,8 @@ pub enum Setting {
     Ext5v,
     /// 5 V on the Grove port, until a restart.
     Grove5v,
+    /// The Grove port carries the UART or I2C.
+    GroveMode,
     /// The daily update check's timer.
     UpdateDaily,
     /// Stable or Edge.

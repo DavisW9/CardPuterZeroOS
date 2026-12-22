@@ -140,7 +140,8 @@ From M5's documentation and device tree (Sources, below), not measured.
   5 min 14 s in. The shell watches uevents in the dark too; its
   low-battery countdown firing from one is not yet seen on the device.
 - LEDs: `ext_5v_out`, `grove_5v_out`, `ext_usb_gpio_fun`, `grove_fun`. All
-  are 0 at boot, at most 1, and the `gpio` group writes them.
+  are 0 at boot, and the `gpio` group writes them. Written 1, they read
+  back 255, whatever `max_brightness` (1) says.
 - `grove_fun` picks what the Grove port carries: 0 is the UART, 1 joins it
   to I2C1, the keyboard's and the battery gauge's own bus. A unit that gains
   or loses 5 V there can hold the bus, so the port goes back to the UART

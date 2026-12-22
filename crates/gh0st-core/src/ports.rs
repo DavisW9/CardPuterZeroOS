@@ -1,6 +1,6 @@
-//! The 5 V outputs of the EXT header and the Grove port. The kernel has
-//! them as LEDs the `gpio` group may write. They are off at boot, and
-//! nothing saves them.
+//! The 5 V outputs of the EXT header and the Grove port, and what the
+//! Grove port carries. The kernel has them as LEDs the `gpio` group may
+//! write. They are off at boot, and nothing saves them.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
@@ -20,6 +20,8 @@ pub struct Ports {
 pub struct State {
     pub ext_5v: Option<bool>,
     pub grove_5v: Option<bool>,
+    /// The Grove port is on the I2C bus, not the UART.
+    pub grove_i2c: Option<bool>,
 }
 
 impl State {
@@ -37,6 +39,7 @@ impl Ports {
         State {
             ext_5v: self.get(EXT_5V),
             grove_5v: self.get(GROVE_5V),
+            grove_i2c: self.get(GROVE_I2C),
         }
     }
 
@@ -52,6 +55,14 @@ impl Ports {
             _ => {}
         }
         self.set(GROVE_5V, on)
+    }
+
+    /// Only with the port's 5 V on: see `set_grove_5v`.
+    pub fn set_grove_i2c(&self, on: bool) -> std::io::Result<()> {
+        if on && self.get(GROVE_5V) != Some(true) {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        self.set(GROVE_I2C, on)
     }
 
     fn get(&self, led: &str) -> Option<bool> {
@@ -106,6 +117,13 @@ mod tests {
         p.set_grove_5v(true).unwrap();
         assert_eq!(raw(&root, GROVE_I2C), "0");
         assert_eq!(raw(&root, GROVE_5V), "1");
+        p.set_grove_i2c(true).unwrap();
+        assert_eq!(p.read().grove_i2c, Some(true));
+        p.set_grove_5v(false).unwrap();
+        assert_eq!(raw(&root, GROVE_I2C), "0");
+        assert!(p.set_grove_i2c(true).is_err(), "no unit without power");
+        assert_eq!(raw(&root, GROVE_I2C), "0");
+        p.set_grove_5v(true).unwrap();
         // The port can't leave the bus: the power stays as it is.
         let mux = root.join(GROVE_I2C).join("brightness");
         std::fs::remove_file(&mux).unwrap();
