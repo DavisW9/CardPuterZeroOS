@@ -476,8 +476,8 @@ menu, then the page.
 
 ![Toasts](design/23-toasts.png)
 
-- **Toast.** A short line in a card that floats above the chips, with a
-  tone's icon, for 2 s. It never covers the chips.
+- **Toast.** A short message in a card that floats above the chips, with a
+  tone's icon, for 2 s. It wraps to three lines at most. It never covers the chips.
 - **Busy.** A change the user waits for: a root helper, a radio, the
   hotspot starting. After 0.3 s the page dims under a card that says what
   is happening, with a segment moving along a bar. Keys wait and the chips
@@ -567,7 +567,8 @@ opens them; the top bar says how many.
 A notice arrives as a toast over whatever is in front, with its app's
 picture and name. It then waits in the notifications, opened from the
 switcher's 5 or home's menu: newest first, each with its app, title, a line
-under it and its age. Enter opens the app and clears the notice, unless
+under it and its age. The selected one grows to show all of that line's
+text. Enter opens the app and clears the notice, unless
 what it says is still true, as "12 updates ready". 8 Clear
 clears the selected one, as Del does. 4 held clears them all, as in the
 switcher. The lock screen shows only how many, and chimes with no toast.

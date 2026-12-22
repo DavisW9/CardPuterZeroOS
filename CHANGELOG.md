@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 💬 **Long messages show in full.** The selected notification grows to fit
+  its text, and pop-up messages wrap to three lines.
 - ⌨️ **Keyboard pairs and stays connected over Bluetooth** with Wi-Fi on.
   Restart the device once after the update. Thanks to
   [@GiorgioAresu](https://github.com/GiorgioAresu) and

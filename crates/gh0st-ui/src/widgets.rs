@@ -2186,7 +2186,13 @@ pub fn card_h(t: &Theme, body_h: i32) -> i32 {
     1 + t.m.card_pad - lead + 18 + t.m.card_gap + body_h + t.m.card_pad + 1
 }
 
-/// A short line in a card that floats above `bottom`, with its tone's icon.
+/// Between the lines of a toast that wraps.
+const TOAST_LINE_H: i32 = 14;
+/// A toast this long is cut.
+const TOAST_LINES: usize = 3;
+
+/// A short message in a card that floats above `bottom`, with its tone's
+/// icon. It wraps where one line can't hold it.
 /// `held` fills a bar along its foot, 0 to 100, for a key that must be held.
 /// Returns where it went.
 pub fn toast(
@@ -2198,8 +2204,11 @@ pub fn toast(
     held: Option<u8>,
 ) -> Rect {
     let s = IconSize::Tiny as i32;
-    let w = (8 + s + 5 + t.f.small_bold.measure(text) + 10).min(t.m.width - 2 * t.m.margin);
-    let h = t.m.toast_h;
+    let max = t.m.width - 2 * t.m.margin;
+    let lines = crate::text::wrap_max(t.f.small_bold, text, max - (8 + s + 5 + 10), TOAST_LINES);
+    let widest = lines.iter().map(|l| t.f.small_bold.measure(l)).max();
+    let w = (8 + s + 5 + widest.unwrap_or(0) + 10).min(max);
+    let h = t.m.toast_h + (lines.len().max(1) as i32 - 1) * TOAST_LINE_H;
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
     let col = t.c.tone(tone);
     lifted(c, t, r, t.m.radius_large);
@@ -2208,12 +2217,15 @@ pub fn toast(
         tone.icon(),
         IconSize::Tiny,
         r.x + 8,
-        r.y + (h - s) / 2,
+        r.y + (t.m.toast_h - s) / 2,
         col,
     );
     let tx = r.x + 8 + s + 5;
-    let tr = Rect::new(tx, r.y, r.right() - 8 - tx, h);
-    text_in(c, t.f.small_bold, tr, text, t.c.fg);
+    for (n, line) in lines.iter().enumerate() {
+        let y = r.y + n as i32 * TOAST_LINE_H;
+        let tr = Rect::new(tx, y, r.right() - 8 - tx, t.m.toast_h);
+        text_in(c, t.f.small_bold, tr, line, t.c.fg);
+    }
     if let Some(pc) = held {
         let bar = Rect::new(r.x + 4, r.bottom() - 4, r.w - 8, 2);
         c.fill(bar, t.c.border);

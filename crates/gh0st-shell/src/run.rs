@@ -5434,6 +5434,7 @@ impl Shell {
             },
             Screen::Notices => match self.panel.row_at(&self.t, x, y) {
                 Some(i) => {
+                    self.panel.press(&self.t, i);
                     if self.panel.index() != i {
                         self.panel.select(i);
                         self.sound(Sound::Move);
@@ -5536,7 +5537,7 @@ impl Shell {
             // Enter opens the notice's app and clears it.
             Press::Notice(i) => {
                 let on = self.screen == Screen::Notices && !self.app_front();
-                if on && self.panel.row_at(&self.t, x, y) == Some(i) && self.panel.index() == i {
+                if on && self.panel.on_pressed(x, y) && self.panel.index() == i {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
