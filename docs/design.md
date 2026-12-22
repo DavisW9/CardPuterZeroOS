@@ -542,7 +542,8 @@ sides, an app never shows twice.
 
 Sort, in the menu or Settings > Appearance > Home sort, orders what isn't
 pinned, on home and in each folder.
-Default is stock's order, then the rest oldest first. Name goes by letter.
+Default is stock's order, with Keyboard before Keyboard Guide, then the
+rest oldest first. Name goes by letter.
 Installed puts the newest install first, and a folder where its newest app
 would be. Home learns the order as it finds each app, so the apps it found
 at its first start tie and keep the default order. Pins stay first.

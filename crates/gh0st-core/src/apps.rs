@@ -464,7 +464,8 @@ pub fn app_key(file: &str, leaf: &str) -> String {
 const HIDDEN_BY_DEFAULT: &[&str] = &["zclaw.desktop"];
 
 /// Stock's built-in order, by lower-case alphanumeric label, with the
-/// terminal app where stock had its CLI page.
+/// terminal app where stock had its CLI page, and our Keyboard before
+/// Keyboard Guide.
 const ORDER: &[&str] = &[
     "settings",
     "store",
@@ -478,6 +479,7 @@ const ORDER: &[&str] = &[
     "compass",
     "irremote",
     "irchat",
+    "keyboard",
     "keyboardguide",
     "factorytest",
     "gps",
@@ -859,6 +861,20 @@ mod tests {
         let apps = scan_with(&t.dirs(), &c, |_| true);
         assert_eq!(names(&apps), ["Settings", "Files", "Music", "Zebra"]);
         assert_eq!(apps[0].icon, IconRef::Symbol("settings".into()));
+    }
+
+    #[test]
+    fn keyboard_goes_right_before_keyboard_guide() {
+        let t = Tree::new("keyboard");
+        t.add("stock", "guide.desktop", "Keyboard Guide", "/bin/guide", "");
+        t.add("stock", "gps.desktop", "GPS", "/bin/gps", "");
+        t.add("stock", "compass.desktop", "Compass", "/bin/compass", "");
+        t.add("ours", "keyboard.desktop", "Keyboard", "/bin/keyboard", "");
+        let apps = scan_with(&t.dirs(), &Config::default(), |_| true);
+        assert_eq!(
+            names(&apps),
+            ["Compass", "Keyboard", "Keyboard Guide", "GPS"]
+        );
     }
 
     #[test]
