@@ -284,6 +284,11 @@ fn sample_state() -> State {
         dark_wifi: None,
         usb_power: Some(true),
         drive_automount: true,
+        ports: gh0st_core::ports::State {
+            ext_5v: Some(false),
+            grove_5v: Some(true),
+            grove_i2c: Some(true),
+        },
         country_zones: Vec::new(),
         now: "2026-11-21 14:32".into(),
         gpu_mem: GpuMem::Set(128),
@@ -655,6 +660,25 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ),
                 ("bluetooth", s(PageId::Bluetooth, 1)),
                 ("usb", s(PageId::Usb, 0)),
+                ("extport", s(PageId::ExtPort, 1)),
+                ("extport-mode", s(PageId::ExtPort, 2)),
+                (
+                    "extport-off",
+                    scene(
+                        &t,
+                        &State {
+                            ports: gh0st_core::ports::State {
+                                ext_5v: Some(false),
+                                grove_5v: Some(false),
+                                grove_i2c: Some(false),
+                            },
+                            ..sample_state()
+                        },
+                        PageId::ExtPort,
+                        2,
+                        None,
+                    ),
+                ),
                 ("system", s(PageId::System, 4)),
                 ("advanced", s(PageId::Advanced, 0)),
                 ("gpu-memory", s(PageId::Choose(Choice::GpuMem), 4)),

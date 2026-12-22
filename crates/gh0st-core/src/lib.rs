@@ -38,6 +38,7 @@ pub mod notify;
 pub mod password;
 pub mod player;
 pub mod pointer;
+pub mod ports;
 pub mod procfs;
 pub mod recent;
 pub mod registry;

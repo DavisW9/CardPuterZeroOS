@@ -23,6 +23,8 @@ pub enum PageId {
     Sound,
     /// USB drives and the built-in Ethernet chip's power.
     Usb,
+    /// 5 V on the EXT header and the Grove port.
+    ExtPort,
     Appearance,
     Apps,
     /// One app's settings, by `.desktop` file name.
@@ -128,6 +130,12 @@ pub enum Setting {
     UsbPower,
     /// The shell mounts a USB drive when it is plugged in.
     DriveAutomount,
+    /// 5 V on the EXT header, until a restart.
+    Ext5v,
+    /// 5 V on the Grove port, until a restart.
+    Grove5v,
+    /// The Grove port carries the UART or I2C.
+    GroveMode,
     /// The daily update check's timer.
     UpdateDaily,
     /// Stable or Edge.
@@ -521,6 +529,7 @@ pub fn icon(id: &PageId) -> &'static str {
         PageId::Bluetooth => "bluetooth",
         PageId::Display => "sun",
         PageId::Sound => "volume-2",
+        PageId::ExtPort => "plug-zap",
         PageId::Appearance => "palette",
         PageId::Pictures => "images",
         PageId::Apps

@@ -18,6 +18,7 @@ use gh0st_core::apps::{self, Dirs, Layout, Sort};
 use gh0st_core::backlight::Backlight;
 use gh0st_core::config::{self, Config, key};
 use gh0st_core::hotspot;
+use gh0st_core::ports::{self, Ports};
 use gh0st_core::sysconf::{self, CpuMode, GpuMem};
 use gh0st_core::{desktop, rfkill, rt};
 use gh0st_ui::theme;
@@ -218,6 +219,7 @@ pub struct Settings {
     /// Running helpers, with what each is for and its output so far.
     jobs: HashMap<Job, (NetJob, String)>,
     backlight: Option<Backlight>,
+    ports: Ports,
     /// vcgencmd was asked once; the running value holds until a restart.
     gpu_asked: bool,
     /// A step of setup, when Settings runs as one.
@@ -283,6 +285,7 @@ impl Settings {
             asked: false,
             jobs: HashMap::new(),
             backlight: Backlight::find(Path::new("/sys/class/backlight")),
+            ports: Ports::new(ports::LEDS),
             gpu_asked: false,
             embed: None,
             finish_pending: false,
@@ -307,6 +310,12 @@ impl Settings {
     /// Settings with its own radio switch, for tests.
     pub fn with_radios(mut self, f: fn(rfkill::Radio, bool) -> std::io::Result<()>) -> Settings {
         self.radios = f;
+        self
+    }
+
+    /// Settings with its own port switches, for tests.
+    pub fn with_ports(mut self, ports: Ports) -> Settings {
+        self.ports = ports;
         self
     }
 
@@ -438,6 +447,7 @@ impl Settings {
         s.lock_media = config.lock_media();
         s.recent_remember = config.get_bool(key::RECENT_REMEMBER).unwrap_or(true);
         s.drive_automount = config.drive_automount();
+        s.ports = self.ports.read();
         s.recent_count = std::env::var_os("HOME")
             .map(|h| {
                 gh0st_core::recent::list(std::path::Path::new(&h), gh0st_core::recent::KEEP).len()
@@ -693,6 +703,10 @@ impl Settings {
                 (names.collect(), at(&all, &st.wallpaper.as_str(), 0))
             }
             Setting::Clock => (words(&["12 h", "24 h"]), st.clock_24h as usize),
+            Setting::GroveMode => (
+                words(&pages::GROVE_MODES),
+                (st.ports.grove_i2c == Some(true)) as usize,
+            ),
             Setting::AppIcon(file) => {
                 let now = self.app(file).map(|a| a.icon.clone()).unwrap_or_default();
                 let all = std::iter::once("").chain(APP_ICONS.iter().copied());
@@ -1013,6 +1027,24 @@ impl Settings {
                     "USB power saving on"
                 };
                 self.helper(cx, &["usb-power", if on { "off" } else { "on" }], done);
+            }
+            Setting::Ext5v => {
+                let on = self.state.ports.ext_5v == Some(true);
+                if self.ports.set_ext_5v(!on).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Ext 5V");
+                }
+            }
+            Setting::Grove5v => {
+                let on = self.state.ports.grove_5v == Some(true);
+                if self.ports.set_grove_5v(!on).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Grove 5V");
+                }
+            }
+            Setting::GroveMode => {
+                let i2c = self.state.ports.grove_i2c == Some(true);
+                if self.ports.set_grove_i2c(!i2c).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Grove mode");
+                }
             }
             Setting::LockAfter => {
                 let i = LOCK_AFTERS
@@ -2900,6 +2932,10 @@ impl Page for Settings {
         }
         if front {
             self.net_catch_up(cx);
+            // Apps switch the ports too.
+            if self.top().0 == PageId::ExtPort {
+                self.refresh(cx);
+            }
         }
     }
 
