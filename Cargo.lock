@@ -289,7 +289,10 @@ dependencies = [
 name = "gh0st-core"
 version = "0.7.1"
 dependencies = [
+ "argon2",
+ "ctutils",
  "libc",
+ "zeroize",
 ]
 
 [[package]]
@@ -382,6 +385,7 @@ dependencies = [
  "gh0st-core",
  "gh0st-dbus",
  "gh0st-ui",
+ "zeroize",
 ]
 
 [[package]]

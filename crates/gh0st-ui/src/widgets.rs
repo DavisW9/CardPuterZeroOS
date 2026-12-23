@@ -2772,6 +2772,7 @@ pub struct Lock<'a> {
     /// typed. `None` is the resting screen, where no key types, so keys
     /// pressed in a pocket go nowhere.
     pub field: Option<usize>,
+    pub pin: bool,
     /// The field takes keys: not while the check runs or a wait counts down.
     pub ready: bool,
     /// One line under the field: "Wrong password", "Try again in 5 s".
@@ -2816,7 +2817,11 @@ pub fn lock_screen(c: &mut Canvas, t: &Theme, s: &Status, l: &Lock) {
                 &dots,
                 true,
                 l.ready.then_some(dots.len()),
-                if l.ready { "Password" } else { "" },
+                if l.ready {
+                    if l.pin { "6-digit PIN" } else { "Password" }
+                } else {
+                    ""
+                },
             );
             if matches!(l.note, Some((Tone::Critical, _))) {
                 c.stroke_round_rect(field, t.m.radius, t.c.critical);

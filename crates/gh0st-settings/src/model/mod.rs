@@ -175,6 +175,7 @@ pub enum Command {
     ConnUp,
     ConnForget,
     Password,
+    LockPin(bool),
     Restart,
     /// Wi-Fi country, by ISO code.
     SetCountry(String),

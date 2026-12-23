@@ -496,15 +496,20 @@ impl Real {
         if !c.lock_surfaces().is_empty() || c.lock_screens().is_err() {
             return;
         }
-        let password = self
+        let config = self
             .paths
             .as_ref()
-            .is_none_or(|p| gh0st_core::config::Config::load(&p.config).lock_password());
-        self.lockscreen = Some(LockScreen::new(
-            password,
-            gh0st_core::rt::clock_text(self.h24).0,
-            gh0st_core::rt::date_text(),
-        ));
+            .map(|p| gh0st_core::config::Config::load(&p.config));
+        let password = config.as_ref().is_none_or(|c| c.lock_password());
+        let pin = config.as_ref().is_some_and(|c| c.lock_pin().is_some());
+        self.lockscreen = Some(
+            LockScreen::new(
+                password,
+                gh0st_core::rt::clock_text(self.h24).0,
+                gh0st_core::rt::date_text(),
+            )
+            .with_pin(pin),
+        );
         let _ = c.send_now();
     }
 

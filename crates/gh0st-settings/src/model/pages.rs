@@ -376,6 +376,7 @@ pub struct State {
     pub nm: NmPrivacy,
     /// `gh0st.lock.password`: the lock screen asks for the password.
     pub lock_password: bool,
+    pub lock_pin: bool,
     /// `gh0st.lock.after`: seconds of dark before a wake finds it locked.
     pub lock_after: i64,
     /// `gh0st.dark.wifi_off`: Wi-Fi goes off this long into the dark.
@@ -1600,11 +1601,30 @@ fn system(s: &State) -> Vec<Item> {
             Value::Chevron,
             Act::Run(Command::Password),
         ),
+        if s.lock_pin {
+            Item::new(
+                "lock",
+                "Turn PIN off",
+                Value::Chevron,
+                Act::Run(Command::LockPin(true)),
+            )
+        } else {
+            Item::new(
+                "lock",
+                "Unlock with password",
+                Value::Toggle(s.lock_password),
+                Act::Set(Setting::LockPassword),
+            )
+        },
         Item::new(
             "lock",
-            "Unlock with password",
-            Value::Toggle(s.lock_password),
-            Act::Set(Setting::LockPassword),
+            "Lock PIN",
+            Value::TextChevron(if s.lock_pin {
+                "On".into()
+            } else {
+                "Off".into()
+            }),
+            Act::Run(Command::LockPin(false)),
         ),
         Item::new(
             "timer",

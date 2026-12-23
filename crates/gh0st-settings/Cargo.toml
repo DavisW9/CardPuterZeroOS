@@ -18,6 +18,7 @@ gh0st-ui.workspace = true
 gh0st-core.workspace = true
 # BlueZ on the system bus: the Bluetooth page follows its signals.
 gh0st-dbus.workspace = true
+zeroize.workspace = true
 
 # The mockups double as fixtures: `cargo test` draws every page under the
 # design lint.

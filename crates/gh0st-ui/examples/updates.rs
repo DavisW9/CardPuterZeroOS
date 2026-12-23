@@ -1042,6 +1042,7 @@ fn n_lock(t: &Theme) -> Canvas {
         ..top("", "")
     };
     let l = widgets::Lock {
+        pin: false,
         clock: "14:32",
         date: "Sunday 22 November",
         field: None,

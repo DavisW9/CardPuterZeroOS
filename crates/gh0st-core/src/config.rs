@@ -58,8 +58,9 @@ pub const GRANTS: [&str; 6] = ["isolate", "network", "camera", "mic", "input", "
 
 /// A key that changes what runs, what locks, or what an app may reach.
 pub fn is_secure(k: &str) -> bool {
-    const KEYS: [&str; 8] = [
+    const KEYS: [&str; 9] = [
         key::LOCK_PASSWORD,
+        key::LOCK_PIN,
         key::LOCK_AFTER,
         key::LOCK_MEDIA,
         key::TERMINAL,
@@ -139,6 +140,7 @@ pub mod key {
     pub const HOME_LAYOUT: &str = "gh0st.home_layout";
     pub const HOME_SORT: &str = "gh0st.home_sort";
     pub const LOCK_PASSWORD: &str = "gh0st.lock.password";
+    pub const LOCK_PIN: &str = "gh0st.lock.pin";
     /// Seconds dark before the lock; -1 locks only by hand.
     pub const LOCK_AFTER: &str = "gh0st.lock.after";
     /// The lock screen says what plays, title and artist. Off: nothing.
@@ -323,8 +325,12 @@ impl Config {
         (s > 0).then(|| secs_ms(s))
     }
 
+    pub fn lock_pin(&self) -> Option<&str> {
+        self.get_str(key::LOCK_PIN).filter(|s| !s.is_empty())
+    }
+
     pub fn lock_password(&self) -> bool {
-        self.get_bool(key::LOCK_PASSWORD).unwrap_or(true)
+        self.lock_pin().is_some() || self.get_bool(key::LOCK_PASSWORD).unwrap_or(true)
     }
 
     pub fn lock_media(&self) -> bool {
@@ -722,6 +728,18 @@ mod tests {
       "flag": true,
       "name": "café \"zero\""
     }"#;
+
+    #[test]
+    fn pin_requires_a_lock_even_if_password_lock_is_off() {
+        let mut c = Config::default();
+        c.set_bool(key::LOCK_PASSWORD, false);
+        assert!(!c.lock_password());
+        c.set_str(key::LOCK_PIN, "v1$test");
+        assert!(is_secure(key::LOCK_PIN));
+        assert!(c.lock_password());
+        c.remove(key::LOCK_PIN);
+        assert!(!c.lock_password());
+    }
 
     #[test]
     fn nested_objects_read_as_dotted_keys() {

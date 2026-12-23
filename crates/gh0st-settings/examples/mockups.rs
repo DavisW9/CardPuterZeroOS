@@ -280,6 +280,7 @@ fn sample_state() -> State {
             dns: String::new(),
         },
         lock_password: true,
+        lock_pin: false,
         lock_after: 300,
         dark_wifi: None,
         usb_power: Some(true),

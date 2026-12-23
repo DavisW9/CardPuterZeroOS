@@ -52,6 +52,9 @@ enum Ask {
     PasswordCurrent,
     PasswordNew(String),
     PasswordRepeat(String, String),
+    PinAuth(bool),
+    PinNew,
+    PinRepeat(zeroize::Zeroizing<String>),
     /// A new value for a field of connection `.0`.
     ConnField(String, ConnField),
     /// The password for a helper call that asked for one.
@@ -138,6 +141,7 @@ fn busy_label(kind: &NetJob) -> Option<&'static str> {
         NetJob::SetRadio(_) | NetJob::TimeSet(_) | NetJob::BtUnblock | NetJob::BtBlock => {
             Some("Applying\u{2026}")
         }
+        NetJob::VerifyPinAuth(_) => Some("Checking the password"),
         NetJob::Wallpaper => Some("Fitting the picture\u{2026}"),
         NetJob::KeyringPrepare | NetJob::Password { .. } => Some("Changing the password\u{2026}"),
         _ => None,
@@ -190,6 +194,7 @@ enum NetJob {
     ConnQuery,
     ShareWifi(String),
     VerifyShare(String),
+    VerifyPinAuth(bool),
     /// A profile change; reconnect after it when the profile is in use.
     ConnModify {
         name: String,
@@ -509,6 +514,7 @@ impl Settings {
         s.updates = gh0st_core::update::State::load();
         s.nm = sysconf::nm_privacy(&nm_files());
         s.lock_password = config.lock_password();
+        s.lock_pin = config.lock_pin().is_some();
         s.lock_after = config.lock_after_secs();
         s.dark_wifi = config.dark_wifi_secs();
         s.hotspot.on = gh0st_core::status::hotspot();
@@ -1007,6 +1013,9 @@ impl Settings {
                 }
             }
             Setting::LockPassword => {
+                if self.state.lock_pin {
+                    return;
+                }
                 let on = self.state.lock_password;
                 cx.settings().set_bool(key::LOCK_PASSWORD, !on);
             }
@@ -1512,6 +1521,9 @@ impl Settings {
                     self.refresh(cx);
                 }
             }
+            Command::LockPin(clear) => {
+                self.ask(Dialog::Password { wrong: false }, Ask::PinAuth(clear))
+            }
             Command::Password => self.ask(
                 Dialog::Text {
                     title: "Current password".into(),
@@ -1602,6 +1614,40 @@ impl Settings {
                 Ask::Swap,
             ),
         }
+    }
+
+    fn new_pin(&mut self) {
+        self.ask(
+            Dialog::Text {
+                title: "New lock PIN".into(),
+                placeholder: "6 digits",
+                text: String::new(),
+                masked: true,
+                secret: true,
+            },
+            Ask::PinNew,
+        );
+    }
+
+    fn change_pin(&mut self, cx: &mut Cx, record: Option<&str>) {
+        let path = cx.settings().config().path().to_path_buf();
+        match Config::migrate(&path).and_then(|_| {
+            Config::update(&path, |c| {
+                if let Some(record) = record {
+                    c.set_str(key::LOCK_PIN, record);
+                } else {
+                    c.remove(key::LOCK_PIN);
+                }
+            })
+        }) {
+            Ok(_) => cx.toast(if record.is_some() {
+                "Lock PIN saved"
+            } else {
+                "Lock PIN off"
+            }),
+            Err(_) => fail(cx, "Couldn't save the PIN setting"),
+        }
+        self.refresh(cx);
     }
 
     fn ask(&mut self, d: Dialog, a: Ask) {
@@ -1695,6 +1741,42 @@ impl Settings {
                 Ask::HiddenPassword(text.clone()),
             ),
             Ask::HiddenName => {}
+            Ask::PinAuth(clear) => {
+                let mut input = format!("{text}\n");
+                self.run_with(
+                    cx,
+                    NetJob::VerifyPinAuth(clear),
+                    &["pkexec", HELPER, "verify-password"],
+                    input.as_bytes(),
+                );
+                wipe(&mut input);
+            }
+            Ask::PinNew => {
+                if gh0st_core::pin::valid(text.as_bytes()) {
+                    self.ask(
+                        Dialog::Text {
+                            title: "PIN again".into(),
+                            placeholder: "6 digits",
+                            text: String::new(),
+                            masked: true,
+                            secret: true,
+                        },
+                        Ask::PinRepeat(zeroize::Zeroizing::new(std::mem::take(&mut text))),
+                    );
+                } else {
+                    self.reject(cx, "Six digits", Ask::PinNew, "");
+                }
+            }
+            Ask::PinRepeat(first) => {
+                if *first != text {
+                    cx.toast_tone(Tone::Warning, "PINs differ");
+                    self.new_pin();
+                } else if let Some(record) = gh0st_core::pin::make(text.as_bytes()) {
+                    self.change_pin(cx, Some(&record));
+                } else {
+                    fail(cx, "Couldn't make a PIN");
+                }
+            }
             Ask::PasswordCurrent => self.ask(
                 Dialog::Text {
                     title: "New password".into(),
@@ -2556,6 +2638,27 @@ impl Settings {
         let share_wifi_job = matches!(&kind, NetJob::ShareWifi(_));
         let (mut requery, mut rescan) = (false, false);
         match &kind {
+            NetJob::VerifyPinAuth(clear) => {
+                if self.top().0 == PageId::System {
+                    match helper::outcome(code, &out) {
+                        Outcome::Done => {
+                            if *clear {
+                                self.change_pin(cx, None);
+                            } else {
+                                self.new_pin();
+                            }
+                        }
+                        Outcome::Ask { wrong } => {
+                            self.ask(Dialog::Password { wrong }, Ask::PinAuth(*clear))
+                        }
+                        Outcome::Locked(secs) => {
+                            cx.toast_tone(Tone::Warning, &helper::locked(secs))
+                        }
+                        Outcome::Failed(why) => fail(cx, &why),
+                        _ => fail(cx, "Couldn't verify the password"),
+                    }
+                }
+            }
             NetJob::VerifyShare(name) => {
                 if self.top().0 == PageId::Conn(name.clone()) {
                     match helper::outcome(code, &out) {

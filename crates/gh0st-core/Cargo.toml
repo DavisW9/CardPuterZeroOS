@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 libc.workspace = true
+argon2.workspace = true
+zeroize.workspace = true
+ctutils = "0.4"

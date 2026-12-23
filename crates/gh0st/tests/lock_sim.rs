@@ -58,6 +58,17 @@ fn run(name: &str, keys: &str, codes: &str, passwd_fails: bool) -> Run {
 }
 
 fn run_slow(name: &str, keys: &str, codes: &str, sleeps: &str, passwd_fails: bool) -> Run {
+    run_with_pin(name, keys, codes, sleeps, passwd_fails, None)
+}
+
+fn run_with_pin(
+    name: &str,
+    keys: &str,
+    codes: &str,
+    sleeps: &str,
+    passwd_fails: bool,
+    pin: Option<&str>,
+) -> Run {
     let dir = std::env::temp_dir().join(format!("gh0st-lock-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
@@ -68,6 +79,15 @@ fn run_slow(name: &str, keys: &str, codes: &str, sleeps: &str, passwd_fails: boo
         "{\"gh0st\": {\"lock\": {\"password\": true}}}",
     )
     .unwrap();
+    if let Some(pin) = pin {
+        let record = gh0st_core::pin::make(pin.as_bytes()).unwrap();
+        let path = config.join("config.json");
+        gh0st_core::config::Config::update(&path, |c| {
+            c.set_str(gh0st_core::config::key::LOCK_PIN, &record);
+            c.set_bool(gh0st_core::config::key::LOCK_PASSWORD, false);
+        })
+        .unwrap();
+    }
     for d in ["frames", "ours", "stock", "icons"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
@@ -149,6 +169,34 @@ fn a_late_answer_from_a_left_check_opens_nothing() {
                 tab\nenter\nwait 100\ntype wrong\nenter\nwait 4000\n";
     let r = run_slow("late", keys, "0 7", "2 3", false);
     assert_eq!(r.checks(), 2, "{}", r.log);
+    assert_eq!(r.unlocks(), 0, "{}", r.stderr);
+}
+
+#[test]
+fn the_pin_unlocks_without_checking_the_linux_password() {
+    let r = run_with_pin(
+        "pin-right",
+        "wait 500\ntab\nenter\nwait 100\ntype 012345\nenter\nwait 800\n",
+        "7",
+        "",
+        true,
+        Some("012345"),
+    );
+    assert_eq!(r.checks(), 0, "{}", r.log);
+    assert_eq!(r.unlocks(), 1, "{}", r.stderr);
+}
+
+#[test]
+fn wrong_pin_stays_locked_even_if_the_account_probe_fails() {
+    let r = run_with_pin(
+        "pin-wrong",
+        "wait 500\ntab\nenter\nwait 100\ntype 012346\nenter\nwait 800\n",
+        "0",
+        "",
+        true,
+        Some("012345"),
+    );
+    assert_eq!(r.checks(), 0, "{}", r.log);
     assert_eq!(r.unlocks(), 0, "{}", r.stderr);
 }
 

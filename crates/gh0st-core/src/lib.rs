@@ -36,6 +36,7 @@ pub mod mime;
 pub mod nettools;
 pub mod notify;
 pub mod password;
+pub mod pin;
 pub mod player;
 pub mod pointer;
 pub mod ports;

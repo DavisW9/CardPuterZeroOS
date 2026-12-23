@@ -50,6 +50,7 @@ pub struct LockScreen {
     pub state: State,
     /// The device asks a password; without one, Enter unlocks.
     password: bool,
+    pin: bool,
     pub clock: String,
     pub date: String,
 }
@@ -84,9 +85,15 @@ impl LockScreen {
             caps: false,
             state: State::Typing,
             password,
+            pin: false,
             clock,
             date,
         }
+    }
+
+    pub fn with_pin(mut self, pin: bool) -> Self {
+        self.pin = pin;
+        self
     }
 
     fn wipe(&mut self) {
@@ -116,7 +123,9 @@ impl LockScreen {
         }
         match code {
             KEY_ENTER | KEY_KPENTER => {
-                if self.password && self.pw.is_empty() {
+                if self.password
+                    && (self.pw.is_empty() || (self.pin && !gh0st_core::pin::valid(&self.pw)))
+                {
                     return Act::Redraw;
                 }
                 self.state = State::Checking;
@@ -140,7 +149,11 @@ impl LockScreen {
                     || (44..=50).contains(&code);
                 let shift = self.shift ^ (self.caps && letter);
                 match us(code, shift) {
-                    Some(b) if self.password && self.pw.len() < MAX_PW => {
+                    Some(b)
+                        if self.password
+                            && self.pw.len() < MAX_PW
+                            && (!self.pin || (b.is_ascii_digit() && self.pw.len() < 6)) =>
+                    {
                         self.pw.push(b);
                         Act::Redraw
                     }
@@ -195,10 +208,23 @@ impl LockScreen {
         // What to do, or what came of the last try.
         let (line, ink) = match (&self.state, self.password) {
             (State::Checking, _) => ("Checking".to_string(), t.c.soft()),
-            (State::Refused(0), _) => ("Wrong password".to_string(), t.c.critical),
+            (State::Refused(0), _) => (
+                (if self.pin {
+                    "Wrong PIN"
+                } else {
+                    "Wrong password"
+                })
+                .to_string(),
+                t.c.critical,
+            ),
             (State::Refused(s), _) => (format!("Too many tries: wait {s} s"), t.c.critical),
             (State::Typing, true) => (
-                "Type the password on a keyboard here, then Enter".to_string(),
+                (if self.pin {
+                    "Type the 6-digit PIN, then Enter"
+                } else {
+                    "Type the password on a keyboard here, then Enter"
+                })
+                .to_string(),
                 t.c.muted,
             ),
             (State::Typing, false) => ("Enter unlocks".to_string(), t.c.muted),
@@ -223,6 +249,15 @@ mod tests {
             l.key(c, true);
             l.key(c, false);
         }
+    }
+
+    #[test]
+    fn tv_pin_accepts_only_six_digits() {
+        let mut l = LockScreen::new(true, String::new(), String::new()).with_pin(true);
+        typed(&mut l, &[30, 11, 2, 3, 4, 5]); // a01234
+        assert_eq!(l.key(KEY_ENTER, true), Act::Redraw);
+        typed(&mut l, &[6, 7]);
+        assert_eq!(l.key(KEY_ENTER, true), Act::Submit(b"012345".to_vec()));
     }
 
     #[test]

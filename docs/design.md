@@ -685,3 +685,17 @@ Two more savers, each its own setting:
 - Fn and a digit (F4 to F8) is unmeasured on the device.
 - Chip centres over the keys need a check on the device: the template's
   centres differ from ours by up to 7 px.
+
+### Optional screen PIN
+
+Settings > System > Lock PIN sets a separate six-digit code after verifying
+the Linux account password. The current password is also required to change
+or turn off the PIN. Tab then Enter still opens the field; Enter submits
+six digits. The existing wait after wrong attempts applies on the panel
+and the HDMI desktop. Off restores the previous password-lock setting.
+The salted Argon2id verifier lives in the secure settings file. This is a
+screen lock, not disk encryption. The PIN never opens the keyring or
+authorizes root, SSH or other Linux authentication. The existing keyring
+password prompt may still appear. If the PIN is forgotten, recover via a
+trusted Linux account and edit the secure settings file with the shell
+stopped. Do not use a six-digit PIN as the Linux account password.

@@ -758,7 +758,11 @@ impl Shell {
             signals,
             watches,
             pictures: HashMap::new(),
-            lock: Lock::default(),
+            lock: {
+                let mut lock = Lock::default();
+                lock.set_pin(config.lock_pin().is_some());
+                lock
+            },
             lock_secure: false,
             dark_since: None,
             unlock_to: Back::Home,
@@ -2147,6 +2151,7 @@ impl Shell {
         self.terminal = terminal_of(&self.config);
         self.dark_ms = self.config.dark_ms();
         self.lock_password = self.config.lock_password();
+        self.lock.set_pin(self.config.lock_pin().is_some());
         self.lock_media = self.config.lock_media();
         self.lock_after_ms = self.config.lock_after_ms();
         self.dark_wifi_ms = self.config.dark_wifi_ms();
@@ -3705,6 +3710,14 @@ impl Shell {
     }
 
     fn wants_password(&self, now: u64) -> bool {
+        if self.config.lock_pin().is_some() {
+            return lock_due(
+                self.lock_secure || self.apps_locked,
+                self.lock_from(),
+                self.lock_after_ms,
+                now,
+            );
+        }
         asks_password(
             self.lock_secure || self.apps_locked,
             self.lock_from(),
@@ -3736,10 +3749,29 @@ impl Shell {
 
     /// Runs `unix_chkpwd` on what was typed. The try counts before the
     /// check, so a restart in between can't skip the wait.
-    fn check_password(&mut self, typed: Vec<u8>) {
+    fn check_password(&mut self, mut typed: Vec<u8>) {
         self.tries.fails += 1;
         self.tries.last = password::boottime();
         self.save_tries();
+        if let Some(record) = self.config.lock_pin() {
+            let ok = gh0st_core::pin::verify(record, &typed);
+            password::wipe(&mut typed);
+            self.sound(if ok { Sound::Unlock } else { Sound::Error });
+            let remote = self.remote_check.take();
+            if remote.is_none() || self.lock.checking {
+                self.lock.checked(ok, rt::now_ms());
+            }
+            if ok {
+                self.tries = Tries::default();
+                self.save_tries();
+                self.unlock();
+            } else if let Some(pgid) = remote {
+                let wait = self.tries.wait(password::boottime());
+                self.tell_app(pgid, &["unlock-refused", &wait.to_string()]);
+            }
+            self.dirty = true;
+            return;
+        }
         let input = password::chkpwd_input(&typed);
         self.check_retried = false;
         self.run_check(input);
@@ -4435,6 +4467,7 @@ impl Shell {
         let date = rt::date_text();
         let wait = self.tries.wait(password::boottime());
         let pw_on = self.lock_password;
+        let pin = self.config.lock_pin().is_some();
         let wait_note = format!("Try again in {wait} s");
         // Only how many: what they say stays behind the lock.
         let waiting = match self.notices.len() {
@@ -4444,6 +4477,7 @@ impl Shell {
         };
         let no_password = !self.lock.field_open()
             && pw_on
+            && !pin
             && !self.probing
             && self.account.is_some_and(|a| a != Account::Password);
         // What plays, on the pane at rest, unless the missing password
@@ -4467,7 +4501,10 @@ impl Shell {
         } else if wait > 0 {
             Some((Tone::Warning, wait_note.as_str()))
         } else if self.lock.wrong {
-            Some((Tone::Critical, "Wrong password"))
+            Some((
+                Tone::Critical,
+                if pin { "Wrong PIN" } else { "Wrong password" },
+            ))
         } else {
             None
         };
@@ -4475,6 +4512,7 @@ impl Shell {
             clock,
             date: &date,
             field: self.lock.field_open().then(|| self.lock.typed()),
+            pin,
             ready: !self.lock.checking && wait == 0,
             note,
             bell: !self.lock.field_open() && !no_password && !waiting.is_empty(),
@@ -4692,6 +4730,7 @@ impl Shell {
             return;
         }
         if self.screen == Screen::Locked {
+            self.lock.set_pin(self.config.lock_pin().is_some());
             let password = self.wants_password(now);
             let waiting = self.tries.wait(password::boottime()) > 0;
             match self.lock.key(&k, now, password, waiting) {

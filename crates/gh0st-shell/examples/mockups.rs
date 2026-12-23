@@ -324,9 +324,20 @@ fn terminal(t: &Theme) -> Canvas {
 
 /// The lock screen: the field with that many dots, or None at rest.
 fn lock(t: &Theme, field: Option<usize>, ready: bool, note: Option<(Tone, &str)>) -> Canvas {
+    lock_mode(t, field, ready, note, false)
+}
+
+fn lock_mode(
+    t: &Theme,
+    field: Option<usize>,
+    ready: bool,
+    note: Option<(Tone, &str)>,
+    pin: bool,
+) -> Canvas {
     let mut s = status(&[], None, "");
     s.clock = "";
     let l = widgets::Lock {
+        pin,
         clock: "14:32",
         date: "Sunday 22 November",
         field,
@@ -352,6 +363,7 @@ fn lock_playing(t: &Theme, on: bool, title: &str, artist: &str, waiting: usize) 
     let (icon, text) = gh0st_shell::lock::playing_line(&p);
     let count = waiting.to_string();
     let l = widgets::Lock {
+        pin: false,
         clock: "14:32",
         date: "Sunday 22 November",
         field: None,
@@ -760,6 +772,7 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                     lock(&t, None, true, Some((Tone::Info, "No password set"))),
                 ),
                 ("lock-field", lock(&t, Some(0), true, None)),
+                ("lock-pin", lock_mode(&t, Some(0), true, None, true)),
                 (
                     "lock-notices",
                     lock(&t, None, true, Some((Tone::Info, "2 notifications"))),

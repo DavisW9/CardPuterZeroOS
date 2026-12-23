@@ -27,6 +27,7 @@ pub enum Action {
 pub struct Lock {
     /// The password field is open.
     field: bool,
+    pin: bool,
     tab_at: Option<u64>,
     buf: Vec<u8>,
     /// A check is running: the field takes no keys.
@@ -44,6 +45,13 @@ impl Lock {
         self.checking = false;
         self.wrong = false;
         self.clear();
+    }
+
+    pub fn set_pin(&mut self, pin: bool) {
+        if self.pin != pin {
+            self.rest();
+            self.pin = pin;
+        }
     }
 
     pub fn field_open(&self) -> bool {
@@ -78,14 +86,17 @@ impl Lock {
             return Action::None;
         }
         if k.is(code::ENTER) {
-            if k.state != State::Press || self.buf.is_empty() {
+            if k.state != State::Press
+                || self.buf.is_empty()
+                || (self.pin && !gh0st_core::pin::valid(&self.buf))
+            {
                 return Action::None;
             }
             self.checking = true;
             self.wrong = false;
             return Action::Check(std::mem::take(&mut self.buf));
         }
-        if k.is(code::BACKSPACE) {
+        if k.is(code::BACKSPACE) || (self.pin && k.is(code::DELETE)) {
             if let Some(i) = std::str::from_utf8(&self.buf)
                 .ok()
                 .and_then(|s| s.char_indices().last().map(|(i, _)| i))
@@ -96,7 +107,13 @@ impl Lock {
             return Action::Redraw;
         }
         match k.ch {
-            Some(ch) if !ch.is_control() => {
+            Some(ch)
+                if !ch.is_control()
+                    && (!self.pin
+                        || (ch.is_ascii_digit()
+                            && self.buf.len() < 6
+                            && k.state == State::Press)) =>
+            {
                 let mut b = [0u8; 4];
                 let s = ch.encode_utf8(&mut b);
                 if self.buf.len() + s.len() <= MAX_PASSWORD {
@@ -214,6 +231,27 @@ mod tests {
         for ch in s.chars() {
             l.key(&key(0, State::Press, Some(ch)), now, true, false);
         }
+    }
+
+    #[test]
+    fn pin_is_six_digits_and_masks_other_keys() {
+        let mut l = Lock::default();
+        l.set_pin(true);
+        open(&mut l);
+        typed(&mut l, "0a1234", 20);
+        assert_eq!(l.typed(), 5);
+        assert_eq!(l.key(&press(code::ENTER), 22, true, false), Action::None);
+        typed(&mut l, "56", 23);
+        assert_eq!(l.typed(), 6);
+        l.key(&press(code::DELETE), 24, true, false);
+        typed(&mut l, "9", 25);
+        assert_eq!(
+            l.key(&press(code::ENTER), 26, true, false),
+            Action::Check(b"012349".to_vec())
+        );
+        l.checked(false, 27);
+        assert_eq!(l.typed(), 0);
+        assert!(l.wrong);
     }
 
     #[test]
