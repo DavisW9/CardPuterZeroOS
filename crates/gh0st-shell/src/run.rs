@@ -52,6 +52,7 @@ use gh0st_ui::display::{Display, Frames};
 use gh0st_ui::drm;
 use gh0st_ui::fb::{self, Framebuffer};
 use gh0st_ui::theme::{self, Theme, Tone};
+use gh0st_ui::toast::Toast;
 use gh0st_ui::wallpaper;
 use gh0st_ui::widgets::{self, BarSpot, Battery, Status, Visual};
 use gh0st_ui::{Canvas, Rect, snapshot};
@@ -503,7 +504,7 @@ struct Shell {
     battery_at: u64,
     screen: Screen,
     dirty: bool,
-    toast: Option<(String, u64)>,
+    toast: Option<Toast>,
     dark_ms: Option<u64>,
     last_input: u64,
     tab_down: Option<u64>,
@@ -2375,7 +2376,7 @@ impl Shell {
                 self.polls_battery().then_some(self.battery_at),
                 // Over an app no shell key repeats, so no repeat wakeups.
                 (!app).then(|| self.kb.repeat_at()).flatten(),
-                self.toast.as_ref().map(|t| t.1),
+                self.toast.as_ref().map(Toast::next_at),
                 (!app)
                     .then_some(self.tab_down.map(|t| t + LOCK_HOLD_MS))
                     .flatten(),
@@ -2822,7 +2823,13 @@ impl Shell {
             }
         }
         let app = self.app_front();
-        if self.toast.as_ref().is_some_and(|t| now >= t.1) {
+        if self.toast.as_mut().is_some_and(|t| t.roll(now)) {
+            if self.popup.is_some() {
+                self.show_popup();
+            }
+            self.dirty = true;
+        }
+        if self.toast.as_ref().is_some_and(|t| now >= t.until()) {
             self.toast = None;
             self.level = None;
             self.toast_notice = None;
@@ -3198,12 +3205,20 @@ impl Shell {
         self.popup = Some(o);
     }
 
-    fn show_popup(&mut self, text: &str) {
+    /// The toast over the app in front, if one is.
+    fn show_popup(&mut self) {
+        if !self.app_front() {
+            return;
+        }
         let t = self.t;
+        let Some(toast) = self.toast.take() else {
+            return;
+        };
         self.set_popup(|c| {
             let bottom = t.m.height - t.m.hint_h;
-            widgets::toast(c, &t, bottom, gh0st_ui::theme::Tone::Info, text, None)
+            toast.draw(c, &t, bottom, Tone::Info)
         });
+        self.toast = Some(toast);
     }
 
     /// When the screen goes dark if no key comes first. Never while an
@@ -4160,7 +4175,7 @@ impl Shell {
             });
         }
         self.level = None;
-        self.toast = Some((String::new(), rt::now_ms() + NOTICE_TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, "", rt::now_ms(), NOTICE_TOAST_MS));
         self.toast_notice = Some(row);
         self.dirty = true;
     }
@@ -4327,8 +4342,8 @@ impl Shell {
             return;
         }
         match k.nav(true) {
-            Some(keys::Nav::Up) => self.panel.move_by(-1),
-            Some(keys::Nav::Down) => self.panel.move_by(1),
+            Some(keys::Nav::Up) => self.panel.move_by(&self.t, -1),
+            Some(keys::Nav::Down) => self.panel.move_by(&self.t, 1),
             Some(_) => return,
             None if k.state != State::Press => return,
             None if k.is(code::BACKSPACE) || k.ch == Some('8') => {
@@ -4476,7 +4491,7 @@ impl Shell {
             self.set_popup(|c| widgets::level_bar(c, &t, icon, label, pct));
         }
         self.level = Some((icon, label, pct));
-        self.toast = Some((String::new(), rt::now_ms() + TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, "", rt::now_ms(), TOAST_MS));
         self.dirty = true;
     }
 
@@ -4508,10 +4523,8 @@ impl Shell {
         }
         self.level = None;
         self.toast_notice = None;
-        if self.app_front() {
-            self.show_popup(&text);
-        }
-        self.toast = Some((text, rt::now_ms() + TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, &text, rt::now_ms(), TOAST_MS));
+        self.show_popup();
         self.dirty = true;
     }
 
@@ -5237,7 +5250,8 @@ impl Shell {
                 self.home.top()
             }
             Screen::Switcher => self.switcher.top(),
-            Screen::Notices if !self.panel.is_empty() => self.panel.top(),
+            // The panel keeps its own.
+            Screen::Notices if !self.panel.is_empty() => 0,
             _ => return None,
         };
         Some(Swipe {
@@ -5295,7 +5309,7 @@ impl Shell {
         let (pitch, across) = match self.screen {
             Screen::Home => self.home.pitch(),
             Screen::Switcher => (self.switcher.pitch(), true),
-            Screen::Notices => (notices::Panel::pitch(&t), false),
+            Screen::Notices => (self.panel.pitch(&t), false),
             _ => return,
         };
         let d = if across { from.0 - x } else { from.1 - y };
@@ -5314,7 +5328,7 @@ impl Shell {
             }
             Screen::Home => self.home.scroll_to(top0, went),
             Screen::Switcher => self.switcher.scroll_to(top0, went),
-            Screen::Notices => self.panel.scroll_to(&t, top0, went),
+            Screen::Notices => self.panel.scroll_to(&t, went),
             _ => false,
         };
         if moved {
@@ -5432,7 +5446,7 @@ impl Shell {
                 }
                 None => Press::Nothing,
             },
-            Screen::Notices => match self.panel.row_at(&self.t, x, y) {
+            Screen::Notices => match self.panel.press(&self.t, x, y) {
                 Some(i) => {
                     if self.panel.index() != i {
                         self.panel.select(i);
@@ -5536,7 +5550,7 @@ impl Shell {
             // Enter opens the notice's app and clears it.
             Press::Notice(i) => {
                 let on = self.screen == Screen::Notices && !self.app_front();
-                if on && self.panel.row_at(&self.t, x, y) == Some(i) && self.panel.index() == i {
+                if on && self.panel.on_pressed(x, y) && self.panel.index() == i {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
@@ -7104,10 +7118,9 @@ impl Shell {
                     &row.name,
                     &row.notice.title,
                 );
-            } else if let Some((text, _)) = &self.toast {
+            } else if let Some(toast) = &self.toast {
                 let bottom = t.m.height - t.m.hint_h;
-                let info = gh0st_ui::theme::Tone::Info;
-                widgets::toast(&mut self.canvas, &t, bottom, info, text, None);
+                toast.draw(&mut self.canvas, &t, bottom, Tone::Info);
             }
         }
         let drawn = Instant::now();

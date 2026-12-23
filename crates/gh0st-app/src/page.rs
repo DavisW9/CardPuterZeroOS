@@ -614,7 +614,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::Quit);
     }
 
-    /// A short line that floats above the action bar for two seconds.
+    /// A short message that floats above the action bar for two seconds,
+    /// longer where it wraps. Past six lines it is cut.
     pub fn toast(&mut self, text: &str) {
         self.toast_tone(Tone::Info, text);
     }

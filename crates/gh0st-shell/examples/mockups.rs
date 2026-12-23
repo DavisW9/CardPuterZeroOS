@@ -9,9 +9,11 @@
 //! Both env vars are optional.
 
 use gh0st_core::keys::{Key, State, code};
+use gh0st_core::notify::Notice;
 use gh0st_core::player::Playing;
 use gh0st_core::usage::{AppUsage, SystemUsage};
 use gh0st_shell::home::{self, Entry, Home, Icon, Layout, Size};
+use gh0st_shell::notices;
 use gh0st_shell::power::Power;
 use gh0st_shell::prompt::{self, Ask, Kind, Origin};
 use gh0st_shell::switcher::{self, Card, Switcher};
@@ -21,9 +23,13 @@ use gh0st_ui::geom::Rect;
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::snapshot::write_png;
 use gh0st_ui::theme::{self, Theme, Tone};
+use gh0st_ui::toast::Toast;
 use gh0st_ui::wallpaper;
 use gh0st_ui::widgets::{self, Battery, Net, Status, Visual};
 use std::path::{Path, PathBuf};
+
+/// The notifications' clock.
+const NOW: u64 = 1_800_000_000;
 
 fn entries(stock: Option<&Path>) -> Vec<Entry> {
     let png = |file: &str, tint: usize| match stock
@@ -537,6 +543,70 @@ fn main() {
     println!("wrote {}", out.display());
 }
 
+/// The notifications with the cursor on notice `at`, its text `pages` down.
+fn notices_scene(t: &Theme, stock: Option<&Path>, at: usize, pages: usize) -> Canvas {
+    let all = entries(stock);
+    let row = |app: &str, title: &str, body: &str, ago: u64| {
+        let e = all.iter().find(|e| e.name == app).unwrap_or(&all[0]);
+        notices::Row {
+            notice: Notice {
+                app: e.id.clone(),
+                tag: "t".into(),
+                title: title.into(),
+                body: body.into(),
+                time: NOW - ago,
+                ..Notice::default()
+            },
+            name: e.name.clone(),
+            icon: e.icon.clone(),
+        }
+    };
+    let mut p = notices::Panel::default();
+    p.set(vec![
+        row(
+            "Terminal",
+            "Scan stopped",
+            "nmap is not installed in Kali yet. Run gh0st kali install in the \
+             Terminal, then start the scan again.",
+            240,
+        ),
+        row("Recorder", "Saved", "Interview 3, 12 min", 1500),
+        row(
+            "备忘录",
+            "Shared note from the office",
+            "The workshop moves to Thursday at ten. Bring the board, the \
+             charger and two spare cards. We start with the radio tests, so \
+             please update both units the evening before and check that they \
+             pair. 午饭在二楼的食堂，下午两点继续。The notes are in \
+             /home/pi/Documents/workshop/2026-12/agenda-and-notes-final.md",
+            7300,
+        ),
+        row("Music", "Library ready", "214 songs", 90_000),
+    ]);
+    p.select(at);
+    for _ in 0..pages {
+        p.move_by(t, 1);
+    }
+    let mut c = new_canvas(t);
+    let s = Status {
+        icon: "bell",
+        notices: 4,
+        ..status(&[], None, "Notifications")
+    };
+    p.draw(&mut c, t, &s, NOW);
+    c
+}
+
+/// A toast too long for its card, over the notice it is the colour of.
+fn long_toast(t: &Theme, stock: Option<&Path>) -> Canvas {
+    let mut c = notices_scene(t, stock, 0, 0);
+    let text = "Can't open the recording: the card was taken out while it was \
+                being saved. Put it back in and try again.";
+    let bottom = t.m.height - t.m.hint_h;
+    Toast::new(t, text, 0, 1500).draw(&mut c, t, bottom, Tone::Critical);
+    c
+}
+
 /// The mockups are the fixtures: every screen, every palette, under the
 /// design lint.
 #[test]
@@ -572,6 +642,10 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
             ("home-folders-list", folders(&t, stock, Layout::List, false)),
             ("home-folder-open", folders(&t, stock, Layout::Grid, true)),
             ("switcher", switcher_scene(&t, stock, 2, 1)),
+            ("notices", notices_scene(&t, stock, 1, 0)),
+            ("notices-long", notices_scene(&t, stock, 0, 0)),
+            ("notices-scrolled", notices_scene(&t, stock, 2, 1)),
+            ("notices-toast", long_toast(&t, stock)),
             ("boot", boot(&t, Some(96))),
             ("boot-rest", boot(&t, None)),
             ("lock", lock(&t, None, true, None)),

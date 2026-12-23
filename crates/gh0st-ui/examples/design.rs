@@ -850,10 +850,15 @@ fn toasts(t: &Theme) -> Canvas {
         (Tone::Ok, "Saved to Screenshots"),
         (Tone::Info, "Hold to erase"),
         (Tone::Warning, "Battery at 15%"),
-        (Tone::Critical, "Couldn't join Office-5G"),
+        (
+            Tone::Critical,
+            "Couldn't join Office-5G: the password is wrong",
+        ),
     ];
-    for (i, (k, s)) in items.into_iter().enumerate() {
-        widgets::toast(&mut c, t, 48 + i as i32 * 26, k, s, None);
+    let mut foot = 24;
+    for (k, s) in items {
+        foot += 26 + t.m.tight_h * (widgets::toast_lines(t, s).len() as i32 - 1);
+        widgets::toast(&mut c, t, foot, k, s, None);
     }
     c
 }

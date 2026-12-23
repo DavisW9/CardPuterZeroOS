@@ -1184,7 +1184,8 @@ app follows the palette the user picks in Settings, custom schemes included:
 `theme().c.fg`, `.muted`, `.accent`, `.surface`, `.border`, `.c.soft()`,
 `.c.disabled()`, and a tone's colour with `.c.tone(Tone::Warning)`.
 `design.md` lists every role. `cx.toast_tone(Tone::Ok, "Saved")` gives a
-toast a tone.
+toast a tone. A toast wraps and stays longer for each line, but it is cut
+past six: put more in a dialog or a notice.
 
 `canvas.blit565(x, y, w, h, stride, &px)` copies RGB565 pixels as they are,
 clipped, a row at a time: a camera frame or a video. It is the fast path;
