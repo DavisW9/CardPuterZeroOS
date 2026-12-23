@@ -3,7 +3,9 @@
 ## Unreleased
 
 - 💬 **Long messages show in full.** The selected notification grows to fit
-  its text, and pop-up messages wrap to three lines.
+  its text, up to 1000 characters, and Up and Down scroll one longer than
+  the screen. Pop-up messages wrap to three lines, stay longer, and roll on
+  to show the rest.
 - 🔌 **5 V for modules.** Settings > ExtPort switches it on for the EXT
   header and the Grove port, as on stock. Both are off after a restart.
   Grove mode there sets the Grove port to UART or I2C.

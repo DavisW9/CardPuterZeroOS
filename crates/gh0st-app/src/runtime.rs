@@ -40,7 +40,7 @@ const TABS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 struct Toast {
     text: String,
     tone: Tone,
-    until: u64,
+    shown: gh0st_ui::toast::Toast,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -842,11 +842,8 @@ impl Runtime {
     }
 
     fn show_toast(&mut self, text: String, tone: Tone, now: u64) {
-        self.toast = Some(Toast {
-            text,
-            tone,
-            until: now + TOAST_MS,
-        });
+        let shown = gh0st_ui::toast::Toast::new(&self.s.theme, &text, now, TOAST_MS);
+        self.toast = Some(Toast { text, tone, shown });
         self.dirty = true;
     }
 
@@ -2381,7 +2378,7 @@ impl Runtime {
         let battery = (top && self.bar.battery_dir.is_some()).then_some(self.bar.battery_at);
         rt::earliest(self.timers.iter().map(|t| Some(t.at)).chain([
             self.kb.repeat_at(),
-            self.toast.as_ref().map(|t| t.until),
+            self.toast.as_ref().map(|t| t.shown.next_at()),
             self.busy.as_ref().filter(|_| draws).map(|b| match b.shown {
                 true => self.last_frame + BUSY_FRAME_MS,
                 false => b.since + BUSY_GRACE_MS,
@@ -2439,8 +2436,11 @@ impl Runtime {
             }
         }
         self.check_cover(now);
+        if self.toast.as_mut().is_some_and(|t| t.shown.roll(now)) {
+            self.dirty = true;
+        }
         // A toast stays while its hold lasts.
-        if self.toast.as_ref().is_some_and(|t| t.until <= now) && self.hold.is_none() {
+        if self.toast.as_ref().is_some_and(|t| t.shown.until() <= now) && self.hold.is_none() {
             self.toast = None;
             self.dirty = true;
         }
@@ -2802,7 +2802,7 @@ impl Runtime {
             } else {
                 t.m.height
             };
-            widgets::toast(&mut self.canvas, &t, foot, toast.tone, &toast.text, None);
+            toast.shown.draw(&mut self.canvas, &t, foot, toast.tone);
         }
     }
 }

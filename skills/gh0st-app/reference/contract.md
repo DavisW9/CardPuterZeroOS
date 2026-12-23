@@ -200,7 +200,7 @@ body=42 networks found
 tone=ok
 ```
 
-`title` is required (60 characters). `body` is up to 120. `tone` is
+`title` is required (60 characters). `body` is up to 1000. `tone` is
 `info`, `ok`, `warning` or `critical`. Posting the same name again replaces
 the notice. `notify-send` and libnotify work too.
 

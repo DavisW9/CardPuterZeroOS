@@ -1247,7 +1247,7 @@ pub fn notice_toast(
     let w = (8 + s + 5 + aw + 6 + tw + 10).min(t.m.width - 2 * t.m.margin);
     let h = t.m.toast_h;
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
-    lifted(c, t, r, t.m.radius_large);
+    floating(c, t, r);
     slot_visual(c, t, Rect::new(r.x + 8, r.y + (h - s) / 2, s, s), visual);
     let x = r.x + 8 + s + 5;
     let x = text_in(
@@ -2172,6 +2172,13 @@ fn lifted(c: &mut Canvas, t: &Theme, r: Rect, rad: i32) {
     raised(c, r, rad, t.c.surface, t.m.lift);
 }
 
+/// A toast's ground: a card with the edge a selected row has, so it stands
+/// apart from one of the same colour behind it.
+fn floating(c: &mut Canvas, t: &Theme, r: Rect) {
+    lifted(c, t, r, t.m.radius_large);
+    c.stroke_round_rect(r, t.m.radius_large, t.c.edge());
+}
+
 /// The title's line, placed so its capitals start `card_pad` below the edge.
 fn card_head(t: &Theme, r: Rect) -> Rect {
     let lead = (18 - t.f.body_bold.cap()) / 2;
@@ -2186,15 +2193,35 @@ pub fn card_h(t: &Theme, body_h: i32) -> i32 {
     1 + t.m.card_pad - lead + 18 + t.m.card_gap + body_h + t.m.card_pad + 1
 }
 
-/// Between the lines of a toast that wraps.
-const TOAST_LINE_H: i32 = 14;
-/// A toast this long is cut.
-const TOAST_LINES: usize = 3;
+/// How many lines of a toast show at once.
+pub const TOAST_LINES: usize = 3;
+/// A toast is cut past this many: more belongs in a dialog.
+const TOAST_LINES_MAX: usize = 6;
+/// From a toast's left edge to its text, and from its text to the right.
+const TOAST_LEAD: i32 = 8 + IconSize::Tiny as i32 + 5;
+const TOAST_TAIL: i32 = 10;
+
+/// `text` as a toast sets it: wrapped, and cut where it is too long.
+pub fn toast_lines(t: &Theme, text: &str) -> Vec<String> {
+    let w = t.m.width - 2 * t.m.margin - TOAST_LEAD - TOAST_TAIL;
+    let mut lines = crate::text::fold(t.f.small_bold, text, w);
+    if lines.len() > TOAST_LINES_MAX {
+        lines.truncate(TOAST_LINES_MAX);
+        let last = &mut lines[TOAST_LINES_MAX - 1];
+        while !last.is_empty() && t.f.small_bold.measure(&format!("{last}\u{2026}")) > w {
+            last.pop();
+        }
+        last.truncate(last.trim_end().len());
+        last.push('\u{2026}');
+    }
+    lines
+}
 
 /// A short message in a card that floats above `bottom`, with its tone's
 /// icon. It wraps where one line can't hold it.
 /// `held` fills a bar along its foot, 0 to 100, for a key that must be held.
-/// Returns where it went.
+/// Returns where it went. One that passes by itself is a
+/// [`Toast`](crate::toast::Toast).
 pub fn toast(
     c: &mut Canvas,
     t: &Theme,
@@ -2203,15 +2230,29 @@ pub fn toast(
     text: &str,
     held: Option<u8>,
 ) -> Rect {
+    toast_card(c, t, bottom, tone, &toast_lines(t, text), 0, held)
+}
+
+/// [`toast`] from its `lines`, the first on screen being `top`.
+pub(crate) fn toast_card(
+    c: &mut Canvas,
+    t: &Theme,
+    bottom: i32,
+    tone: Tone,
+    lines: &[String],
+    top: usize,
+    held: Option<u8>,
+) -> Rect {
     let s = IconSize::Tiny as i32;
-    let max = t.m.width - 2 * t.m.margin;
-    let lines = crate::text::wrap_max(t.f.small_bold, text, max - (8 + s + 5 + 10), TOAST_LINES);
-    let widest = lines.iter().map(|l| t.f.small_bold.measure(l)).max();
-    let w = (8 + s + 5 + widest.unwrap_or(0) + 10).min(max);
-    let h = t.m.toast_h + (lines.len().max(1) as i32 - 1) * TOAST_LINE_H;
+    let f = t.f.small_bold;
+    // As wide as its widest line, so it keeps its size as it rolls.
+    let widest = lines.iter().map(|l| f.measure(l)).max().unwrap_or(0);
+    let w = (TOAST_LEAD + widest + TOAST_TAIL).min(t.m.width - 2 * t.m.margin);
+    let shown = lines.len().clamp(1, TOAST_LINES) as i32;
+    let h = t.m.toast_h + (shown - 1) * t.m.tight_h;
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
     let col = t.c.tone(tone);
-    lifted(c, t, r, t.m.radius_large);
+    floating(c, t, r);
     icon::draw(
         c,
         tone.icon(),
@@ -2220,11 +2261,15 @@ pub fn toast(
         r.y + (t.m.toast_h - s) / 2,
         col,
     );
-    let tx = r.x + 8 + s + 5;
-    for (n, line) in lines.iter().enumerate() {
-        let y = r.y + n as i32 * TOAST_LINE_H;
+    let tx = r.x + TOAST_LEAD;
+    for (n, line) in lines.iter().skip(top).take(TOAST_LINES).enumerate() {
+        let y = r.y + n as i32 * t.m.tight_h;
         let tr = Rect::new(tx, y, r.right() - 8 - tx, t.m.toast_h);
-        text_in(c, t.f.small_bold, tr, line, t.c.fg);
+        text_in(c, f, tr, line, t.c.fg);
+    }
+    if lines.len() > TOAST_LINES {
+        let track = Rect::new(r.x, r.y + 3, r.w - 6, r.h - 6);
+        scrollbar(c, t, track, top, TOAST_LINES, lines.len());
     }
     if let Some(pc) = held {
         let bar = Rect::new(r.x + 4, r.bottom() - 4, r.w - 8, 2);

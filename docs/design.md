@@ -384,7 +384,7 @@ flat colour on a darker foot (`theme::foot`): 2 px under an app badge, a
 selected tile or card, a dialog and a toast (`Metrics::lift`); 1 px under
 a settings row's icon, a selected row, a key pill and a tag
 (`Metrics::chip_lift`). What is selected stands up off the page. A
-selected tile, app row or switcher card also has a 1 px gray edge
+selected tile, app row or switcher card, and a toast, also has a 1 px gray edge
 (`Palette::edge`), so it holds its own over a bright wallpaper. Only the selected tile or card
 stands: the rest sit flat on the page. Corners are
 round and smoothed: 4 px on rows and chips, 5 on app badges, 6 on tiles
@@ -477,7 +477,10 @@ menu, then the page.
 ![Toasts](design/23-toasts.png)
 
 - **Toast.** A short message in a card that floats above the chips, with a
-  tone's icon, for 2 s. It wraps to three lines at most. It never covers the chips.
+  tone's icon, for 2 s. It wraps, and stays 1.2 s more for each line. Three
+  lines show at once: a longer one rolls up a line at a time, with a
+  scrollbar, and is cut past six. It has a selected row's gray edge, so it
+  stands apart from one behind it. It never covers the chips.
 - **Busy.** A change the user waits for: a root helper, a radio, the
   hotspot starting. After 0.3 s the page dims under a card that says what
   is happening, with a segment moving along a bar. Keys wait and the chips
@@ -567,8 +570,10 @@ opens them; the top bar says how many.
 A notice arrives as a toast over whatever is in front, with its app's
 picture and name. It then waits in the notifications, opened from the
 switcher's 5 or home's menu: newest first, each with its app, title, a line
-under it and its age. The selected one grows to show all of that line's
-text. Enter opens the app and clears the notice, unless
+under it and its age. The selected one grows to show its whole title and
+text. Up and Down scroll a text longer than the screen a page at a time,
+then move to the next notice. A drag on it scrolls it too, and from its end
+the list. Enter opens the app and clears the notice, unless
 what it says is still true, as "12 updates ready". 8 Clear
 clears the selected one, as Del does. 4 held clears them all, as in the
 switcher. The lock screen shows only how many, and chimes with no toast.
